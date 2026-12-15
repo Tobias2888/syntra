@@ -1,36 +1,30 @@
 # Session A status (Engine & Core)
 
 ## Done
-- Step 0 + M0 (PR #1): build system (CMake, CPM, JUCE 9.0.7), CI on Linux/Windows/macOS + RTSan, contract code.
-- M1 (PR a/m1-sequencer):
-  - Sequencer: pattern mode (current pattern loops) and song mode (playlist pattern clips), sample-accurate, swing,
-    loop region, note-offs at loop wrap, hanging-note protection when the project changes during playback.
-  - Mixer: channels -> inserts -> routes -> master, volume/pan/mute/solo, cycle-safe routing order, meters per insert.
-  - `.snt` files (zip with project.xml), autosave (`io::Autosaver`), `AppSettings` (audio device, MCP port/token, recent files).
-  - Offline render (`io::renderToBuffer/renderToWavFile`) with peak/RMS/LUFS (ITU-R BS.1770-4) and `syntra-cli render`.
-  - MCP server: Streamable HTTP on 127.0.0.1, token auth, both protocol eras (2026-07-28 stateless + 2025-xx initialize),
-    37 tools (project, composition, transport, history, render), resources, AI log, safe path checks.
-    `syntra-mcp` stdio bridge, `syntra-cli serve-mcp`, app wiring.
-  - File preview (`previewFile`/`stopPreview`) for the browser.
-  - 53 tests (Catch2 + Python end-to-end MCP test).
+- M0 (#1 in archive), M1 (PR #1): build, CI, contract, sequencer, mixer, .snt files, render + LUFS, MCP server (37 tools), file preview.
+- CI: faster builds (#6), Intel macOS runners, no ccache on macOS + 45 min timeouts (#13, fixes #11).
+- M2 (PR #8):
+  - Note expression, MPE style: member channels 2..16 with CC10 pan + pitch bend (range 48), slides as pitch-bend glides,
+    release velocity on note-off (convention documented in `src/engine/BuiltinProcessor.h`, issue #9 for B).
+  - MIDI keyboards: all inputs enabled by default, play the selected channel (`Project::setSelectedChannel`).
+  - Recording into the current pattern: quantize, overdub/replace, notes held across the loop end, one undo step per take.
+  - Metronome. MIDI file import/export (`io/MidiFile`), `syntra-cli export-midi/import-midi`.
+  - MCP: `select_channel`, `set_recording`, `set_metronome`, `import_midi`, `export_midi`; note expression in `add_notes`.
+  - Fixes from B's issues: notes survive mixer changes + gain ramps (#12), clips loop their pattern (#10),
+    processorState restored on undo (#7).
+  - 68 tests (also under RTSan).
 
-## In progress
-- Waiting for CI on the M1 PR.
-
-## Next
-- M2: MIDI input + recording into patterns, MIDI file import/export, per-note pan/fine pitch, slides.
-- Then M3: built-in effects + FX slots, sends/sidechain, plugin delay compensation, automation, tempo map.
+## Next (M3)
+- Built-in effects (EQ, filter, compressor, limiter, gate, delay, reverb, distortion, chorus, flanger, phaser, bitcrusher)
+  in mixer slots, sends + sidechain, plugin delay compensation, automation clips, tempo map / time-signature changes.
 
 ## Notes for Session B
-- Model additions: `Project::getCurrentPattern()/setCurrentPattern()` (selection, no undo), `getStateCopy()`.
-- MCP contract (`src/mcp/ToolRegistry.h`): `Host` (implemented in `src/app/Main.cpp`, keep it when restructuring),
-  `getAiLog()`, `getAiLogBroadcaster()`, `isAiActive()` for the AI activity panel; `UiBridge` + `registerTool` for UI tools.
-- `src/instruments/Instruments.cpp`: put your `registerBuiltin` calls into `registerInstrumentBuiltins()`; the app and
-  `syntra-cli` already call it, so the CLI renders projects that use your instruments.
-- `.clang-format` now has `SpaceAfterCStyleCast: true` (issue #3).
-- Settings live in `~/.config/SYNTRA/SYNTRA.settings`; `AppSettings::getProperties()` is free for UI preferences.
+- `Project::getSelectedChannel/setSelectedChannel` (no undo): set it when the user selects a channel; MIDI keyboards play it.
+- `Project::setRecordQuantize(ticks)`, `setRecordReplaceMode(bool)`; `EngineFacade::setRecordArmed/setMetronome` work now.
+- Instruments: see the MIDI convention comment in `BuiltinProcessor.h` (issue #9).
+- `setStateInformation` can be called on the message thread while audio runs (undo of a sound change): load samples off the
+  audio thread and swap atomically.
 
 ## Known issues
-- `getSlotProcessor` and `startMidiLearn` are stubs until M3/M4. Sidechain routes are ignored until M3.
-- The MCP end-to-end test runs on Linux only (headless message loop not verified on macOS/Windows).
-- File preview decodes on the message thread (fine for samples; long files up to 60 s).
+- Recording works in pattern mode; in song mode notes go into the current pattern at the position modulo its length.
+- `getSlotProcessor`, `startMidiLearn` and sidechain routes come with M3/M4.
