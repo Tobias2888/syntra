@@ -13,10 +13,21 @@ endif()
 option(SYNTRA_BUILD_TESTS "Build the test suite" ON)
 option(SYNTRA_RTSAN "Build with clang RealtimeSanitizer (-fsanitize=realtime)" OFF)
 
-find_program(CCACHE_PROGRAM ccache)
+# Compiler cache: ccache (Linux/macOS) or sccache (Windows/MSVC)
+find_program(CCACHE_PROGRAM NAMES ccache sccache)
 if(CCACHE_PROGRAM)
     set(CMAKE_C_COMPILER_LAUNCHER "${CCACHE_PROGRAM}")
     set(CMAKE_CXX_COMPILER_LAUNCHER "${CCACHE_PROGRAM}")
+endif()
+
+# Faster linking on Linux when mold is installed
+option(SYNTRA_USE_MOLD "Link with mold if available (Linux)" ON)
+if(SYNTRA_USE_MOLD AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    find_program(MOLD_PROGRAM mold)
+    if(MOLD_PROGRAM)
+        add_link_options(-fuse-ld=mold)
+        message(STATUS "Linking with mold")
+    endif()
 endif()
 
 if(SYNTRA_RTSAN)
