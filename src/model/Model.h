@@ -293,6 +293,8 @@ public:
     static std::unique_ptr<Project> createDefault();
 
     juce::ValueTree& getState() noexcept { return state; }
+    /** A deep copy of the whole tree (e.g. for rendering in the background without touching the live project). */
+    juce::ValueTree getStateCopy() const { return state.createCopy(); }
     juce::UndoManager& getUndoManager() noexcept { return undo; }
 
     // ---- song settings

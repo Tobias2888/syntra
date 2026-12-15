@@ -1,5 +1,7 @@
 #include "mcp/ToolRegistry.h"
 
+#include "io/Json.h"
+
 namespace syntra::mcp
 {
 namespace
@@ -35,7 +37,7 @@ ToolResult ToolResult::text (const juce::String& s)
 
 ToolResult ToolResult::json (const juce::var& object)
 {
-    auto r = text (juce::JSON::toString (object, true));
+    auto r = text (toJson (object));
     r.structured = object;
     return r;
 }
