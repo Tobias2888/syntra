@@ -31,8 +31,15 @@ public:
     juce::Font getComboBoxFont (juce::ComboBox& box) override;
     juce::Font getTextButtonFont (juce::TextButton& button, int height) override;
     int getDefaultScrollbarWidth() override;
+    std::unique_ptr<juce::AlertWindow> createAlertWindowForOptions (const juce::MessageBoxOptions& options) override;
 
 private:
+    struct DialogKeys final : public juce::KeyListener
+    {
+        bool keyPressed (const juce::KeyPress& key, juce::Component* source) override;
+    };
+
+    DialogKeys dialogKeys;
     juce::Typeface::Ptr regular;
     juce::Typeface::Ptr semiBold;
 };

@@ -63,6 +63,7 @@ add_library(syntra-ui STATIC
     ui/Icons.cpp
     ui/InstrumentPanel.cpp
     ui/Localisation.cpp
+    ui/KeyboardCursor.cpp
     ui/MainComponent.cpp
     ui/LoopBar.cpp
     ui/Metronome.cpp

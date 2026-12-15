@@ -1,5 +1,7 @@
 #include "ui/Workspace.h"
 
+#include "ui/KeyboardCursor.h"
+
 #include "ui/Cursors.h"
 #include "ui/Theme.h"
 
@@ -70,6 +72,18 @@ namespace
                                                                {DockZone::Bottom, 1.0f - offset.y / height}}};
         return *std::min_element (sides.begin(), sides.end(), [] (const std::pair<DockZone, float>& a, const std::pair<DockZone, float>& b)
                                   { return a.second < b.second; });
+    }
+
+    constexpr int kChoiceWidth = 330;
+    constexpr int kChoiceHeight = 62;
+
+    void hideKeyCursor (juce::Component* content)
+    {
+        ModelView* view = dynamic_cast<ModelView*> (content);
+        if (view != nullptr)
+        {
+            view->hideKeyCursor();
+        }
     }
 } // namespace
 
@@ -172,6 +186,14 @@ void PanelWindow::setSelected (bool shouldBeSelected)
 
     selected = shouldBeSelected;
     repaint();
+}
+
+void PanelWindow::setChoice (PanelChoice newChoice)
+{
+    if (std::exchange (choice, newChoice) != newChoice)
+    {
+        repaint();
+    }
 }
 
 void PanelWindow::setTabs (std::vector<Tab> newTabs)
@@ -278,6 +300,30 @@ void PanelWindow::paintOverChildren (juce::Graphics& g)
 {
     g.setColour (selected ? findColour (themeAccent) : findColour (themeOutline).withAlpha (0.7f));
     g.drawRect (getLocalBounds());
+    if (choice == PanelChoice::None)
+        return;
+
+    g.setColour (findColour (themeBackground).withAlpha (choice == PanelChoice::Candidate ? 0.35f : 0.65f));
+    g.fillRect (getLocalBounds());
+    if (choice == PanelChoice::Other)
+        return;
+
+    g.setColour (findColour (themeAccent));
+    g.drawRect (getLocalBounds(), 3);
+
+    const juce::Rectangle<int> card = getLocalBounds().withSizeKeepingCentre (juce::jmin (kChoiceWidth, getWidth() - 12), kChoiceHeight);
+    g.setColour (findColour (themePanelHeader));
+    g.fillRoundedRectangle (card.toFloat(), 8.0f);
+    g.setColour (findColour (themeAccent));
+    g.drawRoundedRectangle (card.toFloat(), 8.0f, 1.5f);
+
+    juce::Rectangle<int> text = card.reduced (10, 8);
+    g.setColour (findColour (themeText));
+    g.setFont (juce::FontOptions (18.0f, juce::Font::bold));
+    g.drawFittedText (getName(), text.removeFromTop (24), juce::Justification::centred, 1);
+    g.setColour (findColour (themeTextDim));
+    g.setFont (juce::FontOptions (12.0f));
+    g.drawFittedText (TRANS ("Arrow keys or Tab: choose, Enter: open, Esc: cancel"), text, juce::Justification::centred, 2);
 }
 
 void PanelWindow::resized()
@@ -422,7 +468,9 @@ void Workspace::addPanel (PanelId id, const juce::String& title, Icon icon, std:
     panel->window->onToggleFullscreen = [this] (PanelId tab) { toggleFullscreen (tab); };
     panel->window->onPress = [this, id]
     {
+        stopChoosing();
         selectPanel (id);
+        hideKeyCursor (getContent (id));
         juce::NullCheckedInvocation::invoke (onPanelPressed);
     };
     panel->window->onFloatingMoved = [this, &reference] { floatingMoved (reference); };
@@ -506,8 +554,153 @@ void Workspace::selectPanel (PanelId id)
     for (const std::unique_ptr<Panel>& panel : panels)
     {
         panel->window->setSelected (panel->id == activePanel);
+        if (panel->id != activePanel)
+        {
+            hideKeyCursor (panel->content.get());
+        }
     }
     context.panelSelected (id);
+}
+
+std::vector<PanelId> Workspace::getChoices() const
+{
+    std::vector<PanelId> choices;
+    for (const DockLayout::Stack& stack : arrangement.stacks)
+    {
+        choices.insert (choices.end(), stack.panels.begin(), stack.panels.end());
+    }
+    for (const std::unique_ptr<Panel>& panel : panels)
+    {
+        if (panel->open && panel->floating && panel->window->isVisible())
+        {
+            choices.push_back (panel->id);
+        }
+    }
+
+    return choices;
+}
+
+void Workspace::startChoosing()
+{
+    fullscreenBeforeChoice = std::exchange (fullscreenPanel, std::nullopt);
+    if (fullscreenBeforeChoice.has_value())
+    {
+        arrange();
+    }
+
+    tabsBeforeChoice.clear();
+    for (const DockLayout::Stack& stack : arrangement.stacks)
+    {
+        tabsBeforeChoice.push_back (stack.active);
+    }
+
+    juce::Component* focused = getCurrentlyFocusedComponent();
+    if (dynamic_cast<juce::TextEditor*> (focused) == nullptr)
+        return;
+
+    PanelWindow* window = dynamic_cast<PanelWindow*> (focused->getTopLevelComponent());
+    (window != nullptr ? static_cast<juce::Component*> (window) : this)->grabKeyboardFocus();
+}
+
+void Workspace::stepChoice (int offset)
+{
+    const bool starting = !isChoosing();
+    if (starting)
+    {
+        startChoosing();
+    }
+
+    const std::vector<PanelId> choices = getChoices();
+    const int count = static_cast<int> (choices.size());
+    if (count == 0)
+        return;
+
+    const std::vector<PanelId>::const_iterator current = std::find (choices.begin(), choices.end(), choice.value_or (activePanel));
+    if (current == choices.end())
+    {
+        choose (choices.front());
+        return;
+    }
+
+    const int index = static_cast<int> (current - choices.begin());
+    choose (choices[static_cast<size_t> (starting ? index : (index + offset + count) % count)]);
+}
+
+void Workspace::moveChoice (juce::Point<int> direction)
+{
+    if (!isChoosing())
+        return;
+
+    std::vector<PanelId> visible;
+    std::vector<juce::Rectangle<int>> areas;
+    for (const PanelId id : getChoices())
+    {
+        const PanelWindow& window = *findPanel (id)->window;
+        if (window.isVisible())
+        {
+            visible.push_back (id);
+            areas.push_back (window.getScreenBounds());
+        }
+    }
+
+    const int current = static_cast<int> (std::find (visible.begin(), visible.end(), *choice) - visible.begin());
+    const int next = findNeighbour (areas, current, direction);
+    if (next >= 0)
+    {
+        choose (visible[static_cast<size_t> (next)]);
+    }
+}
+
+void Workspace::choose (PanelId id)
+{
+    choice = id;
+    if (!findPanel (id)->floating && !findPanel (id)->window->isVisible())
+    {
+        layout.activate (id);
+        arrange();
+    }
+    for (const std::unique_ptr<Panel>& panel : panels)
+    {
+        panel->window->setChoice (panel->id == id ? PanelChoice::Candidate : PanelChoice::Other);
+    }
+}
+
+void Workspace::stopChoosing()
+{
+    choice.reset();
+    for (const std::unique_ptr<Panel>& panel : panels)
+    {
+        panel->window->setChoice (PanelChoice::None);
+    }
+}
+
+void Workspace::finishChoosing (bool accept)
+{
+    if (!isChoosing())
+        return;
+
+    const PanelId chosen = *choice;
+    stopChoosing();
+    if (!accept)
+    {
+        for (const PanelId id : tabsBeforeChoice)
+        {
+            layout.activate (id);
+        }
+        fullscreenPanel = fullscreenBeforeChoice;
+        layoutChanged();
+        return;
+    }
+    if (fullscreenBeforeChoice == chosen)
+    {
+        fullscreenPanel = chosen;
+    }
+
+    showPanel (chosen);
+    if (!findPanel (chosen)->floating && isShowing())
+    {
+        grabKeyboardFocus();
+    }
 }
 
 void Workspace::togglePanel (PanelId id)

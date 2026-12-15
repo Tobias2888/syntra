@@ -147,6 +147,9 @@ public:
 
     virtual bool arrowPressed (juce::Point<int> direction, const juce::ModifierKeys& mods);
     virtual bool runCommand (EditCommand command);
+    virtual bool enterPressed();
+    virtual bool escapePressed();
+    virtual void hideKeyCursor() {}
 
 protected:
     virtual void modelChanged() = 0;

@@ -10,6 +10,7 @@ add_executable(syntra-tests
     io/IoTests.cpp
     instruments/SamplerTests.cpp
     instruments/SynthTests.cpp
+    ui/KeyboardTests.cpp
     ui/LocalisationTests.cpp
     ui/LookAndFeelTests.cpp
     ui/MetronomeTests.cpp

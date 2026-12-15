@@ -161,6 +161,7 @@ public:
 
     virtual void showValue (const juce::RangedAudioParameter& parameter) = 0;
     virtual int getNumCells() const { return 1; }
+    virtual void addKeyTargets (juce::Component& owner, std::vector<KeyTarget>& targets) = 0;
 
     void refresh()
     {
@@ -249,6 +250,10 @@ public:
     }
 
     void showValue (const juce::RangedAudioParameter& parameter) override { knob.showValue (static_cast<double> (parameter.getValue())); }
+    void addKeyTargets (juce::Component& owner, std::vector<KeyTarget>& targets) override
+    {
+        targets.push_back (makeKeyTarget (owner, knob));
+    }
     void resized() override { knob.setBounds (getControlArea().withSizeKeepingCentre (38, 38)); }
 
 private:
@@ -298,16 +303,32 @@ public:
     {
         for (int i = 0; i < choices.size(); ++i)
         {
-            const juce::RangedAudioParameter* parameter = findParameter();
-            if (parameter != nullptr && getButtonArea (i).contains (event.getPosition()))
+            if (getButtonArea (i).contains (event.getPosition()))
             {
-                setOnce (parameter->convertTo0to1 (static_cast<float> (i)));
-                refresh();
+                choose (i);
             }
         }
     }
 
+    void addKeyTargets (juce::Component& owner, std::vector<KeyTarget>& targets) override
+    {
+        for (int i = 0; i < choices.size(); ++i)
+        {
+            targets.push_back ({this, owner.getLocalArea (this, getButtonArea (i)), [this, i] { choose (i); }, {}, {}});
+        }
+    }
+
 private:
+    void choose (int index)
+    {
+        const juce::RangedAudioParameter* parameter = findParameter();
+        if (parameter == nullptr)
+            return;
+
+        setOnce (parameter->convertTo0to1 (static_cast<float> (index)));
+        refresh();
+    }
+
     juce::Rectangle<int> getButtonArea (int index) const
     {
         const juce::Rectangle<int> area = getControlArea().reduced (3, 0).withSizeKeepingCentre (getWidth() - 6, 28);
@@ -350,6 +371,10 @@ public:
         box.setSelectedItemIndex (juce::roundToInt (parameter.convertFrom0to1 (parameter.getValue())), juce::dontSendNotification);
     }
 
+    void addKeyTargets (juce::Component& owner, std::vector<KeyTarget>& targets) override
+    {
+        targets.push_back (makeKeyTarget (owner, box));
+    }
     void resized() override { box.setBounds (getControlArea().withSizeKeepingCentre (getWidth() - 6, 26)); }
 
 private:
@@ -379,6 +404,10 @@ public:
         button.setToggleState (parameter.getValue() > 0.5f, juce::dontSendNotification);
     }
 
+    void addKeyTargets (juce::Component& owner, std::vector<KeyTarget>& targets) override
+    {
+        targets.push_back (makeKeyTarget (owner, button));
+    }
     void resized() override { button.setBounds (getControlArea().withSizeKeepingCentre (22, 22)); }
 
 private:
@@ -514,6 +543,14 @@ public:
         return y + kSectionPadding - 2;
     }
 
+    void addKeyTargets (juce::Component& owner, std::vector<KeyTarget>& targets)
+    {
+        for (const std::unique_ptr<Control>& control : controls)
+        {
+            control->addKeyTargets (owner, targets);
+        }
+    }
+
     Control* find (const juce::String& parameterId) const
     {
         for (const std::unique_ptr<Control>& control : controls)
@@ -569,6 +606,14 @@ InstrumentPanel::InstrumentPanel (UiContext& c)
     {
         addAndMakeVisible (child);
     }
+
+    cursor.onMoved = [this] (const KeyTarget& target)
+    {
+        if (sectionContainer.isParentOf (target.component))
+        {
+            scrollIntoView (viewport, sectionContainer.getLocalArea (target.component, target.component->getLocalBounds()));
+        }
+    };
 
     lookAndFeelChanged();
     modelChanged();
@@ -749,6 +794,23 @@ void InstrumentPanel::commitChange()
     {
         changeProcessorState (context, channelId, before, encodeProcessorState (*processor), context.continueEdit());
     }
+}
+
+std::vector<KeyTarget> InstrumentPanel::getKeyTargets()
+{
+    std::vector<KeyTarget> targets;
+    if (presetBox.isVisible())
+    {
+        targets.push_back (makeKeyTarget (*this, presetBox));
+        targets.push_back (makeKeyTarget (*this, previousPreset));
+        targets.push_back (makeKeyTarget (*this, nextPreset));
+    }
+    for (const std::unique_ptr<Section>& section : sections)
+    {
+        section->addKeyTargets (*this, targets);
+    }
+
+    return targets;
 }
 
 bool InstrumentPanel::isKeyShown (int key) const { return keyboardState.isNoteOnForChannels (0xffff, key); }

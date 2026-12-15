@@ -15,6 +15,9 @@ public:
 
     bool arrowPressed (juce::Point<int> direction, const juce::ModifierKeys& mods) override;
     bool runCommand (EditCommand command) override;
+    bool enterPressed() override;
+    bool escapePressed() override;
+    void hideKeyCursor() override;
     void toggleSlideMode();
 
     void paint (juce::Graphics& g) override;

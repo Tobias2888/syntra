@@ -202,4 +202,34 @@ juce::Font SyntraLookAndFeel::getComboBoxFont (juce::ComboBox&) { return juce::F
 juce::Font SyntraLookAndFeel::getTextButtonFont (juce::TextButton&, int) { return juce::FontOptions (13.0f); }
 
 int SyntraLookAndFeel::getDefaultScrollbarWidth() { return 10; }
+
+std::unique_ptr<juce::AlertWindow> SyntraLookAndFeel::createAlertWindowForOptions (const juce::MessageBoxOptions& options)
+{
+    std::unique_ptr<juce::AlertWindow> window = LookAndFeel_V4::createAlertWindowForOptions (options);
+    window->addKeyListener (&dialogKeys);
+    return window;
+}
+
+bool SyntraLookAndFeel::DialogKeys::keyPressed (const juce::KeyPress& key, juce::Component* source)
+{
+    const juce::AlertWindow* window = dynamic_cast<juce::AlertWindow*> (source);
+    const bool isTab = key.isKeyCode (juce::KeyPress::tabKey);
+    const bool forward =
+        key.isKeyCode (juce::KeyPress::rightKey) || key.isKeyCode (juce::KeyPress::downKey) || (isTab && !key.getModifiers().isShiftDown());
+    const bool backward = key.isKeyCode (juce::KeyPress::leftKey) || key.isKeyCode (juce::KeyPress::upKey) || (isTab && !forward);
+    if (window == nullptr || (!forward && !backward) || window->getNumButtons() == 0)
+        return false;
+
+    const int count = window->getNumButtons();
+    int target = 0;
+    for (int i = 0; i < count; ++i)
+    {
+        if (window->getButton (i)->hasKeyboardFocus (true))
+        {
+            target = (i + (forward ? 1 : count - 1)) % count;
+        }
+    }
+    window->getButton (target)->grabKeyboardFocus();
+    return true;
+}
 } // namespace syntra

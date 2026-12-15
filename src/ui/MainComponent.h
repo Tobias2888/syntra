@@ -70,6 +70,8 @@ private:
     void menuItemSelected (int itemId, int menuIndex) override;
 
     bool runCommand (EditCommand command);
+    ModelView* getActiveView() const;
+    bool handleNavigation (const juce::KeyPress& key);
     bool handleArrow (const juce::KeyPress& key);
     bool handleShortcut (const juce::KeyPress& key);
     void updatePanelButtons();

@@ -227,11 +227,16 @@ void ParameterSlider::mouseWheelMove (const juce::MouseEvent& event, const juce:
         return;
 
     const float direction = moved > 0.0f ? 1.0f : -1.0f;
-    const double value = getScrolledValue (wheel.isSmooth ? moved / kWheelNotch : direction, event.mods);
+    stepValue (wheel.isSmooth ? moved / kWheelNotch : direction, event.mods);
+    showPopup (event);
+}
+
+void ParameterSlider::stepValue (float steps, const juce::ModifierKeys& mods)
+{
+    const double value = getScrolledValue (steps, mods);
     const juce::uint32 now = juce::Time::getMillisecondCounter();
     const bool continuesEdit = now - std::exchange (lastWheelTime, now) < kWheelEditMs;
     changeValue (value, continuesEdit);
-    showPopup (event);
 }
 
 void ParameterSlider::showPopup (const juce::MouseEvent& event)

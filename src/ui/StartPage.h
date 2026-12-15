@@ -2,6 +2,7 @@
 
 #include "ui/CoverImage.h"
 #include "ui/Icons.h"
+#include "ui/KeyboardCursor.h"
 #include "ui/ProjectLibrary.h"
 #include "ui/SongTabs.h"
 
@@ -28,6 +29,8 @@ public:
     int getNumCards() const;
 
     void paint (juce::Graphics& g) override;
+    void paintOverChildren (juce::Graphics& g) override { cursor.paint (g); }
+    void mouseDown (const juce::MouseEvent&) override { cursor.hide(); }
     void resized() override;
     void visibilityChanged() override;
     bool keyPressed (const juce::KeyPress& key) override;
@@ -60,6 +63,8 @@ private:
     void rebuild();
     void layoutShelves();
     void loadPreviews();
+    std::vector<KeyTarget> getKeyTargets();
+    bool handleNavigation (const juce::KeyPress& key);
     void showPreview (const juce::String& path, const ProjectPreview& preview);
     void showMenu (const juce::String& path);
     void askToRemove (const juce::String& path);
@@ -79,6 +84,7 @@ private:
     std::map<juce::String, ProjectPreview> previews;
     juce::ScopedMessageBox messageBox;
     juce::TooltipWindow tooltips;
+    KeyboardCursor cursor{*this, [this] { return getKeyTargets(); }};
     juce::ThreadPool loader{juce::ThreadPoolOptions{}.withNumberOfThreads (1)};
 };
 } // namespace syntra

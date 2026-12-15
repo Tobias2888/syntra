@@ -1,6 +1,6 @@
 #pragma once
 
-#include "ui/Controls.h"
+#include "ui/KeyboardCursor.h"
 #include "ui/PanGesture.h"
 
 namespace syntra
@@ -16,13 +16,19 @@ public:
 
     void renameSelectedInsert();
     bool arrowPressed (juce::Point<int> direction, const juce::ModifierKeys& mods) override;
+    bool enterPressed() override;
+    bool escapePressed() override { return controls.goBack(); }
+    void hideKeyCursor() override { controls.hide(); }
 
     void paint (juce::Graphics& g) override;
+    void paintOverChildren (juce::Graphics& g) override { controls.paint (g); }
     void resized() override;
 
 private:
     void modelChanged() override;
     void showInsert (int index);
+    MixerStrip* findStrip (int index) const;
+    std::vector<KeyTarget> getKeyTargets();
 
     juce::Viewport viewport;
     juce::Component stripContainer;
@@ -30,5 +36,6 @@ private:
     std::vector<std::unique_ptr<MixerStrip>> strips;
     std::unique_ptr<SlotRack> slots;
     std::unique_ptr<PanGesture> pan;
+    KeyboardCursor controls{*this, [this] { return getKeyTargets(); }};
 };
 } // namespace syntra

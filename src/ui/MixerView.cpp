@@ -12,6 +12,7 @@ namespace
     constexpr int kMasterWidth = 76;
     constexpr int kSlotRackWidth = 190;
     constexpr int kSlotHeight = 26;
+    constexpr int kBypassWidth = 24;
 
     juce::String getSlotName (const Slot& slot)
     {
@@ -75,6 +76,20 @@ public:
     }
 
     int getIndex() const { return index; }
+
+    void stepVolume (float steps, const juce::ModifierKeys& mods) { fader.stepValue (steps, mods); }
+
+    void addKeyTargets (juce::Component& owner, std::vector<KeyTarget>& targets)
+    {
+        for (ParameterSlider* slider : std::initializer_list<ParameterSlider*>{&fader, &pan})
+        {
+            targets.push_back (makeKeyTarget (owner, *slider));
+        }
+        for (juce::Button* button : std::initializer_list<juce::Button*>{&mute, &solo, &arm})
+        {
+            targets.push_back (makeKeyTarget (owner, *button));
+        }
+    }
 
     void rename()
     {
@@ -189,6 +204,20 @@ public:
         deletions.paint (g);
     }
 
+    void addKeyTargets (juce::Component& owner, std::vector<KeyTarget>& targets)
+    {
+        for (int i = 0; i < MixerInsert::kNumSlots; ++i)
+        {
+            const juce::Rectangle<int> row = owner.getLocalArea (this, getSlotBounds (i).reduced (0, 2));
+            const bool used = getInsert().isValid() && getInsert().getSlot (i).isValid();
+            targets.push_back ({this, used ? row.withTrimmedRight (kBypassWidth) : row, [this, i] { showMenu (i); }, {}, {}});
+            if (used)
+            {
+                targets.push_back ({this, row.withLeft (row.getRight() - kBypassWidth), [this, i] { toggleBypass (i); }, {}, {}});
+            }
+        }
+    }
+
     void mouseMove (const juce::MouseEvent& event) override { setHovered (getSlotAt (event.getPosition())); }
 
     void mouseExit (const juce::MouseEvent&) override { setHovered (-1); }
@@ -218,10 +247,10 @@ public:
         if (index < 0 || event.mods.isMiddleButtonDown())
             return;
 
-        Slot slot = getInsert().getSlot (index);
-        if (slot.isValid() && event.x > getWidth() - 28)
+        const Slot slot = getInsert().getSlot (index);
+        if (slot.isValid() && event.x > getWidth() - kBypassWidth - 4)
         {
-            slot.setBypassed (!slot.isBypassed(), context.beginEdit (TRANS ("Bypass effect")));
+            toggleBypass (index);
             return;
         }
 
@@ -230,6 +259,12 @@ public:
 
 private:
     MixerInsert getInsert() const { return context.project.getInsert (context.getSelectedInsert()); }
+
+    void toggleBypass (int index)
+    {
+        Slot slot = getInsert().getSlot (index);
+        slot.setBypassed (!slot.isBypassed(), context.beginEdit (TRANS ("Bypass effect")));
+    }
 
     static int getRouteTarget (const MixerInsert& insert)
     {
@@ -343,24 +378,41 @@ MixerView::MixerView (UiContext& c) : ModelView (c), slots (std::make_unique<Slo
 
 MixerView::~MixerView() = default;
 
-void MixerView::renameSelectedInsert()
+MixerStrip* MixerView::findStrip (int index) const
 {
-    const int selected = context.getSelectedInsert();
-    if (master != nullptr && master->getIndex() == selected)
-    {
-        master->rename();
-        return;
-    }
+    if (master != nullptr && master->getIndex() == index)
+        return master.get();
 
     for (const std::unique_ptr<MixerStrip>& strip : strips)
     {
-        if (strip->getIndex() == selected)
-        {
-            showInsert (selected);
-            strip->rename();
-            return;
-        }
+        if (strip->getIndex() == index)
+            return strip.get();
     }
+
+    return nullptr;
+}
+
+std::vector<KeyTarget> MixerView::getKeyTargets()
+{
+    std::vector<KeyTarget> targets;
+    MixerStrip* strip = findStrip (context.getSelectedInsert());
+    if (strip != nullptr)
+    {
+        strip->addKeyTargets (*this, targets);
+    }
+    slots->addKeyTargets (*this, targets);
+    return targets;
+}
+
+void MixerView::renameSelectedInsert()
+{
+    const int selected = context.getSelectedInsert();
+    MixerStrip* strip = findStrip (selected);
+    if (strip == nullptr)
+        return;
+
+    showInsert (selected);
+    strip->rename();
 }
 
 void MixerView::showInsert (int index)
@@ -374,15 +426,35 @@ void MixerView::showInsert (int index)
     }
 }
 
-bool MixerView::arrowPressed (juce::Point<int> direction, const juce::ModifierKeys&)
+bool MixerView::arrowPressed (juce::Point<int> direction, const juce::ModifierKeys& mods)
 {
+    if (controls.isActive())
+        return controls.move (direction, mods);
+
+    if (direction.y != 0)
+    {
+        MixerStrip* strip = findStrip (context.getSelectedInsert());
+        if (strip == nullptr)
+            return false;
+
+        showInsert (strip->getIndex());
+        strip->stepVolume (static_cast<float> (-direction.y), mods);
+        return true;
+    }
+
     const int target = context.getSelectedInsert() + direction.x;
-    if (direction.x == 0 || !context.project.getInsert (target).isValid())
+    if (!context.project.getInsert (target).isValid())
         return false;
 
     context.selectInsert (target);
     showInsert (target);
     return true;
+}
+
+bool MixerView::enterPressed()
+{
+    showInsert (context.getSelectedInsert());
+    return controls.press();
 }
 
 void MixerView::paint (juce::Graphics& g)

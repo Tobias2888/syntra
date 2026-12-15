@@ -183,6 +183,13 @@ StartPage::StartPage (juce::PropertiesFile& settings)
         addAndMakeVisible (child);
     }
 
+    cursor.onMoved = [this] (const KeyTarget& target)
+    {
+        if (shelfView.isParentOf (target.component))
+        {
+            scrollIntoView (viewport, target.component->getBounds().expanded (kMargin));
+        }
+    };
     setWantsKeyboardFocus (true);
     refresh();
 }
@@ -203,6 +210,7 @@ void StartPage::setSongTabs (SongTabs& tabs)
 
 void StartPage::visibilityChanged()
 {
+    cursor.hide();
     if (!isVisible())
     {
         stopTimer();
@@ -380,6 +388,15 @@ void StartPage::askToRemove (const juce::String& path)
                                                              library.remove (path);
                                                              refresh();
                                                          }
+                                                         const juce::Component::SafePointer<StartPage> self (this);
+                                                         juce::MessageManager::callAsync (
+                                                             [self]
+                                                             {
+                                                                 if (self != nullptr && self->isShowing())
+                                                                 {
+                                                                     self->grabKeyboardFocus();
+                                                                 }
+                                                             });
                                                      });
 }
 
@@ -507,8 +524,59 @@ juce::PopupMenu StartPage::getMenuForIndex (int index, const juce::String&)
     return menu;
 }
 
+std::vector<KeyTarget> StartPage::getKeyTargets()
+{
+    std::vector<KeyTarget> targets{makeKeyTarget (*this, *newTile), makeKeyTarget (*this, *openTile), makeKeyTarget (*this, demoButton)};
+    for (const Shelf& shelf : shelves)
+    {
+        for (const std::unique_ptr<Card>& card : shelf.cards)
+        {
+            targets.push_back ({card.get(),
+                                getLocalArea (card.get(), card->getLocalBounds()),
+                                [this, path = card->getPath()] { openProject (path); },
+                                {},
+                                {}});
+        }
+    }
+
+    return targets;
+}
+
+bool StartPage::handleNavigation (const juce::KeyPress& key)
+{
+    const juce::ModifierKeys mods = key.getModifiers();
+    if (mods.isCommandDown() || mods.isAltDown())
+        return false;
+    if (key.isKeyCode (juce::KeyPress::tabKey))
+    {
+        cursor.step (mods.isShiftDown() ? -1 : 1);
+        return true;
+    }
+    if (key == juce::KeyPress::escapeKey)
+        return cursor.goBack();
+    if (key == juce::KeyPress::returnKey)
+        return cursor.press();
+
+    const std::array<std::pair<int, juce::Point<int>>, 4> arrows{{{juce::KeyPress::leftKey, {-1, 0}},
+                                                                  {juce::KeyPress::rightKey, {1, 0}},
+                                                                  {juce::KeyPress::upKey, {0, -1}},
+                                                                  {juce::KeyPress::downKey, {0, 1}}}};
+    for (const std::pair<int, juce::Point<int>>& arrow : arrows)
+    {
+        if (key.isKeyCode (arrow.first))
+            return cursor.move (arrow.second, mods);
+    }
+
+    return false;
+}
+
 bool StartPage::keyPressed (const juce::KeyPress& key)
 {
+    if (isCurrentlyBlockedByAnotherModalComponent())
+        return false;
+    if (handleNavigation (key))
+        return true;
+
     const juce::ModifierKeys command = juce::ModifierKeys::commandModifier;
     const std::array<std::pair<juce::KeyPress, const std::function<void()>*>, 3> shortcuts{
         {{juce::KeyPress ('n', command, 0), &onNew},

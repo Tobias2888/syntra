@@ -1,8 +1,8 @@
 #pragma once
 
 #include "engine/BuiltinProcessor.h"
-#include "ui/Controls.h"
 #include "ui/Icons.h"
+#include "ui/KeyboardCursor.h"
 
 #include <juce_audio_utils/juce_audio_utils.h>
 
@@ -17,7 +17,13 @@ public:
     explicit InstrumentPanel (UiContext& context);
     ~InstrumentPanel() override;
 
+    bool arrowPressed (juce::Point<int> direction, const juce::ModifierKeys& mods) override { return cursor.move (direction, mods); }
+    bool enterPressed() override { return cursor.press(); }
+    bool escapePressed() override { return cursor.goBack(); }
+    void hideKeyCursor() override { cursor.hide(); }
+
     void paint (juce::Graphics& g) override;
+    void paintOverChildren (juce::Graphics& g) override { cursor.paint (g); }
     void resized() override;
     void lookAndFeelChanged() override;
 
@@ -49,6 +55,7 @@ private:
     void layoutSections();
     void beginChange (const juce::String& editName);
     void commitChange();
+    std::vector<KeyTarget> getKeyTargets();
 
     juce::String channelId;
     juce::String typeId;
@@ -64,5 +71,6 @@ private:
     juce::String playingChannel;
     std::set<int> playingKeys;
     bool mirroring = false;
+    KeyboardCursor cursor{*this, [this] { return getKeyTargets(); }};
 };
 } // namespace syntra

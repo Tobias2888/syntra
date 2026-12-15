@@ -430,6 +430,10 @@ bool ModelView::runCommand (EditCommand) { return false; }
 
 bool ModelView::arrowPressed (juce::Point<int>, const juce::ModifierKeys&) { return false; }
 
+bool ModelView::enterPressed() { return false; }
+
+bool ModelView::escapePressed() { return false; }
+
 void ModelView::handleAsyncUpdate() { modelChanged(); }
 
 void ModelView::valueTreePropertyChanged (juce::ValueTree&, const juce::Identifier&) { triggerAsyncUpdate(); }

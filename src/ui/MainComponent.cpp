@@ -189,7 +189,7 @@ void MainComponent::suspend()
 bool MainComponent::keyPressed (const juce::KeyPress& key)
 {
     juce::NullCheckedInvocation::invoke (onActivated);
-    if (handleShortcut (key))
+    if (handleNavigation (key) || handleShortcut (key))
         return true;
 
     if (handleArrow (key))
@@ -225,10 +225,38 @@ bool MainComponent::keyStateChanged (bool)
     return false;
 }
 
-bool MainComponent::runCommand (EditCommand command)
+ModelView* MainComponent::getActiveView() const
 {
     const PanelId active = workspace.getActivePanel();
-    ModelView* view = workspace.isPanelOpen (active) ? dynamic_cast<ModelView*> (workspace.getContent (active)) : nullptr;
+    return workspace.isPanelOpen (active) ? dynamic_cast<ModelView*> (workspace.getContent (active)) : nullptr;
+}
+
+bool MainComponent::handleNavigation (const juce::KeyPress& key)
+{
+    const juce::ModifierKeys mods = key.getModifiers();
+    if (key.isKeyCode (juce::KeyPress::tabKey) && !mods.isCommandDown() && !mods.isAltDown())
+    {
+        workspace.stepChoice (mods.isShiftDown() ? -1 : 1);
+        return true;
+    }
+
+    const bool enter = key == juce::KeyPress::returnKey;
+    const bool escape = key == juce::KeyPress::escapeKey;
+    if (!enter && !escape)
+        return false;
+    if (workspace.isChoosing())
+    {
+        workspace.finishChoosing (enter);
+        return true;
+    }
+
+    ModelView* view = getActiveView();
+    return view != nullptr && (enter ? view->enterPressed() : view->escapePressed());
+}
+
+bool MainComponent::runCommand (EditCommand command)
+{
+    ModelView* view = getActiveView();
     return view != nullptr && view->runCommand (command);
 }
 
@@ -238,10 +266,14 @@ bool MainComponent::handleArrow (const juce::KeyPress& key)
                                                                   {juce::KeyPress::rightKey, {1, 0}},
                                                                   {juce::KeyPress::upKey, {0, -1}},
                                                                   {juce::KeyPress::downKey, {0, 1}}}};
-    const PanelId active = workspace.getActivePanel();
-    ModelView* view = workspace.isPanelOpen (active) ? dynamic_cast<ModelView*> (workspace.getContent (active)) : nullptr;
+    ModelView* view = getActiveView();
     for (const std::pair<int, juce::Point<int>>& arrow : arrows)
     {
+        if (workspace.isChoosing() && key.isKeyCode (arrow.first))
+        {
+            workspace.moveChoice (arrow.second);
+            return true;
+        }
         if (view != nullptr && key.isKeyCode (arrow.first))
             return view->arrowPressed (arrow.second, key.getModifiers());
     }

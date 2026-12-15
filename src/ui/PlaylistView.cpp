@@ -4,6 +4,7 @@
 #include "ui/ChannelActions.h"
 #include "ui/Cursors.h"
 #include "ui/DeletionEffect.h"
+#include "ui/KeyboardCursor.h"
 #include "ui/LoopBar.h"
 #include "ui/NoteThumbnail.h"
 #include "ui/PanGesture.h"
@@ -269,6 +270,7 @@ public:
                 paintClip (g, clip);
             }
             deletions.paint (g);
+            paintKeyPosition (g);
             if (!marquee.isEmpty())
             {
                 g.setColour (findColour (themeAccent).withAlpha (0.15f));
@@ -568,16 +570,12 @@ public:
         return false;
     }
 
-    void arrowPressed (juce::Point<int> direction, const juce::ModifierKeys& mods)
+    bool arrowPressed (juce::Point<int> direction, const juce::ModifierKeys& mods)
     {
         pauseFollowing();
         if (selection.empty())
         {
-            grid.scrollTick = juce::jmax (0.0, grid.scrollTick + static_cast<double> (direction.x * grid.barTicks));
-            scrollY += static_cast<float> (direction.y) * 48.0f;
-            updateScrollBars();
-            repaint();
-            return;
+            return moveKeyCursor (direction, mods.isCommandDown());
         }
 
         const bool resize = mods.isShiftDown() && direction.x != 0;
@@ -596,9 +594,162 @@ public:
         }
         originals.clear();
         showClip (dragged);
+        return true;
+    }
+
+    void placeKeyCursor()
+    {
+        const juce::int64 visibleTick = static_cast<juce::int64> (std::ceil (grid.scrollTick));
+        const int track = getTrackAt (static_cast<float> (kRulerHeight) + 1.0f);
+        keyCursor = KeyCursor{grid.snapDown (visibleTick + grid.snapTicks - 1), juce::jmax (0, track)};
+        showKeyCursor();
+    }
+
+    bool enterPressed()
+    {
+        if (releaseSelection())
+            return true;
+        if (!keyCursor.has_value())
+        {
+            placeKeyCursor();
+            return true;
+        }
+        if (keyCursor->tick < 0)
+        {
+            toggleTrackMute (keyCursor->track, false);
+            return true;
+        }
+
+        const Clip existing = findClipAtKeyCursor();
+        if (existing.isValid())
+        {
+            selection.assign (1, existing);
+            if (existing.getKind() == "pattern")
+            {
+                context.selectPattern (existing.getRefId());
+            }
+            repaint();
+            return true;
+        }
+
+        const Pattern pattern = context.getSelectedPattern();
+        if (pattern.isValid())
+        {
+            context.project.addClip ("pattern", pattern.getId(), keyCursor->track, keyCursor->tick, pattern.getLengthTicks(),
+                                     context.beginEdit (TRANS ("Place clip")));
+        }
+        return true;
+    }
+
+    bool escapePressed()
+    {
+        if (releaseSelection())
+            return true;
+
+        const bool wasVisible = keyCursor.has_value();
+        hideKeyCursor();
+        return wasVisible;
+    }
+
+    void hideKeyCursor()
+    {
+        keyCursor.reset();
+        repaint();
     }
 
 private:
+    struct KeyCursor
+    {
+        juce::int64 tick;
+        int track;
+    };
+
+    bool releaseSelection()
+    {
+        if (selection.empty())
+            return false;
+
+        keyCursor = KeyCursor{selection.front().getStart(), selection.front().getTrack()};
+        selection.clear();
+        repaint();
+        return true;
+    }
+
+    bool moveKeyCursor (juce::Point<int> direction, bool far)
+    {
+        if (!keyCursor.has_value())
+        {
+            placeKeyCursor();
+            return true;
+        }
+        if (direction.x < 0 && keyCursor->tick < 0)
+            return false;
+
+        const juce::int64 step = far ? grid.barTicks * 4 : grid.snapTicks;
+        const juce::int64 aligned = keyCursor->tick / step * step;
+        if (direction.x < 0)
+        {
+            keyCursor->tick = keyCursor->tick == 0 ? -1 : (aligned < keyCursor->tick ? aligned : aligned - step);
+        }
+        if (direction.x > 0)
+        {
+            keyCursor->tick = keyCursor->tick < 0 ? 0 : aligned + step;
+        }
+
+        const int lastTrack = juce::jmax (0, static_cast<int> (context.project.getTracks().size()) - 1);
+        keyCursor->track = juce::jlimit (0, lastTrack, keyCursor->track + direction.y);
+        showKeyCursor();
+        return true;
+    }
+
+    void showKeyCursor()
+    {
+        const juce::int64 tick = juce::jmax (static_cast<juce::int64> (0), keyCursor->tick);
+        const juce::Range<float> track = getTrackRange (keyCursor->track);
+        showArea ({static_cast<float> (kTrackHeaderWidth) + grid.tickToX (tick), track.getStart(), grid.lengthToWidth (grid.snapTicks),
+                   track.getLength()},
+                  tick);
+    }
+
+    Clip findClipAtKeyCursor() const
+    {
+        Clip found;
+        for (const Clip& clip : context.project.getClips())
+        {
+            const bool covers = clip.getStart() <= keyCursor->tick && clip.getStart() + clip.getLength() > keyCursor->tick;
+            if (covers && clip.getTrack() == keyCursor->track)
+            {
+                found = clip;
+            }
+        }
+
+        return found;
+    }
+
+    void paintKeyPosition (juce::Graphics& g) const
+    {
+        if (!keyCursor.has_value() || !selection.empty())
+            return;
+
+        const juce::Range<float> track = getTrackRange (keyCursor->track);
+        const juce::Graphics::ScopedSaveState savedState (g);
+        if (keyCursor->tick < 0)
+        {
+            g.reduceClipRegion (getContentArea().withTrimmedTop (kRulerHeight));
+            paintKeyCursor (
+                g,
+                juce::Rectangle<float> (0.0f, track.getStart(), static_cast<float> (kTrackHeaderWidth), track.getLength()).reduced (2.0f),
+                *this);
+            return;
+        }
+
+        g.reduceClipRegion (getClipArea());
+        const Clip clip = findClipAtKeyCursor();
+        const juce::Rectangle<float> cell (static_cast<float> (kTrackHeaderWidth) + grid.tickToX (keyCursor->tick), track.getStart(),
+                                           grid.lengthToWidth (grid.snapTicks), track.getLength());
+        paintKeyCursor (g, (clip.isValid() ? getClipBounds (clip) : cell).reduced (1.0f), *this);
+    }
+
     struct Original
     {
         Clip clip;
@@ -722,13 +873,14 @@ private:
         }
     }
 
-    void showClip (const Clip& clip)
+    void showClip (const Clip& clip) { showArea (getClipBounds (clip), clip.getStart()); }
+
+    void showArea (juce::Rectangle<float> bounds, juce::int64 start)
     {
         const juce::Rectangle<float> area = getClipArea().toFloat();
-        const juce::Rectangle<float> bounds = getClipBounds (clip);
         if (bounds.getX() < area.getX() || bounds.getWidth() > area.getWidth())
         {
-            grid.scrollTick = static_cast<double> (clip.getStart());
+            grid.scrollTick = static_cast<double> (start);
         }
         else if (bounds.getRight() > area.getRight())
         {
@@ -776,6 +928,11 @@ private:
 
     void deleteSelection()
     {
+        const Clip underCursor = selection.empty() && keyCursor.has_value() ? findClipAtKeyCursor() : Clip();
+        if (underCursor.isValid())
+        {
+            selection.assign (1, underCursor);
+        }
         if (selection.empty())
             return;
 
@@ -1130,6 +1287,7 @@ private:
     std::vector<Original> originals;
     Original grabbed{};
     juce::Rectangle<float> marquee;
+    std::optional<KeyCursor> keyCursor;
     bool clickedInSelection = false;
     juce::int64 grabOffset = 0;
     juce::String tipText;
@@ -1193,10 +1351,65 @@ bool PlaylistView::runCommand (EditCommand command) { return canvas->runCommand 
 bool PlaylistView::arrowPressed (juce::Point<int> direction, const juce::ModifierKeys& mods)
 {
     if (pickerActive && direction.y != 0)
+    {
+        pickerKeys = true;
+        repaint();
         return stepPattern (direction.y, mods.isAltDown());
+    }
+    if (pickerActive && direction.x > 0)
+        return enterPressed();
 
-    canvas->arrowPressed (direction, mods);
+    const bool reachesPicker = !pickerActive && !canvas->arrowPressed (direction, mods);
+    if (reachesPicker)
+    {
+        canvas->hideKeyCursor();
+        pickerActive = true;
+        pickerKeys = true;
+        repaint();
+    }
     return true;
+}
+
+bool PlaylistView::enterPressed()
+{
+    pickerKeys = false;
+    repaint();
+    if (std::exchange (pickerActive, false))
+    {
+        canvas->placeKeyCursor();
+        return true;
+    }
+
+    return canvas->enterPressed();
+}
+
+bool PlaylistView::escapePressed()
+{
+    if (!std::exchange (pickerKeys, false))
+        return canvas->escapePressed();
+
+    repaint();
+    return true;
+}
+
+void PlaylistView::hideKeyCursor()
+{
+    pickerKeys = false;
+    canvas->hideKeyCursor();
+    repaint();
+}
+
+void PlaylistView::paintOverChildren (juce::Graphics& g)
+{
+    const std::vector<Pattern> patterns = context.project.getPatterns();
+    const std::vector<Pattern>::const_iterator selected = std::find (patterns.begin(), patterns.end(), context.getSelectedPattern());
+    if (!pickerKeys || selected == patterns.end())
+        return;
+
+    const int y = static_cast<int> (selected - patterns.begin()) * kPickerRowHeight;
+    const juce::Rectangle<int> row = juce::Rectangle<int> (0, y, picker->getWidth(), kPickerRowHeight).reduced (4, 2);
+    g.reduceClipRegion (pickerViewport.getBounds());
+    paintKeyCursor (g, getLocalArea (picker.get(), row).toFloat(), *this);
 }
 
 bool PlaylistView::stepPattern (int offset, bool move)

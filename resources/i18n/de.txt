@@ -12,6 +12,7 @@ countries: de at ch li lu
 "Add to favorites" = "Zu Favoriten hinzufügen"
 "Arm for recording" = "Für Aufnahme scharf schalten"
 "Arm insert" = "Insert scharf schalten"
+"Arrow keys or Tab: choose, Enter: open, Esc: cancel" = "Pfeiltasten oder Tab: wählen, Enter: öffnen, Esc: abbrechen"
 "Assets" = "Assets"
 "Audio" = "Audio"
 "Backbeat (beats 2 and 4)" = "Backbeat (Schlag 2 und 4)"

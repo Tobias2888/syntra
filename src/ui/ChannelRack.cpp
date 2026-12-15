@@ -22,6 +22,7 @@ namespace
     constexpr float kPullScrollSpeed = 5.0f;
     constexpr float kWheelScrollSpeed = 400.0f;
     constexpr int kDragRepeatMs = 30;
+    constexpr int kFirstKeyColumn = -5;
     constexpr int kDragScrollSpeed = 8;
     constexpr std::array<juce::uint32, 10> kChannelColours{0xff5fa8d3, 0xffe07a5f, 0xff81b29a, 0xfff2cc8f, 0xffb388eb,
                                                            0xff4ecdc4, 0xffff6b9d, 0xffc7d36f, 0xffff9f43, 0xff8a9ba8};
@@ -106,6 +107,21 @@ public:
             paintStep (g, i, velocities[static_cast<size_t> (i)], colour);
         }
         deletions.paint (g);
+    }
+
+    void toggleStep (int step)
+    {
+        Pattern pattern = context.getSelectedPattern();
+        if (!pattern.isValid())
+            return;
+        if (!usesSteps (getNotes (pattern)))
+        {
+            juce::NullCheckedInvocation::invoke (context.showPanel, PanelId::PianoRoll);
+            return;
+        }
+
+        context.beginEdit (TRANS ("Edit steps"));
+        setStep (step, !findStep (pattern, step).isValid());
     }
 
     void mouseDown (const juce::MouseEvent& event) override
@@ -354,6 +370,24 @@ public:
     const juce::String& getId() const { return channelId; }
 
     void rename() { name.showEditor(); }
+
+    void toggleStep (int step) { steps.toggleStep (step); }
+
+    KeyTarget getKeyTarget (juce::Component& owner, int column)
+    {
+        const std::array<ParameterSlider*, 3> sliders{&insert, &volume, &pan};
+        const int slider = -2 - column;
+        if (juce::isPositiveAndBelow (slider, static_cast<int> (sliders.size())))
+            return makeKeyTarget (owner, *sliders[static_cast<size_t> (slider)]);
+        if (column == kFirstKeyColumn)
+            return makeKeyTarget (owner, mute);
+
+        return {this,
+                owner.getLocalArea (this, getNameArea()),
+                [this] { juce::NullCheckedInvocation::invoke (context.showPanel, PanelId::PianoRoll); },
+                {},
+                {}};
+    }
 
     void setScroll (float scroll) { steps.setScroll (scroll); }
 
@@ -816,15 +850,14 @@ void ChannelRack::renameSelectedChannel()
 
 bool ChannelRack::arrowPressed (juce::Point<int> direction, const juce::ModifierKeys& mods)
 {
-    if (direction.y != 0)
+    if (direction.y != 0 && mods.isAltDown())
     {
-        stepChannel (direction.y, mods.isAltDown());
+        stepChannel (direction.y, true);
         return true;
     }
     if (!mods.isAltDown())
     {
-        followPausedUntil = juce::Time::getMillisecondCounter() + kFollowPauseMs;
-        setStepScroll (stepScroll + static_cast<float> (direction.x) * getStepX (kStepsPerGroup));
+        moveKeyCursor (direction, mods);
         return true;
     }
 
@@ -835,6 +868,160 @@ bool ChannelRack::arrowPressed (juce::Point<int> direction, const juce::Modifier
         rotateNotes (pattern, channel.getId(), direction.x * kStepTicks, context.beginEdit (TRANS ("Shift steps")));
     }
     return true;
+}
+
+ChannelRow* ChannelRack::getSelectedChannelRow() const
+{
+    const size_t row = static_cast<size_t> (getSelectedRow());
+    return row < rows.size() ? rows[row].get() : nullptr;
+}
+
+void ChannelRack::moveKeyCursor (juce::Point<int> direction, const juce::ModifierKeys& mods)
+{
+    repaint();
+    ChannelRow* row = getSelectedChannelRow();
+    if (row == nullptr)
+    {
+        keys.visible = true;
+        keys.onAddButton = true;
+        return;
+    }
+    if (keys.adjusting)
+    {
+        row->getKeyTarget (*this, keys.column).adjust (static_cast<float> (direction.x - direction.y), mods);
+        return;
+    }
+
+    const int numSteps = getNumSteps (context.getSelectedPattern());
+    const bool extends = mods.isShiftDown() && keys.visible && keys.column >= 0 && !keys.onAddButton;
+    if (extends && !keys.anchor.has_value())
+    {
+        keys.anchor = Cell{getSelectedRow(), keys.column};
+    }
+    if (!extends && std::exchange (keys.anchor, std::nullopt).has_value())
+    {
+        setSelection ({});
+    }
+
+    if (direction.y != 0)
+    {
+        const bool onLastRow = getSelectedRow() == static_cast<int> (rows.size()) - 1;
+        if (std::exchange (keys.onAddButton, false) && direction.y < 0)
+            return;
+        if (direction.y > 0 && onLastRow && keys.visible && !extends)
+        {
+            keys.onAddButton = true;
+            return;
+        }
+        stepChannel (direction.y, false);
+    }
+    else if (!keys.onAddButton)
+    {
+        const int distance = mods.isCommandDown() && keys.column >= 0 ? kStepsPerGroup : 1;
+        const int lowest = extends || (distance > 1 && keys.column > 0) ? 0 : kFirstKeyColumn;
+        keys.visible = true;
+        keys.column = juce::jlimit (lowest, juce::jmax (lowest, numSteps - 1), keys.column + direction.x * distance);
+        scrollIntoView (viewport, {0, getSelectedRow() * kRowHeight, 1, kRowHeight});
+    }
+    if (keys.column < 0)
+        return;
+
+    showCells ({getSelectedRow(), keys.column, 1, 1});
+    if (extends)
+    {
+        const int firstRow = juce::jmin (keys.anchor->first, getSelectedRow());
+        const int firstStep = juce::jmin (keys.anchor->second, keys.column);
+        setSelection (getCellsIn (
+            {firstRow, firstStep, std::abs (keys.anchor->first - getSelectedRow()) + 1, std::abs (keys.anchor->second - keys.column) + 1}));
+    }
+}
+
+bool ChannelRack::enterPressed()
+{
+    repaint();
+    ChannelRow* row = getSelectedChannelRow();
+    if (row == nullptr || keys.onAddButton)
+    {
+        showAddMenu();
+        return true;
+    }
+    if (!keys.visible)
+    {
+        keys.visible = true;
+        keys.column = 0;
+        scrollIntoView (viewport, {0, getSelectedRow() * kRowHeight, 1, kRowHeight});
+        showCells ({getSelectedRow(), 0, 1, 1});
+        return true;
+    }
+    if (keys.column >= 0)
+    {
+        row->toggleStep (keys.column);
+        return true;
+    }
+
+    const KeyTarget target = row->getKeyTarget (*this, keys.column);
+    if (target.adjust != nullptr)
+    {
+        keys.adjusting = !keys.adjusting;
+        return true;
+    }
+
+    target.press();
+    return true;
+}
+
+bool ChannelRack::escapePressed()
+{
+    repaint();
+    if (std::exchange (keys.adjusting, false))
+        return true;
+    if (!selection.empty())
+    {
+        keys.anchor.reset();
+        setSelection ({});
+        return true;
+    }
+
+    const bool wasVisible = keys.visible;
+    hideKeyCursor();
+    return wasVisible;
+}
+
+void ChannelRack::hideKeyCursor()
+{
+    if (keys.visible)
+    {
+        keys = {};
+        repaint();
+    }
+}
+
+void ChannelRack::paintKeys (juce::Graphics& g)
+{
+    if (!keys.visible)
+        return;
+    if (keys.onAddButton)
+    {
+        paintKeyCursor (g, addButton.getBounds().toFloat(), *this);
+        return;
+    }
+
+    ChannelRow* row = getSelectedChannelRow();
+    if (row == nullptr)
+        return;
+
+    const KeyTarget target = keys.column < 0 ? row->getKeyTarget (*this, keys.column) : KeyTarget();
+    {
+        const juce::Graphics::ScopedSaveState savedState (g);
+        g.reduceClipRegion (viewport.getBounds().withTrimmedLeft (keys.column < 0 ? 0 : kInfoWidth - 2));
+        const juce::Rectangle<float> area =
+            keys.column < 0 ? target.area.toFloat() : getCellBounds ({getSelectedRow(), keys.column, 1, 1}).reduced (1.0f, 3.0f);
+        paintKeyCursor (g, area, *this, keys.adjusting);
+    }
+    if (target.text != nullptr)
+    {
+        paintKeyValue (g, target.area, getLocalBounds(), target.text(), *this);
+    }
 }
 
 void ChannelRack::paintLoop (juce::Graphics& g) const
@@ -1102,6 +1289,13 @@ bool ChannelRack::runCommand (EditCommand command)
         return true;
     case EditCommand::Delete:
     case EditCommand::Cut:
+        if (selection.empty() && keys.visible && keys.column >= 0 && command == EditCommand::Delete)
+        {
+            selection = {{getSelectedRow(), keys.column}};
+            clearSelection (TRANS ("Delete"));
+            setSelection ({});
+            return true;
+        }
         if (selection.empty())
             return false;
         if (command == EditCommand::Cut)
@@ -1177,6 +1371,7 @@ void ChannelRack::paintOverChildren (juce::Graphics& g)
         paintLoop (g);
         paintSelection (g);
     }
+    paintKeys (g);
     if (pull.has_value())
     {
         const juce::Point<float> position (pull->x, static_cast<float> (lengthHandle->getY()));

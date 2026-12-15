@@ -3,6 +3,7 @@
 #include "ui/ChannelActions.h"
 #include "ui/Cursors.h"
 #include "ui/DeletionEffect.h"
+#include "ui/KeyboardCursor.h"
 #include "ui/LoopBar.h"
 #include "ui/PanGesture.h"
 #include "ui/TimeGrid.h"
@@ -13,6 +14,7 @@ namespace
 {
     const juce::Identifier kBlockStart ("blockStart");
     const juce::Identifier kBlockLength ("blockLength");
+    constexpr int kKeyPreviewMs = 220;
     constexpr float kEndGrabDistance = 5.0f;
     constexpr float kEndGripWidth = 8.0f;
     constexpr float kPullScrollStep = 24.0f;
@@ -397,11 +399,7 @@ public:
     {
         if (selection.empty())
         {
-            pauseFollowing();
-            grid.scrollTick = juce::jmax (0.0, grid.scrollTick + static_cast<double> (direction.x * grid.beatTicks));
-            scrollY += static_cast<float> (direction.y) * keyHeight * 2.0f;
-            updateScrollBars();
-            repaint();
+            moveKeyCursor (direction, mods.isCommandDown());
             return true;
         }
         if (direction.y != 0)
@@ -412,6 +410,62 @@ public:
 
         nudgeSelection (direction.x * (mods.isAltDown() ? kFineNudge : grid.snapTicks), mods.isShiftDown());
         return true;
+    }
+
+    bool enterPressed()
+    {
+        Pattern pattern = context.getSelectedPattern();
+        const Channel channel = context.getSelectedChannel();
+        if (!pattern.isValid() || !channel.isValid())
+            return false;
+        if (releaseSelection())
+            return true;
+        if (!keyCursor.has_value())
+        {
+            placeKeyCursor();
+            return true;
+        }
+
+        const Note existing = findNoteAtKeyCursor();
+        if (existing.isValid())
+        {
+            selection.assign (1, existing);
+            lastLength = existing.getLength();
+        }
+        else
+        {
+            context.beginEdit (TRANS ("Add note"));
+            addNote (pattern, channel, keyCursor->tick, keyCursor->key);
+        }
+
+        startPreview (keyCursor->key);
+        const juce::Component::SafePointer<PianoRollCanvas> self (this);
+        juce::Timer::callAfterDelay (kKeyPreviewMs,
+                                     [self]
+                                     {
+                                         if (self != nullptr && self->drag == Drag::None)
+                                         {
+                                             self->stopPreview();
+                                         }
+                                     });
+        repaint();
+        return true;
+    }
+
+    bool escapePressed()
+    {
+        if (releaseSelection())
+            return true;
+
+        const bool wasVisible = keyCursor.has_value();
+        hideKeyCursor();
+        return wasVisible;
+    }
+
+    void hideKeyCursor()
+    {
+        keyCursor.reset();
+        repaint();
     }
 
 private:
@@ -428,6 +482,94 @@ private:
         Move,
         Resize
     };
+
+    struct KeyCursor
+    {
+        juce::int64 tick;
+        int key;
+    };
+
+    bool releaseSelection()
+    {
+        if (selection.empty())
+            return false;
+
+        keyCursor = KeyCursor{selection.front().getStart(), selection.front().getKey()};
+        selection.clear();
+        repaint();
+        return true;
+    }
+
+    void placeKeyCursor()
+    {
+        const juce::int64 visibleTick = static_cast<juce::int64> (std::ceil (grid.scrollTick));
+        const juce::int64 tick = grid.snapDown (visibleTick + grid.snapTicks - 1);
+        keyCursor = KeyCursor{tick, yToKey (static_cast<float> (getNoteArea().getCentreY()))};
+        showKeyCursor();
+    }
+
+    void moveKeyCursor (juce::Point<int> direction, bool far)
+    {
+        if (!keyCursor.has_value())
+        {
+            placeKeyCursor();
+            return;
+        }
+
+        const juce::int64 step = far ? juce::jmax (grid.snapTicks, grid.beatTicks) : grid.snapTicks;
+        const juce::int64 aligned = keyCursor->tick / step * step;
+        const juce::int64 target = direction.x < 0 && aligned < keyCursor->tick ? aligned : aligned + direction.x * step;
+        keyCursor->tick = direction.x == 0 ? keyCursor->tick : juce::jmax (static_cast<juce::int64> (0), target);
+        keyCursor->key = juce::jlimit (0, kNumKeys - 1, keyCursor->key - direction.y * (far ? 12 : 1));
+        showKeyCursor();
+    }
+
+    void showKeyCursor()
+    {
+        const juce::Rectangle<float> area = getNoteArea().toFloat();
+        const float y = keyToY (keyCursor->key);
+        scrollY += juce::jmax (0.0f, y + keyHeight - area.getBottom()) - juce::jmax (0.0f, area.getY() - y);
+        showTicks (keyCursor->tick, keyCursor->tick + grid.snapTicks);
+    }
+
+    Note findNoteAtKeyCursor() const
+    {
+        Note found;
+        for (const Note& note : getNotes())
+        {
+            const bool covers = note.getStart() <= keyCursor->tick && note.getStart() + note.getLength() > keyCursor->tick;
+            if (covers && note.getKey() == keyCursor->key && note.isSlide() == slideMode)
+            {
+                found = note;
+            }
+        }
+
+        return found;
+    }
+
+    void paintKeyPosition (juce::Graphics& g) const
+    {
+        if (!keyCursor.has_value() || !selection.empty())
+            return;
+
+        const Note note = findNoteAtKeyCursor();
+        const juce::Rectangle<float> cell (static_cast<float> (kKeyboardWidth) + grid.tickToX (keyCursor->tick), keyToY (keyCursor->key),
+                                           grid.lengthToWidth (grid.snapTicks), keyHeight);
+        paintKeyCursor (g, note.isValid() ? getNoteBounds (note) : cell, *this);
+    }
+
+    Note addNote (Pattern& pattern, const Channel& channel, juce::int64 start, int key)
+    {
+        juce::UndoManager* undo = context.continueEdit();
+        NoteList list = pattern.getNoteList (channel.getId(), true, undo);
+        Note note = list.addNote (start, lastLength, key, 0.78f, undo);
+        if (slideMode)
+        {
+            note.setSlide (true, undo);
+        }
+        extendPattern (pattern, note.getStart() + note.getLength());
+        return note;
+    }
 
     struct Original
     {
@@ -601,14 +743,7 @@ private:
         {
             const juce::int64 tick = grid.xToTick (event.position.x - static_cast<float> (kKeyboardWidth));
             const juce::int64 start = event.mods.isAltDown() ? tick : grid.snapDown (tick);
-            juce::UndoManager* undo = context.continueEdit();
-            NoteList list = pattern.getNoteList (channel.getId(), true, undo);
-            note = list.addNote (start, lastLength, yToKey (event.position.y), 0.78f, undo);
-            if (slideMode)
-            {
-                note.setSlide (true, undo);
-            }
-            extendPattern (pattern, note.getStart() + note.getLength());
+            note = addNote (pattern, channel, start, yToKey (event.position.y));
         }
         clickedInSelection = isSelected (note);
         if (!clickedInSelection)
@@ -795,6 +930,11 @@ private:
 
     void deleteSelection()
     {
+        const Note underCursor = selection.empty() && keyCursor.has_value() ? findNoteAtKeyCursor() : Note();
+        if (underCursor.isValid())
+        {
+            selection.assign (1, underCursor);
+        }
         NoteList list = getNoteList();
         if (selection.empty() || !list.isValid())
             return;
@@ -1082,6 +1222,7 @@ private:
             }
         }
         deletions.paint (g);
+        paintKeyPosition (g);
 
         const int end = area.getX() + juce::roundToInt (grid.tickToX (pattern.getLengthTicks()));
         g.setColour (findColour (themeBackground).withAlpha (0.55f));
@@ -1257,6 +1398,7 @@ private:
     Drag drag = Drag::None;
     juce::Point<float> dragStart;
     juce::Rectangle<float> marquee;
+    std::optional<KeyCursor> keyCursor;
     std::vector<Note> selection;
     std::vector<Original> originals;
     juce::int64 lastLength = kPpq;
@@ -1325,6 +1467,12 @@ PianoRoll::~PianoRoll() = default;
 bool PianoRoll::runCommand (EditCommand command) { return canvas->runCommand (command); }
 
 bool PianoRoll::arrowPressed (juce::Point<int> direction, const juce::ModifierKeys& mods) { return canvas->arrowPressed (direction, mods); }
+
+bool PianoRoll::enterPressed() { return canvas->enterPressed(); }
+
+bool PianoRoll::escapePressed() { return canvas->escapePressed(); }
+
+void PianoRoll::hideKeyCursor() { canvas->hideKeyCursor(); }
 
 void PianoRoll::toggleSlideMode()
 {

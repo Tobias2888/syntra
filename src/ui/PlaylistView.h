@@ -16,8 +16,12 @@ public:
     void renameSelectedPattern();
     bool arrowPressed (juce::Point<int> direction, const juce::ModifierKeys& mods) override;
     bool runCommand (EditCommand command) override;
+    bool enterPressed() override;
+    bool escapePressed() override;
+    void hideKeyCursor() override;
 
     void paint (juce::Graphics& g) override;
+    void paintOverChildren (juce::Graphics& g) override;
     void resized() override;
 
 private:
@@ -29,6 +33,7 @@ private:
     juce::TextButton addPatternButton;
     juce::ComboBox snapBox;
     std::unique_ptr<PlaylistCanvas> canvas;
+    bool pickerKeys = false;
     bool pickerActive = true;
 };
 } // namespace syntra

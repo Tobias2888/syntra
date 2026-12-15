@@ -19,6 +19,7 @@ public:
     std::function<void (float, juce::UndoManager*)> onEdit;
 
     void showValue (double value);
+    void stepValue (float steps, const juce::ModifierKeys& mods);
 
     juce::String getTooltip() override;
     void mouseDown (const juce::MouseEvent& event) override;
