@@ -4,7 +4,7 @@ namespace syntra
 {
 namespace
 {
-    constexpr juce::uint32 kDurationMs = 420;
+    constexpr juce::uint32 kDurationMs = 240;
     constexpr juce::uint32 kGhostColour = 0xffff7f7f;
 
     float getProgress (juce::uint32 startTime)
@@ -28,8 +28,7 @@ void DeletionEffect::paint (juce::Graphics& g) const
     for (const Ghost& ghost : ghosts)
     {
         const float progress = getProgress (ghost.startTime);
-        const float blink = 0.72f + 0.28f * std::cos (progress * juce::MathConstants<float>::twoPi * 1.5f);
-        const float alpha = (1.0f - progress) * blink;
+        const float alpha = (1.0f - progress) * (1.0f - progress);
         const juce::Rectangle<float> area = ghost.getBounds().reduced (0.5f);
         const juce::Colour colour (kGhostColour);
         g.setColour (colour.withAlpha (alpha * 0.85f));
