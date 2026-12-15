@@ -57,6 +57,12 @@
   delay compensation. Files go to `Music/SYNTRA/Recordings` (`Engine::setRecordingFolder`). Armed inserts monitor the input.
 - The audio thread copies the input into lock-free FIFOs; a background thread writes 24-bit WAV.
 - The engine opens 2 inputs on the default device. MCP: `arm_insert`; `list_mixer` shows `armed`/`input`.
+## M5 part 1 (PR a/m5-export)
+- `src/io/Export.*`: export to WAV (16 dithered/24/32 float), FLAC (16/24), OGG (quality 0-10) via JUCE, MP3 and M4A (AAC)
+  via ffmpeg (`$SYNTRA_FFMPEG`, next to the program, or PATH), normalize to a peak level, stems (one file per insert that
+  channels or audio clips feed, everything else muted; stems add up to the mix).
+- `syntra-cli render` picks the format from the extension (`--bitrate`, `--quality`, `--normalize`, `--no-dither`,
+  `--stems`); MCP `render` has `format`, `bits`, `normalize`, `stems`.
 
 ## Next
 - MIDI learn (PR #39), CLAP GUI embedding.

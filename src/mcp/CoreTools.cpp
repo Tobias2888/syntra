@@ -5,6 +5,7 @@
 #include "engine/ProcessorRegistry.h"
 #include "engine/Sequence.h"
 #include "hosting/PluginManager.h"
+#include "io/Export.h"
 #include "io/MidiFile.h"
 #include "io/ProjectFile.h"
 #include "io/Render.h"
@@ -1613,13 +1614,18 @@ namespace
              });
 
         add ("render",
-             "Render the song or a pattern to a WAV file in the export folder and report how it sounds in numbers: duration, peak "
-             "and RMS in dBFS, integrated loudness in LUFS, clipping and silence. Use it to check your work.",
+             "Render the song or a pattern to an audio file in the export folder (WAV, FLAC, OGG, MP3 or M4A; MP3/M4A need "
+             "ffmpeg) and report how it sounds in numbers: duration, peak and RMS in dBFS, integrated loudness in LUFS, clipping "
+             "and silence. Use it to check your work. stems=true writes one file per mixer insert.",
              schemaObject ({{"mode", schemaString ("song (default) or pattern")},
                             {"pattern", schemaString ("Pattern to render in pattern mode (default: current)")},
                             {"loops", schemaInteger ("Pattern repetitions, default 1")},
                             {"tailSeconds", schemaNumber ("Extra seconds after the end, default 1")},
-                            {"fileName", schemaString ("Output file name (default: <project>-<time>.wav)")}}),
+                            {"fileName", schemaString ("Output file name (default: <project>-<time>.<format>)")},
+                            {"format", schemaString ("wav (default), flac, ogg, mp3 or m4a")},
+                            {"bits", schemaInteger ("WAV/FLAC bit depth: 16, 24 (default) or 32 (float WAV)")},
+                            {"normalize", schemaBoolean ("Scale so the peak is at -0.3 dBFS")},
+                            {"stems", schemaBoolean ("One file per mixer insert")}}),
              false,
              [] (const juce::var& args)
              {
@@ -1638,17 +1644,32 @@ namespace
                      name = juce::File::createLegalFileName (project().getName().isNotEmpty() ? project().getName()
                                                                                               : juce::String ("render")) +
                             "-" + juce::Time::getCurrentTime().formatted ("%Y%m%d-%H%M%S");
-                 if (!name.endsWithIgnoreCase (".wav"))
-                     name << ".wav";
+                 io::ExportOptions exportOptions;
+                 if (!io::formatFromExtension (text (args, "format", "wav"), exportOptions.format))
+                     fail ("format must be wav, flac, ogg, mp3 or m4a");
+                 const auto ext = io::extensionFor (exportOptions.format);
+                 if (!name.endsWithIgnoreCase (ext))
+                     name = juce::File (name).getFileNameWithoutExtension() + ext;
                  const auto file = host().getExportFolder().getChildFile (name);
+                 exportOptions.render = options;
+                 exportOptions.bitsPerSample = (int) number (args, "bits", 24);
+                 exportOptions.normalize = (bool) args["normalize"];
+                 exportOptions.stems = (bool) args["stems"];
 
                  io::storeProcessorStates (project(), host().getEngine());
-                 io::AudioStats stats;
-                 const auto result = io::renderToWavFile (project(), options, file, &stats);
+                 io::ExportResult exported;
+                 const auto result = io::exportAudio (project(), exportOptions, file, &exported);
                  if (result.failed())
                      fail (result.getErrorMessage());
-                 auto v = stats.toVar();
-                 v.getDynamicObject()->setProperty ("file", file.getFullPathName());
+                 auto v = exported.stats.toVar();
+                 v.getDynamicObject()->setProperty ("file", exported.files.front().getFullPathName());
+                 if (exported.files.size() > 1)
+                 {
+                     juce::Array<juce::var> files;
+                     for (auto& f : exported.files)
+                         files.add (f.getFullPathName());
+                     v.getDynamicObject()->setProperty ("files", files);
+                 }
                  return ToolResult::json (v);
              });
     }

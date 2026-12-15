@@ -11,6 +11,7 @@ add_executable(syntra-tests
     mcp/ToolRegistryTests.cpp
     mcp/McpProtocolTests.cpp
     io/IoTests.cpp
+    io/ExportTests.cpp
     instruments/SamplerTests.cpp
     instruments/SynthTests.cpp
     ui/KeyboardTests.cpp

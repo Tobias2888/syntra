@@ -5,6 +5,7 @@
 #include "hosting/PluginManager.h"
 #include "instruments/Instruments.h"
 #include "io/AppSettings.h"
+#include "io/Export.h"
 #include "io/Json.h"
 #include "io/MidiFile.h"
 #include "io/ProjectFile.h"
@@ -22,12 +23,17 @@ void printHelp()
 {
     std::cout << "SYNTRA command line tool " << SYNTRA_VERSION << "\n\n"
               << "Usage:\n"
-              << "  syntra-cli render <project.snt> <out.wav> [options]   Render a project to a WAV file\n"
+              << "  syntra-cli render <project.snt> <out.wav|flac|ogg|mp3|m4a> [options]   Render a project to an audio file\n"
               << "      --pattern [name|id]   Render a pattern instead of the song (default: current pattern)\n"
               << "      --loops <n>           Pattern repetitions (default 1)\n"
               << "      --tail <seconds>      Extra time after the end (default 2)\n"
               << "      --rate <hz>           Sample rate (default 48000)\n"
-              << "      --bits <16|24|32>     Bit depth (default 24; 32 = float)\n"
+              << "      --bits <16|24|32>     Bit depth (WAV/FLAC, default 24; 32 = float WAV; 16 is dithered)\n"
+              << "      --bitrate <kbps>      MP3/M4A bit rate (default 320 / 256; needs ffmpeg)\n"
+              << "      --quality <0-10>      OGG quality (default 8)\n"
+              << "      --normalize [dB]      Scale so the peak is at dB (default -0.3)\n"
+              << "      --no-dither           No dither for 16-bit files\n"
+              << "      --stems               One file per mixer insert: <out> - <insert>.<ext>\n"
               << "      --json                Print statistics as JSON\n"
               << "  syntra-cli export-midi <project.snt> <out.mid> [--pattern [name|id]]   Export song or pattern as MIDI\n"
               << "  syntra-cli import-midi <in.mid> <out.snt> [--processor <type>]        New project from a MIDI file\n"
@@ -232,7 +238,7 @@ int render (const juce::StringArray& args)
 {
     if (args.size() < 3)
     {
-        std::cerr << "render needs <project.snt> and <out.wav>\n";
+        std::cerr << "render needs <project.snt> and an output file (.wav, .flac, .ogg, .mp3, .m4a)\n";
         return 1;
     }
 
@@ -275,24 +281,45 @@ int render (const juce::StringArray& args)
         return 1;
     }
 
-    syntra::io::AudioStats stats;
-    const auto result = syntra::io::renderToWavFile (*project, options, outFile, &stats);
+    syntra::io::ExportOptions exportOptions;
+    exportOptions.render = options;
+    if (!syntra::io::formatFromExtension (outFile.getFileExtension(), exportOptions.format))
+    {
+        std::cerr << "Unknown file type " << outFile.getFileExtension() << " (use .wav, .flac, .ogg, .mp3 or .m4a)\n";
+        return 1;
+    }
+    exportOptions.bitsPerSample = options.bitsPerSample;
+    exportOptions.bitrateKbps = optionValue (args, "--bitrate", "0").getIntValue();
+    exportOptions.oggQuality = optionValue (args, "--quality", "8").getIntValue();
+    exportOptions.normalize = args.contains ("--normalize");
+    exportOptions.normalizeDb = (float) optionValue (args, "--normalize", "-0.3").getDoubleValue();
+    exportOptions.dither = !args.contains ("--no-dither");
+    exportOptions.stems = args.contains ("--stems");
+
+    syntra::io::ExportResult exported;
+    const auto result = syntra::io::exportAudio (*project, exportOptions, outFile, &exported);
     if (result.failed())
     {
         std::cerr << "Render failed: " << result.getErrorMessage() << "\n";
         return 3;
     }
+    const auto& stats = exported.stats;
 
     if (args.contains ("--json"))
     {
         auto v = stats.toVar();
-        v.getDynamicObject()->setProperty ("file", outFile.getFullPathName());
+        v.getDynamicObject()->setProperty ("file", exported.files.front().getFullPathName());
+        juce::Array<juce::var> files;
+        for (auto& f : exported.files)
+            files.add (f.getFullPathName());
+        v.getDynamicObject()->setProperty ("files", files);
         std::cout << syntra::toJson (v) << "\n";
     }
     else
     {
-        std::cout << "Wrote " << outFile.getFullPathName() << "\n"
-                  << "  duration " << juce::String (stats.durationSeconds, 2) << " s, peak " << juce::String (stats.peakDb(), 1)
+        for (auto& f : exported.files)
+            std::cout << "Wrote " << f.getFullPathName() << "\n";
+        std::cout << "  duration " << juce::String (stats.durationSeconds, 2) << " s, peak " << juce::String (stats.peakDb(), 1)
                   << " dBFS, RMS " << juce::String (stats.rmsDb(), 1) << " dBFS, loudness " << juce::String (stats.lufs, 1) << " LUFS"
                   << (stats.clippedSamples > 0 ? ", CLIPPING (" + juce::String (stats.clippedSamples) + " samples)" : juce::String())
                   << (stats.silent ? ", SILENT" : "") << "\n";

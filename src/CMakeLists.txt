@@ -24,6 +24,7 @@ add_library(syntra-core STATIC
     fx/ColourFx.cpp
     io/AppSettings.cpp
     io/ProjectFile.cpp
+    io/Export.cpp
     io/Render.cpp
     io/MidiFile.cpp
     mcp/ToolRegistry.cpp
