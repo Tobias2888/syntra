@@ -72,7 +72,7 @@ TEST_CASE ("Every built-in effect is finite and independent of the block size", 
     int effects = 0;
     for (auto& info : getBuiltins())
     {
-        if (info.kind != ProcessorKind::Effect)
+        if (info.kind != ProcessorKind::Effect || info.category == "Test") // test-only processors registered by other tests
             continue;
         ++effects;
         INFO ("effect: " << info.typeId);
