@@ -394,6 +394,19 @@ namespace
                      ins.setInputDevice (input == "1-2" ? juce::String() : input, um());
                  }
                  return ToolResult::json (O().set ("insert", index).set ("armed", ins.isArmed()).set ("input", ins.getInputDevice()));
+        add ("get_performance",
+             "CPU use: the audio device's total load and the share of real time each instrument and effect needed since the "
+             "previous call (1.0 = all of it). Call it twice a second apart while the song plays to find expensive plugins.",
+             schemaObject ({}), false,
+             [] (const juce::var&)
+             {
+                 auto& engine = host().getEngine();
+                 auto loads = engine.getProcessorLoads();
+                 std::sort (loads.begin(), loads.end(), [] (const ProcessorLoad& a, const ProcessorLoad& b) { return a.load > b.load; });
+                 juce::Array<juce::var> list;
+                 for (auto& l : loads)
+                     list.add (O().set ("target", l.target).set ("load", round3 (l.load)));
+                 return ToolResult::json (O().set ("cpu", round3 (engine.getCpuLoad())).set ("processors", list));
              });
 
         add ("list_processors", "Instruments and effects that can be used as processorType (add_channel) or in mixer slots.",
