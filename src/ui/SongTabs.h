@@ -24,6 +24,7 @@ public:
 
     std::function<void (int)> onSelect;
     std::function<void (int)> onClose;
+    std::function<void (int, int)> onMove;
     std::function<void()> onHome;
     std::function<void()> onNew;
 
@@ -37,11 +38,15 @@ public:
     void mouseMove (const juce::MouseEvent& event) override;
     void mouseExit (const juce::MouseEvent& event) override;
     void mouseDown (const juce::MouseEvent& event) override;
+    void mouseDrag (const juce::MouseEvent& event) override;
     void mouseUp (const juce::MouseEvent& event) override;
 
 private:
     std::optional<int> findTab (juce::Point<int> position) const;
     int getTabWidth() const;
+    juce::Rectangle<int> placeClose (int index, juce::Rectangle<int> tab) const;
+    void paintTab (juce::Graphics& g, int index, juce::Rectangle<int> area) const;
+    void moveTab (int from, int to);
     void setHovered (std::optional<int> index, bool overClose);
 
     std::vector<Item> items;
@@ -50,6 +55,9 @@ private:
     std::optional<int> pressed;
     bool closeHovered = false;
     bool closePressed = false;
+    bool dragging = false;
+    int grabOffset = 0;
+    int draggedX = 0;
     IconButton homeButton;
     IconButton newButton;
 };

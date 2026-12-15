@@ -1,6 +1,7 @@
 #include "ui/SongTabs.h"
 
 #include "ui/CoverImage.h"
+#include "ui/Cursors.h"
 #include "ui/Theme.h"
 
 namespace syntra
@@ -30,6 +31,11 @@ void SongTabs::setItems (std::vector<Item> newItems, std::optional<int> activeIn
     items = std::move (newItems);
     active = activeIndex;
     hovered.reset();
+    if (pressed.has_value() && *pressed >= static_cast<int> (items.size()))
+    {
+        pressed.reset();
+        dragging = false;
+    }
     homeButton.setToggleState (!active.has_value(), juce::dontSendNotification);
     resized();
     repaint();
@@ -47,9 +53,10 @@ juce::Rectangle<int> SongTabs::getTabArea (int index) const
     return {kHomeWidth + index * width, 0, width, getHeight()};
 }
 
-juce::Rectangle<int> SongTabs::getCloseArea (int index) const
+juce::Rectangle<int> SongTabs::getCloseArea (int index) const { return placeClose (index, getTabArea (index)); }
+
+juce::Rectangle<int> SongTabs::placeClose (int index, juce::Rectangle<int> area) const
 {
-    juce::Rectangle<int> area = getTabArea (index);
     if (area.getWidth() < kNarrowTab && index != active)
         return {};
 
@@ -69,7 +76,7 @@ std::optional<int> SongTabs::findTab (juce::Point<int> position) const
 
 juce::String SongTabs::getTooltip()
 {
-    if (!hovered.has_value())
+    if (!hovered.has_value() || dragging)
         return {};
 
     const Item& item = items[static_cast<size_t> (*hovered)];
@@ -84,54 +91,64 @@ void SongTabs::paint (juce::Graphics& g)
     g.fillAll (findColour (themeBackground));
     for (int i = 0; i < static_cast<int> (items.size()); ++i)
     {
-        const Item& item = items[static_cast<size_t> (i)];
-        const bool isActive = i == active;
-        juce::Rectangle<int> area = getTabArea (i);
-        g.setColour (findColour (isActive ? themePanelHeader : themePanel).withAlpha (isActive || i == hovered ? 1.0f : 0.5f));
-        g.fillRect (area.reduced (1, 0).withTrimmedTop (3));
-        if (isActive)
+        if (!dragging || i != pressed)
         {
-            g.setColour (findColour (themeAccent));
-            g.fillRect (area.reduced (1, 0).withTrimmedTop (3).withHeight (2));
+            paintTab (g, i, getTabArea (i));
         }
-
-        const juce::Rectangle<int> close = getCloseArea (i);
-        if (!close.isEmpty() && (isActive || i == hovered))
-        {
-            const bool highlighted = i == hovered && closeHovered;
-            if (highlighted)
-            {
-                g.setColour (findColour (themeControl));
-                g.fillRoundedRectangle (close.toFloat(), 3.0f);
-            }
-            g.setColour (findColour (highlighted ? themeText : themeTextDim));
-            const juce::Rectangle<float> icon = close.toFloat().reduced (2.0f);
-            g.fillPath (createIcon (Icon::Close),
-                        juce::AffineTransform::scale (icon.getWidth() / 24.0f).translated (icon.getX(), icon.getY()));
-        }
-
-        area = area.withTrimmedLeft (10).withTrimmedTop (3).withRight (close.isEmpty() ? area.getRight() - 4 : close.getX() - 2);
-        if (item.cover.isValid() && area.getWidth() > kCoverSize * 2)
-        {
-            drawCover (g, area.removeFromLeft (kCoverSize).withSizeKeepingCentre (kCoverSize, kCoverSize).toFloat(), item.cover, item.name,
-                       3.0f);
-            area.removeFromLeft (6);
-        }
-        g.setColour (findColour (isActive ? themeText : themeTextDim));
-        g.setFont (juce::FontOptions (13.0f, isActive ? juce::Font::bold : juce::Font::plain));
-        const int starWidth = item.unsaved ? 12 : 0;
-        const int textWidth =
-            juce::jmin (area.getWidth() - starWidth, juce::GlyphArrangement::getStringWidthInt (g.getCurrentFont(), item.name) + 2);
-        g.drawText (item.name, area.withWidth (juce::jmax (0, textWidth)), juce::Justification::centredLeft);
-        if (item.unsaved)
-        {
-            g.setColour (findColour (themeAccent));
-            g.drawText ("*", area.withTrimmedLeft (textWidth).withWidth (starWidth), juce::Justification::centred);
-        }
+    }
+    if (dragging && pressed.has_value())
+    {
+        paintTab (g, *pressed, getTabArea (*pressed).withX (draggedX));
     }
 
     g.setColour (findColour (themeOutline));
     g.fillRect (0, getHeight() - 1, getWidth(), 1);
+}
+
+void SongTabs::paintTab (juce::Graphics& g, int i, juce::Rectangle<int> area) const
+{
+    const Item& item = items[static_cast<size_t> (i)];
+    const bool isActive = i == active;
+    g.setColour (findColour (isActive ? themePanelHeader : themePanel).withAlpha (isActive || i == hovered ? 1.0f : 0.5f));
+    g.fillRect (area.reduced (1, 0).withTrimmedTop (3));
+    if (isActive)
+    {
+        g.setColour (findColour (themeAccent));
+        g.fillRect (area.reduced (1, 0).withTrimmedTop (3).withHeight (2));
+    }
+
+    const juce::Rectangle<int> close = placeClose (i, area);
+    if (!close.isEmpty() && (isActive || i == hovered))
+    {
+        const bool highlighted = i == hovered && closeHovered;
+        if (highlighted)
+        {
+            g.setColour (findColour (themeControl));
+            g.fillRoundedRectangle (close.toFloat(), 3.0f);
+        }
+        g.setColour (findColour (highlighted ? themeText : themeTextDim));
+        const juce::Rectangle<float> icon = close.toFloat().reduced (2.0f);
+        g.fillPath (createIcon (Icon::Close), juce::AffineTransform::scale (icon.getWidth() / 24.0f).translated (icon.getX(), icon.getY()));
+    }
+
+    area = area.withTrimmedLeft (10).withTrimmedTop (3).withRight (close.isEmpty() ? area.getRight() - 4 : close.getX() - 2);
+    if (item.cover.isValid() && area.getWidth() > kCoverSize * 2)
+    {
+        drawCover (g, area.removeFromLeft (kCoverSize).withSizeKeepingCentre (kCoverSize, kCoverSize).toFloat(), item.cover, item.name,
+                   3.0f);
+        area.removeFromLeft (6);
+    }
+    g.setColour (findColour (isActive ? themeText : themeTextDim));
+    g.setFont (juce::FontOptions (13.0f, isActive ? juce::Font::bold : juce::Font::plain));
+    const int starWidth = item.unsaved ? 12 : 0;
+    const int textWidth =
+        juce::jmin (area.getWidth() - starWidth, juce::GlyphArrangement::getStringWidthInt (g.getCurrentFont(), item.name) + 2);
+    g.drawText (item.name, area.withWidth (juce::jmax (0, textWidth)), juce::Justification::centredLeft);
+    if (item.unsaved)
+    {
+        g.setColour (findColour (themeAccent));
+        g.drawText ("*", area.withTrimmedLeft (textWidth).withWidth (starWidth), juce::Justification::centred);
+    }
 }
 
 void SongTabs::resized()
@@ -165,6 +182,7 @@ void SongTabs::mouseDown (const juce::MouseEvent& event)
     if (!pressed.has_value())
         return;
 
+    grabOffset = event.x - getTabArea (*pressed).getX();
     closePressed = event.mods.isMiddleButtonDown() || getCloseArea (*pressed).contains (event.getPosition());
     if (!closePressed && event.mods.isLeftButtonDown())
     {
@@ -172,8 +190,41 @@ void SongTabs::mouseDown (const juce::MouseEvent& event)
     }
 }
 
+void SongTabs::mouseDrag (const juce::MouseEvent& event)
+{
+    if (!pressed.has_value() || closePressed || !event.mods.isLeftButtonDown() || !event.mouseWasDraggedSinceMouseDown())
+        return;
+
+    if (!std::exchange (dragging, true))
+    {
+        setMouseCursor (getClosedHandCursor());
+    }
+
+    const int width = getTabWidth();
+    const int last = static_cast<int> (items.size()) - 1;
+    draggedX = juce::jlimit (getTabArea (0).getX(), getTabArea (last).getX(), event.x - grabOffset);
+    const int target = juce::jlimit (0, last, (draggedX - kHomeWidth + width / 2) / juce::jmax (1, width));
+    if (target != *pressed)
+    {
+        moveTab (*pressed, target);
+    }
+    repaint();
+}
+
+void SongTabs::moveTab (int from, int to)
+{
+    pressed = to;
+    juce::NullCheckedInvocation::invoke (onMove, from, to);
+}
+
 void SongTabs::mouseUp (const juce::MouseEvent& event)
 {
+    if (std::exchange (dragging, false))
+    {
+        setMouseCursor (juce::MouseCursor::NormalCursor);
+        repaint();
+    }
+
     const std::optional<int> index = std::exchange (pressed, std::nullopt);
     if (!index.has_value() || !std::exchange (closePressed, false) || findTab (event.getPosition()) != index)
         return;

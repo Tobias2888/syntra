@@ -9,7 +9,7 @@
 
 namespace syntra
 {
-class StartPage final : public juce::Component, private juce::Timer
+class StartPage final : public juce::Component, private juce::MenuBarModel, private juce::Timer
 {
 public:
     explicit StartPage (juce::PropertiesFile& settings);
@@ -19,6 +19,7 @@ public:
     std::function<void()> onOpen;
     std::function<void()> onDemo;
     std::function<void()> onNextTab;
+    std::function<void()> onAbout;
     std::function<void (const juce::File&)> onOpenProject;
 
     void refresh();
@@ -52,6 +53,9 @@ private:
         const std::vector<Shelf>& shelves;
     };
 
+    juce::StringArray getMenuBarNames() override;
+    juce::PopupMenu getMenuForIndex (int index, const juce::String& name) override;
+    void menuItemSelected (int, int) override {}
     void timerCallback() override;
     void rebuild();
     void layoutShelves();
@@ -63,6 +67,7 @@ private:
     ProjectLibrary library;
     std::unique_ptr<ActionTile> newTile;
     std::unique_ptr<ActionTile> openTile;
+    juce::MenuBarComponent menuBar;
     juce::TextButton demoButton;
     juce::Component::SafePointer<SongTabs> songTabs;
     juce::Rectangle<int> pageArea;

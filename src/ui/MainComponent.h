@@ -14,6 +14,8 @@ namespace syntra
 class MainComponent final : public juce::Component, public mcp::UiBridge, private juce::MenuBarModel
 {
 public:
+    static constexpr int kMenuHeight = 26;
+
     MainComponent (Project& project, EngineFacade& engine);
     ~MainComponent() override;
 
@@ -27,6 +29,7 @@ public:
         std::function<void()> chooseCover;
         std::function<void()> closeSong;
         std::function<void()> nextSong;
+        std::function<void()> showAbout;
     };
 
     FileActions fileActions;

@@ -6,6 +6,7 @@
 #include "io/ProjectFile.h"
 #include "mcp/McpServer.h"
 #include "model/Model.h"
+#include "ui/AboutView.h"
 #include "ui/Assets.h"
 #include "ui/ChangeTracker.h"
 #include "ui/CoverImage.h"
@@ -179,6 +180,7 @@ public:
         mcp::setHost (nullptr);
         saveDeviceState();
         messageBox = {};
+        aboutWindow.deleteAndZero();
         chooser = nullptr;
         activeId.reset();
         songs.clear();
@@ -351,6 +353,8 @@ private:
         shell->startPage.onDemo = [this] { later ([this] { openDemo(); }); };
         shell->startPage.onNextTab = [this] { later ([this] { activateNextSong(); }); };
         shell->startPage.onOpenProject = [this] (const juce::File& file) { later ([this, file] { openProject (file); }); };
+        shell->startPage.onAbout = [this] { showAbout(); };
+        shell->tabs.onMove = [this] (int from, int to) { moveSong (from, to); };
         shell->tabs.onHome = [this] { later ([this] { activateSong (std::nullopt); }); };
         shell->tabs.onNew = [this] { later ([this] { newSong(); }); };
         shell->tabs.onSelect = [this] (int index) { later ([this, id = songs[static_cast<size_t> (index)]->id] { activateSong (id); }); };
@@ -468,6 +472,35 @@ private:
         const Song* active = findSong (activeId);
         mainWindow->setName (active == nullptr ? juce::String ("SYNTRA")
                                                : "SYNTRA - " + active->getName() + (active->changes->hasChanges() ? " *" : ""));
+    }
+
+    void moveSong (int from, int to)
+    {
+        const int count = static_cast<int> (songs.size());
+        if (!juce::isPositiveAndBelow (from, count) || !juce::isPositiveAndBelow (to, count))
+            return;
+
+        const std::vector<std::unique_ptr<Song>>::iterator first = songs.begin();
+        if (from < to)
+        {
+            std::rotate (first + from, first + from + 1, first + to + 1);
+        }
+        else
+        {
+            std::rotate (first + to, first + from, first + from + 1);
+        }
+        updateTabs();
+    }
+
+    void showAbout()
+    {
+        if (aboutWindow != nullptr)
+        {
+            aboutWindow->toFront (true);
+            return;
+        }
+
+        aboutWindow = AboutView::launch (*shell);
     }
 
     void activateNextSong()
@@ -601,6 +634,7 @@ private:
         actions.chooseCover = [this, id] { chooseCover (id); };
         actions.closeSong = [this, id] { later ([this, id] { closeSong (id); }); };
         actions.nextSong = [this] { later ([this] { activateNextSong(); }); };
+        actions.showAbout = [this] { showAbout(); };
         return actions;
     }
 
@@ -884,6 +918,7 @@ private:
     std::optional<int> activeId;
     std::optional<int> lastActiveId;
     int nextSongId = 1;
+    juce::Component::SafePointer<juce::DialogWindow> aboutWindow;
     MainComponent::Clipboard clipboard;
     juce::File starterKit;
     std::unique_ptr<HorizontalScroll> horizontalScroll;

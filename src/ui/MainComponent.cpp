@@ -12,7 +12,6 @@ namespace syntra
 {
 namespace
 {
-    constexpr int kMenuHeight = 26;
     constexpr int kToolbarHeight = 52;
     const juce::String kPianoKeys = "awsedftgzhujk";
 
@@ -43,7 +42,8 @@ namespace
         menuMixer,
         menuInstrument,
         menuResetLayout,
-        menuSettings
+        menuSettings,
+        menuAbout
     };
 
     constexpr std::array<std::pair<const char*, PanelId>, 6> kPanelNames{{{"browser", PanelId::Browser},
@@ -147,11 +147,11 @@ void MainComponent::resized()
 {
     juce::Rectangle<int> area = getLocalBounds();
     menuBar.setBounds (area.removeFromTop (kMenuHeight));
-    toolbar.setBounds (area.removeFromTop (kToolbarHeight));
     if (songTabs != nullptr && songTabs->getParentComponent() == this)
     {
         songTabs->setBounds (area.removeFromTop (SongTabs::kHeight));
     }
+    toolbar.setBounds (area.removeFromTop (kToolbarHeight));
     workspace.setBounds (area);
 }
 
@@ -368,7 +368,7 @@ bool MainComponent::handleShortcut (const juce::KeyPress& key)
     return false;
 }
 
-juce::StringArray MainComponent::getMenuBarNames() { return {TRANS ("File"), TRANS ("Edit"), TRANS ("View")}; }
+juce::StringArray MainComponent::getMenuBarNames() { return {TRANS ("File"), TRANS ("Edit"), TRANS ("View"), TRANS ("Help")}; }
 
 juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
 {
@@ -415,6 +415,10 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
         menu.addItem (menuInstrument, TRANS ("Instrument"), true, workspace.isPanelOpen (PanelId::Instrument));
         menu.addSeparator();
         menu.addItem (menuResetLayout, TRANS ("Reset layout"));
+    }
+    if (index == 3)
+    {
+        menu.addItem (menuAbout, TRANS ("About SYNTRA"), fileActions.showAbout != nullptr);
     }
 
     return menu;
@@ -498,6 +502,9 @@ void MainComponent::menuItemSelected (int itemId, int)
         return;
     case menuResetLayout:
         workspace.resetLayout();
+        return;
+    case menuAbout:
+        juce::NullCheckedInvocation::invoke (fileActions.showAbout);
         return;
     case menuSettings:
         showSettings();

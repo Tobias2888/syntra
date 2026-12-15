@@ -1,6 +1,7 @@
 #include "ui/StartPage.h"
 
 #include "ui/Controls.h"
+#include "ui/MainComponent.h"
 #include "ui/Theme.h"
 
 namespace syntra
@@ -165,6 +166,7 @@ StartPage::StartPage (juce::PropertiesFile& settings)
     : library (settings)
     , newTile (std::make_unique<ActionTile> (Icon::Plus, TRANS ("New song"), "Ctrl+N"))
     , openTile (std::make_unique<ActionTile> (Icon::Folder, TRANS ("Open song"), "Ctrl+O"))
+    , menuBar (this)
     , demoButton (TRANS ("Demo project"))
     , tooltips (this, 600)
 {
@@ -176,7 +178,7 @@ StartPage::StartPage (juce::PropertiesFile& settings)
     viewport.setViewedComponent (&shelfView, false);
     viewport.setScrollBarsShown (true, false);
     viewport.setWantsKeyboardFocus (false);
-    for (juce::Component* child : std::initializer_list<juce::Component*>{newTile.get(), openTile.get(), &demoButton, &viewport})
+    for (juce::Component* child : std::initializer_list<juce::Component*>{&menuBar, newTile.get(), openTile.get(), &demoButton, &viewport})
     {
         addAndMakeVisible (child);
     }
@@ -187,6 +189,7 @@ StartPage::StartPage (juce::PropertiesFile& settings)
 
 StartPage::~StartPage()
 {
+    menuBar.setModel (nullptr);
     stopTimer();
     loader.removeAllJobs (true, -1);
 }
@@ -445,6 +448,7 @@ void StartPage::ShelfView::paint (juce::Graphics& g)
 void StartPage::resized()
 {
     juce::Rectangle<int> area = getLocalBounds();
+    menuBar.setBounds (area.removeFromTop (MainComponent::kMenuHeight));
     if (songTabs != nullptr && songTabs->getParentComponent() == this)
     {
         songTabs->setBounds (area.removeFromTop (SongTabs::kHeight));
@@ -477,6 +481,30 @@ void StartPage::layoutShelves()
         y += (count + columns - 1) / columns * (kCardHeight + kCardGap);
     }
     shelfView.setSize (juce::jmax (1, width), y + kMargin / 2);
+}
+
+juce::StringArray StartPage::getMenuBarNames() { return {TRANS ("File"), TRANS ("Edit"), TRANS ("View"), TRANS ("Help")}; }
+
+juce::PopupMenu StartPage::getMenuForIndex (int index, const juce::String&)
+{
+    juce::PopupMenu menu;
+    if (index == 0)
+    {
+        menu.addItem (TRANS ("New") + " (Ctrl+N)", onNew);
+        menu.addItem (TRANS ("Open...") + " (Ctrl+O)", onOpen);
+        menu.addItem (TRANS ("Open demo project"), onDemo);
+        menu.addSeparator();
+        menu.addItem (TRANS ("Quit"), [] { juce::JUCEApplication::getInstance()->systemRequestedQuit(); });
+        return menu;
+    }
+    if (index == 3)
+    {
+        menu.addItem (TRANS ("About SYNTRA"), onAbout);
+        return menu;
+    }
+
+    menu.addItem (TRANS ("Open a song first"), false, false, nullptr);
+    return menu;
 }
 
 bool StartPage::keyPressed (const juce::KeyPress& key)

@@ -219,5 +219,22 @@ TEST_CASE ("Song tabs shrink to fit and stay readable", "[ui][tabs]")
     CHECK (tabs.getTabArea (11).getRight() <= tabs.getWidth());
     CHECK (tabs.getCloseArea (0).isEmpty());
     CHECK_FALSE (tabs.getCloseArea (11).isEmpty());
+
+    std::vector<std::pair<int, int>> moves;
+    tabs.onMove = [&moves] (int from, int to) { moves.emplace_back (from, to); };
+    const juce::Point<float> start = tabs.getTabArea (11).getCentre().toFloat().translated (-12.0f, 0.0f);
+    const juce::Point<float> end = tabs.getTabArea (9).getCentre().toFloat().translated (-12.0f, 0.0f);
+    const juce::MouseInputSource mouse = juce::Desktop::getInstance().getMainMouseSource();
+    const juce::Time now = juce::Time::getCurrentTime();
+    const auto makeEvent = [&] (juce::Point<float> position, bool dragged)
+    {
+        return juce::MouseEvent (mouse, position, juce::ModifierKeys::leftButtonModifier, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, &tabs, &tabs, now,
+                                 start, now, 1, dragged);
+    };
+    tabs.mouseDown (makeEvent (start, false));
+    tabs.mouseDrag (makeEvent (end, true));
+    tabs.mouseUp (makeEvent (end, true));
+    CHECK (moves == std::vector<std::pair<int, int>>{{11, 9}});
+
     CHECK (tabs.createComponentSnapshot (tabs.getLocalBounds(), true, 1.0f, juce::SoftwareImageType()).isValid());
 }

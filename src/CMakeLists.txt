@@ -46,6 +46,7 @@ juce_add_binary_data(syntra-resources
 
 add_library(syntra-ui STATIC
     content/StarterKit.cpp
+    ui/AboutView.cpp
     ui/Assets.cpp
     ui/BrowserPanel.cpp
     ui/ChangeTracker.cpp
