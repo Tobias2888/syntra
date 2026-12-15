@@ -29,6 +29,7 @@ struct MusicXmlImportResult
     juce::StringArray channelIds;
     int numNotes = 0;
     juce::StringArray warnings; // things that were skipped (grace notes, timewise scores ...)
+    juce::String title;         // work-title (or movement-title) of the score, empty if it has none
 };
 
 /** Adds one channel per part and a new pattern with all notes (ties joined, chords, backup/forward, voices).

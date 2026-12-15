@@ -90,6 +90,15 @@ namespace
             c->createNewChildElement ("line")->addTextElement (juce::String (line));
     }
 
+    /** "100" for whole numbers, otherwise up to two decimals ("97.5"). */
+    juce::String tempoText (double bpm)
+    {
+        auto text = juce::String (bpm, 2);
+        while (text.containsChar ('.') && (text.endsWithChar ('0') || text.endsWithChar ('.')))
+            text = text.dropLastCharacters (1);
+        return text;
+    }
+
     juce::String clefFromXml (const juce::XmlElement& clef)
     {
         const auto sign = clef.getChildElementAllSubText ("sign", {}).trim();
@@ -205,7 +214,7 @@ juce::Result exportMusicXml (const Project& project, const MusicXmlExportOptions
                     direction->setAttribute ("placement", "above");
                     auto* metronome = direction->createNewChildElement ("direction-type")->createNewChildElement ("metronome");
                     metronome->createNewChildElement ("beat-unit")->addTextElement ("quarter");
-                    metronome->createNewChildElement ("per-minute")->addTextElement (juce::String (project.getBpm(), 2));
+                    metronome->createNewChildElement ("per-minute")->addTextElement (tempoText (project.getBpm()));
                     direction->createNewChildElement ("sound")->setAttribute ("tempo", project.getBpm());
                 }
             }
@@ -534,11 +543,11 @@ juce::Result importMusicXml (Project& project, const juce::File& file, const Mus
             project.setTimeSig (timeNum, timeDen, um);
     }
 
-    auto pattern = project.addPattern (
-        score->getChildByName ("work") != nullptr
-            ? score->getChildByName ("work")->getChildElementAllSubText ("work-title", file.getFileNameWithoutExtension())
-            : file.getFileNameWithoutExtension(),
-        um);
+    if (auto* work = score->getChildByName ("work"))
+        r.title = work->getChildElementAllSubText ("work-title", {}).trim();
+    if (r.title.isEmpty())
+        r.title = score->getChildElementAllSubText ("movement-title", {}).trim();
+    auto pattern = project.addPattern (r.title.isNotEmpty() ? r.title : file.getFileNameWithoutExtension(), um);
     r.patternId = pattern.getId();
     juce::int64 end = 0;
     for (auto& ip : parts)

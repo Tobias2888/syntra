@@ -56,12 +56,14 @@ TEST_CASE ("MusicXML export and import round-trip notes, chords, ties and metada
     CHECK (xml.contains ("<step>B</step>")); // B flat spelled with flats in a flat key
     CHECK (xml.contains ("<alter>-1</alter>"));
     CHECK (xml.contains ("<sign>F</sign>"));
+    CHECK (xml.contains ("<per-minute>96</per-minute>")); // no "96.00"
 
     auto target = Project::createDefault();
     io::MusicXmlImportResult result;
     REQUIRE (io::importMusicXml (*target, file.getFile(), {}, nullptr, &result).wasOk());
     REQUIRE (result.channelIds.size() == 2);
     CHECK (target->getBpm() == 96.0);
+    CHECK (result.title == "Song");
     CHECK (target->getTimeSigNumerator() == 3);
     CHECK (target->findChannel (result.channelIds[0]).getName() == "Piano");
 

@@ -227,6 +227,7 @@ int midiCommand (const juce::StringArray& args)
     syntra::io::MidiImportOptions options;
     options.processorType = optionValue (args, "--processor");
     syntra::io::MidiImportResult r;
+    juce::String title = input.getFileNameWithoutExtension();
     juce::Result result = juce::Result::ok();
     if (musicXml)
     {
@@ -236,6 +237,8 @@ int midiCommand (const juce::StringArray& args)
         result = syntra::io::importMusicXml (*project, input, xmlOptions, nullptr, &xr);
         r.numNotes = xr.numNotes;
         r.channelIds = xr.channelIds;
+        if (xr.title.isNotEmpty())
+            title = xr.title;
         for (auto& w : xr.warnings)
             std::cerr << "Note: " << w << "\n";
     }
@@ -243,7 +246,7 @@ int midiCommand (const juce::StringArray& args)
         result = syntra::io::importMidiFile (*project, input, options, nullptr, &r);
     if (result.wasOk())
     {
-        project->setName (input.getFileNameWithoutExtension(), nullptr);
+        project->setName (title, nullptr);
         result = syntra::io::saveProject (*project, output);
     }
     if (result.failed())
