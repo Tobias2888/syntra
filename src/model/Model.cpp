@@ -347,6 +347,31 @@ void Project::removeClip (const juce::String& id, juce::UndoManager* um)
         playlist.removeChild (t, um);
 }
 
+std::vector<AudioFile> Project::getAudioFiles() const
+{
+    return childrenOfType<AudioFile> (getChildConst (ids::AUDIO_FILES), ids::AUDIO_FILE);
+}
+
+AudioFile Project::findAudioFile (const juce::String& id) const
+{
+    return AudioFile (findChildById (getChildConst (ids::AUDIO_FILES), ids::AUDIO_FILE, id));
+}
+
+AudioFile Project::addAudioFile (const juce::String& path, juce::UndoManager* um)
+{
+    for (const AudioFile& file : getAudioFiles())
+    {
+        if (file.getPath() == path)
+            return file;
+    }
+
+    juce::ValueTree t (ids::AUDIO_FILE);
+    t.setProperty (ids::id, createId(), nullptr);
+    t.setProperty (ids::path, path, nullptr);
+    getChild (ids::AUDIO_FILES).appendChild (t, um);
+    return AudioFile (t);
+}
+
 std::vector<Automation> Project::getAutomations() const
 {
     return childrenOfType<Automation> (getChildConst (ids::AUTOMATIONS), ids::AUTOMATION);

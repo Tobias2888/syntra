@@ -165,6 +165,8 @@ public:
     void setMuted (bool v, juce::UndoManager* um) { set (ids::mute, v, um); }
 };
 
+inline constexpr double kMinClipSpeed = 0.1, kMaxClipSpeed = 10.0;
+
 class Clip : public TreeWrapper
 {
 public:
@@ -180,6 +182,8 @@ public:
     float getGainDb() const { return getFloat (ids::gainDb); }
     float getPitchSemis() const { return getFloat (ids::pitchSemis); }
     juce::String getStretchMode() const { return getString (ids::stretchMode, "none"); }
+    double getSpeed() const { return juce::jlimit (kMinClipSpeed, kMaxClipSpeed, getDouble (ids::speed, 1.0)); }
+    int getMixerInsert() const { return getInt (ids::mixerInsert); }
 
     void setTrack (int v, juce::UndoManager* um) { set (ids::track, juce::jmax (0, v), um); }
     void setStart (juce::int64 v, juce::UndoManager* um) { set (ids::start, juce::jmax ((juce::int64) 0, v), um); }
@@ -189,6 +193,20 @@ public:
     void setGainDb (float v, juce::UndoManager* um) { set (ids::gainDb, v, um); }
     void setPitchSemis (float v, juce::UndoManager* um) { set (ids::pitchSemis, v, um); }
     void setStretchMode (const juce::String& v, juce::UndoManager* um) { set (ids::stretchMode, v, um); }
+    void setSpeed (double v, juce::UndoManager* um) { set (ids::speed, juce::jlimit (kMinClipSpeed, kMaxClipSpeed, v), um); }
+    void setMixerInsert (int v, juce::UndoManager* um) { set (ids::mixerInsert, juce::jmax (0, v), um); }
+};
+
+class AudioFile : public TreeWrapper
+{
+public:
+    using TreeWrapper::TreeWrapper;
+    juce::String getId() const { return getString (ids::id); }
+    juce::String getPath() const { return getString (ids::path); }
+    juce::String getName() const { return juce::File (getPath()).getFileNameWithoutExtension(); }
+    double getOriginalBpm() const { return getDouble (ids::originalBpm); }
+    void setPath (const juce::String& v, juce::UndoManager* um) { set (ids::path, v, um); }
+    void setOriginalBpm (double v, juce::UndoManager* um) { set (ids::originalBpm, juce::jmax (0.0, v), um); }
 };
 
 class AutomationPoint : public TreeWrapper
@@ -345,6 +363,10 @@ public:
     void removeClip (const juce::String& id, juce::UndoManager*);
 
     // ---- automation
+    std::vector<AudioFile> getAudioFiles() const;
+    AudioFile findAudioFile (const juce::String& id) const;
+    AudioFile addAudioFile (const juce::String& path, juce::UndoManager*);
+
     std::vector<Automation> getAutomations() const;
     Automation findAutomation (const juce::String& id) const;
     Automation addAutomation (const juce::String& target, const juce::String& name, juce::UndoManager*);
