@@ -23,9 +23,15 @@
 - `ParamRef` (BuiltinProcessor.h): lock-free parameter reads; automation writes through it.
 - MCP: get_params, set_param (undoable), add/remove/set_effect, set_insert, set_route, analyze_audio (octave bands), create_automation.
 
-## Next (M3 part 2)
-- Plugin delay compensation, recording knob movements into automation, tempo-automation-aware render length,
-  time-signature changes, automation in pattern mode.
+## M3 part 2 (PR a/m3b)
+- Song renders follow tempo automation (length from the transport, not a constant tempo).
+- Recording knob movements: while armed + playing in song mode, changes to channel/insert volume and pan, main volume,
+  tempo and any processor parameter (UI or MCP, message thread) become automation points in a new clip per target and take.
+
+## Next
+- M4: plugin hosting (VST3, LV2, CLAP), plugin delay compensation (built-ins have no latency, so it lands with hosting),
+  audio clips + recording, MIDI learn.
+- Later: automation in pattern mode, time-signature changes in the song.
 
 ## Notes for Session B
 - `Project::getSelectedChannel/setSelectedChannel` (no undo): set it when the user selects a channel; MIDI keyboards play it.
