@@ -61,7 +61,8 @@ struct EngineCommand
         Stop,
         SetPosition,
         SetLoop,
-        SetMode
+        SetMode,
+        StopPreview
     };
 
     Type type = Type::NoteOn;
@@ -69,6 +70,13 @@ struct EngineCommand
     int key = 0;
     float velocity = 0.0f;
     juce::int64 a = 0, b = 0;
+};
+
+/** A decoded audio file for previewing (browser), already at the device sample rate. */
+struct PreviewBuffer
+{
+    juce::AudioBuffer<float> audio; // stereo
+    double sampleRate = 48000.0;
 };
 
 class Renderer
@@ -86,6 +94,9 @@ public:
     /** Deletes snapshots the audio thread has finished with. Call regularly (timer). */
     void collectGarbage();
     bool pushCommand (const EngineCommand&) noexcept;
+    /** Starts playing a preview (replacing any current one). */
+    void publishPreview (std::unique_ptr<PreviewBuffer>);
+    bool isPreviewPlaying() const noexcept { return previewPlaying.load(); }
 
     // ---- device / config (not real-time) -------------------------------------------------------
     void setDeviceConfig (double sampleRate, int maxBlockSize) noexcept;
@@ -115,6 +126,14 @@ private:
     std::atomic<RenderSnapshot*> pending{nullptr};
     RenderSnapshot* current = nullptr; // audio thread only
     SpscQueue<RenderSnapshot*, 64> retired;
+
+    std::atomic<PreviewBuffer*> pendingPreview{nullptr};
+    PreviewBuffer* preview = nullptr; // audio thread only
+    int previewPos = 0;               // audio thread only
+    std::atomic<bool> previewPlaying{false};
+    SpscQueue<PreviewBuffer*, 16> retiredPreviews;
+    void retirePreview() noexcept;
+    void mixPreview (float* const* output, int numOutputChannels, int numSamples) noexcept;
     SpscQueue<EngineCommand, 1024> commands;
 
     std::atomic<double> deviceSampleRate{48000.0};

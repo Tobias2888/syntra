@@ -2,6 +2,8 @@
 
 #include "model/Model.h"
 
+#include <juce_audio_formats/juce_audio_formats.h>
+
 #include <functional>
 
 namespace syntra
@@ -84,8 +86,48 @@ void Engine::previewNote (const juce::String& channelId, int key, float velocity
     renderer.pushCommand (c);
 }
 
-void Engine::previewFile (const juce::File&) {} // M1
-void Engine::stopPreview() {}                   // M1
+void Engine::previewFile (const juce::File& file)
+{
+    stopPreview();
+
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file));
+    if (reader == nullptr || reader->sampleRate <= 0.0 || reader->lengthInSamples <= 0)
+        return;
+
+    constexpr double maxSeconds = 60.0;
+    const auto numSamples = (int)juce::jmin (reader->lengthInSamples, (juce::int64)(reader->sampleRate * maxSeconds));
+    juce::AudioBuffer<float> source ((int)juce::jmin (2u, reader->numChannels), numSamples);
+    reader->read (&source, 0, numSamples, 0, true, source.getNumChannels() > 1);
+
+    auto buffer = std::make_unique<PreviewBuffer>();
+    buffer->sampleRate = renderer.getSampleRate();
+    const double ratio = reader->sampleRate / buffer->sampleRate;
+    const int outSamples = (int)std::floor (numSamples / ratio);
+    buffer->audio.setSize (2, juce::jmax (1, outSamples));
+    for (int ch = 0; ch < 2; ++ch)
+    {
+        const float* in = source.getReadPointer (juce::jmin (ch, source.getNumChannels() - 1));
+        if (std::abs (ratio - 1.0) < 1.0e-9)
+        {
+            buffer->audio.copyFrom (ch, 0, in, outSamples);
+        }
+        else
+        {
+            juce::WindowedSincInterpolator interpolator;
+            interpolator.process (ratio, in, buffer->audio.getWritePointer (ch), outSamples, numSamples, 0);
+        }
+    }
+    buffer->audio.applyGain (faderToGain (0.8f)); // unity
+    renderer.publishPreview (std::move (buffer));
+}
+
+void Engine::stopPreview()
+{
+    renderer.publishPreview (nullptr);
+    renderer.pushCommand ({EngineCommand::Type::StopPreview});
+}
 
 MeterReading Engine::getInsertMeter (int insert) const { return renderer.readMeter (insert); }
 

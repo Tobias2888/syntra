@@ -3,6 +3,7 @@
 #include "model/Model.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <juce_audio_formats/juce_audio_formats.h>
 
 using namespace syntra;
 
@@ -227,4 +228,45 @@ TEST_CASE ("Insert meters report the signal of each insert", "[engine][mixer]")
     CHECK (engine.getInsertMeter (3).peakL > 0.05f);
     CHECK (engine.getInsertMeter (4).peakL == 0.0f);
     CHECK (engine.getInsertMeter (0).peakL > 0.05f);
+}
+
+TEST_CASE ("File preview plays at the device rate and can be stopped", "[engine][preview]")
+{
+    registerCoreBuiltins();
+    auto project = Project::createDefault();
+    Engine engine (project->getState(), project->getUndoManager(), offline());
+    renderPeak (engine, 64);
+
+    // 0.5 s of 440 Hz at 44.1 kHz
+    const auto file =
+        juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("syntra-preview-" + juce::Uuid().toString() + ".wav");
+    {
+        juce::AudioBuffer<float> tone (1, 22050);
+        for (int i = 0; i < tone.getNumSamples(); ++i)
+            tone.setSample (0, i, 0.5f * (float)std::sin (juce::MathConstants<double>::twoPi * 440.0 * i / 44100.0));
+        std::unique_ptr<juce::OutputStream> out = std::make_unique<juce::FileOutputStream> (file);
+        juce::WavAudioFormat wav;
+        auto writer =
+            wav.createWriterFor (out, juce::AudioFormatWriterOptions{}.withSampleRate (44100.0).withNumChannels (1).withBitsPerSample (16));
+        REQUIRE (writer != nullptr);
+        writer->writeFromAudioSampleBuffer (tone, 0, tone.getNumSamples());
+    }
+
+    engine.previewFile (file);
+    juce::AudioBuffer<float> out (2, 48000);
+    out.clear();
+    engine.renderOffline (out);
+    CHECK (out.getMagnitude (0, 0, 20000) > 0.3f);
+    CHECK (out.getMagnitude (1, 0, 20000) > 0.3f);      // mono file plays on both sides
+    CHECK (out.getMagnitude (0, 24200, 23000) == 0.0f); // 0.5 s long at 48 kHz = 24000 samples
+    CHECK_FALSE (engine.getRenderer().isPreviewPlaying());
+
+    engine.previewFile (file);
+    renderPeak (engine, 1000);
+    engine.stopPreview();
+    CHECK (renderPeak (engine, 4000) == 0.0f);
+
+    engine.previewFile (juce::File ("/does/not/exist.wav")); // ignored
+    CHECK (renderPeak (engine, 1000) == 0.0f);
+    file.deleteFile();
 }

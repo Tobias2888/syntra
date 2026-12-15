@@ -11,6 +11,8 @@ Renderer::~Renderer()
     // Only valid once the audio callback has been removed.
     delete pending.exchange (nullptr);
     delete current;
+    delete pendingPreview.exchange (nullptr);
+    delete preview;
     collectGarbage();
 }
 
@@ -25,6 +27,55 @@ void Renderer::collectGarbage()
     RenderSnapshot* s = nullptr;
     while (retired.pop (s))
         delete s;
+    PreviewBuffer* p = nullptr;
+    while (retiredPreviews.pop (p))
+        delete p;
+}
+
+void Renderer::publishPreview (std::unique_ptr<PreviewBuffer> buffer)
+{
+    previewPlaying = buffer != nullptr;
+    delete pendingPreview.exchange (buffer.release(), std::memory_order_acq_rel);
+}
+
+void Renderer::retirePreview() noexcept
+{
+    if (preview != nullptr && retiredPreviews.push (preview))
+        preview = nullptr;
+    // if the queue is full the old preview simply stays allocated until the next swap
+    previewPos = 0;
+}
+
+void Renderer::mixPreview (float* const* output, int numOutputChannels, int numSamples) noexcept
+{
+    if (auto* next = pendingPreview.exchange (nullptr, std::memory_order_acq_rel))
+    {
+        retirePreview();
+        if (preview == nullptr)
+            preview = next;
+        else
+            retiredPreviews.push (next); // could not retire the old one; drop the new one
+        previewPos = 0;
+    }
+
+    if (preview == nullptr)
+        return;
+
+    const int remaining = preview->audio.getNumSamples() - previewPos;
+    const int n = juce::jmin (remaining, numSamples);
+    if (n > 0 && preview->sampleRate == deviceSampleRate.load())
+    {
+        for (int ch = 0; ch < juce::jmin (2, numOutputChannels); ++ch)
+            if (output[ch] != nullptr)
+                juce::FloatVectorOperations::add (
+                    output[ch], preview->audio.getReadPointer (juce::jmin (ch, preview->audio.getNumChannels() - 1), previewPos), n);
+        previewPos += n;
+    }
+    if (n <= 0 || previewPos >= preview->audio.getNumSamples())
+    {
+        retirePreview();
+        previewPlaying = false;
+    }
 }
 
 bool Renderer::pushCommand (const EngineCommand& c) noexcept { return commands.push (c); }
@@ -134,6 +185,10 @@ void Renderer::handleCommand (const EngineCommand& c) noexcept
     case EngineCommand::Type::SetLoop:
         loopStart.store (c.a);
         loopEnd.store (c.b);
+        break;
+    case EngineCommand::Type::StopPreview:
+        retirePreview();
+        previewPlaying = false;
         break;
     case EngineCommand::Type::SetMode:
         if (current != nullptr)
@@ -316,6 +371,8 @@ void Renderer::process (float* const* output, int numOutputChannels, int numSamp
     const int chunk = juce::jmax (1, current->maxBlockSize);
     for (int offset = 0; offset < numSamples; offset += chunk)
         processChunk (output, numOutputChannels, offset, juce::jmin (chunk, numSamples - offset));
+
+    mixPreview (output, numOutputChannels, numSamples);
 }
 
 void Renderer::processChunk (float* const* output, int numOutputChannels, int offset, int numSamples) noexcept
