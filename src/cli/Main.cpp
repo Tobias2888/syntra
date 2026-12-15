@@ -5,6 +5,7 @@
 #include "instruments/Instruments.h"
 #include "io/AppSettings.h"
 #include "io/Json.h"
+#include "io/MidiFile.h"
 #include "io/ProjectFile.h"
 #include "io/Render.h"
 #include "mcp/McpServer.h"
@@ -27,6 +28,8 @@ void printHelp()
               << "      --rate <hz>           Sample rate (default 48000)\n"
               << "      --bits <16|24|32>     Bit depth (default 24; 32 = float)\n"
               << "      --json                Print statistics as JSON\n"
+              << "  syntra-cli export-midi <project.snt> <out.mid> [--pattern [name|id]]   Export song or pattern as MIDI\n"
+              << "  syntra-cli import-midi <in.mid> <out.snt> [--processor <type>]        New project from a MIDI file\n"
               << "  syntra-cli serve-mcp [options]    Run the MCP server without a window (for AI clients and tests)\n"
               << "      --port <n>            Port (default: from settings, 47800)\n"
               << "      --token <t>           Bearer token (default: from settings)\n"
@@ -164,6 +167,63 @@ int serveMcp (const juce::StringArray& args)
     return 0;
 }
 
+int midiCommand (const juce::StringArray& args)
+{
+    if (args.size() < 3)
+    {
+        std::cerr << args[0] << " needs an input and an output file\n";
+        return 1;
+    }
+    const auto cwd = juce::File::getCurrentWorkingDirectory();
+    const auto input = cwd.getChildFile (args[1]), output = cwd.getChildFile (args[2]);
+    juce::String error;
+
+    if (args[0] == "export-midi")
+    {
+        auto project = syntra::io::loadProject (input, error);
+        if (project == nullptr)
+        {
+            std::cerr << "Could not open " << input.getFullPathName() << ": " << error << "\n";
+            return 2;
+        }
+        syntra::io::MidiExportOptions options;
+        if (args.contains ("--pattern"))
+        {
+            options.song = false;
+            const auto which = optionValue (args, "--pattern");
+            for (auto& p : project->getPatterns())
+                if (which.isNotEmpty() && (p.getId() == which || p.getName() == which))
+                    options.patternId = p.getId();
+        }
+        const auto result = syntra::io::exportMidiFile (*project, options, output);
+        if (result.failed())
+        {
+            std::cerr << result.getErrorMessage() << "\n";
+            return 3;
+        }
+        std::cout << "Wrote " << output.getFullPathName() << "\n";
+        return 0;
+    }
+
+    auto project = syntra::Project::createDefault();
+    syntra::io::MidiImportOptions options;
+    options.processorType = optionValue (args, "--processor");
+    syntra::io::MidiImportResult r;
+    auto result = syntra::io::importMidiFile (*project, input, options, nullptr, &r);
+    if (result.wasOk())
+    {
+        project->setName (input.getFileNameWithoutExtension(), nullptr);
+        result = syntra::io::saveProject (*project, output);
+    }
+    if (result.failed())
+    {
+        std::cerr << result.getErrorMessage() << "\n";
+        return 3;
+    }
+    std::cout << "Imported " << r.numNotes << " notes on " << r.channelIds.size() << " channels into " << output.getFullPathName() << "\n";
+    return 0;
+}
+
 int render (const juce::StringArray& args)
 {
     if (args.size() < 3)
@@ -263,6 +323,8 @@ int main (int argc, char* argv[])
         return render (args);
     if (args[0] == "serve-mcp")
         return serveMcp (args);
+    if (args[0] == "export-midi" || args[0] == "import-midi")
+        return midiCommand (args);
 
     std::cerr << "Unknown command: " << args[0] << "\n\n";
     printHelp();

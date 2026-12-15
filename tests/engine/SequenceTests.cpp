@@ -2,6 +2,8 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <set>
+
 using namespace syntra;
 
 TEST_CASE ("Pattern compiles to sorted on/off events, cut at the pattern end", "[sequence]")
@@ -80,4 +82,110 @@ TEST_CASE ("Empty song is one bar long", "[sequence]")
     auto seq = compileSong (*p, {}, 0.0f);
     CHECK (seq.length == 3840);
     CHECK (seq.events.empty());
+}
+
+namespace
+{
+std::vector<SeqEvent> eventsOfType (const CompiledSequence& seq, int type)
+{
+    std::vector<SeqEvent> out;
+    for (auto& e : seq.events)
+        if ((e.status & 0xf0) == type)
+            out.push_back (e);
+    return out;
+}
+
+int bendValue (const SeqEvent& e) { return e.key | (e.velocity << 7); }
+} // namespace
+
+TEST_CASE ("Plain notes use MIDI channel 1 and carry release velocity", "[sequence][expression]")
+{
+    auto p = Project::createDefault();
+    auto ch = p->addChannel ("Lead", "builtin:testtone", nullptr);
+    auto n = p->getCurrentPattern().getNoteList (ch.getId(), true, nullptr).addNote (0, 480, 60, 1.0f, nullptr);
+    n.setRelease (0.25f, nullptr);
+    auto seq = compilePattern (p->getCurrentPattern(), {{ch.getId(), {0, 0}}}, 0.0f);
+    REQUIRE (seq.events.size() == 2);
+    CHECK (seq.events[0].status == 0x90);
+    CHECK (seq.events[1].status == 0x80);
+    CHECK (seq.events[1].velocity == 32); // 0.25 * 127
+}
+
+TEST_CASE ("Pan and fine pitch put a note on its own member channel", "[sequence][expression]")
+{
+    auto p = Project::createDefault();
+    auto ch = p->addChannel ("Lead", "builtin:testtone", nullptr);
+    auto list = p->getCurrentPattern().getNoteList (ch.getId(), true, nullptr);
+    auto a = list.addNote (0, 480, 60, 1.0f, nullptr);
+    a.setPan (-1.0f, nullptr);
+    auto b = list.addNote (0, 480, 64, 1.0f, nullptr);
+    b.setFinePitch (50.0f, nullptr);
+    list.addNote (0, 480, 67, 1.0f, nullptr); // plain
+
+    auto seq = compilePattern (p->getCurrentPattern(), {{ch.getId(), {0, 0}}}, 0.0f);
+    auto ons = eventsOfType (seq, 0x90);
+    REQUIRE (ons.size() == 3);
+    std::set<int> channels;
+    for (auto& e : ons)
+        channels.insert (e.midiChannel());
+    CHECK (channels == std::set<int>{1, 2, 3}); // two member channels + channel 1
+
+    // controllers come before the note-ons at the same tick
+    CHECK ((seq.events[0].status & 0xf0) != 0x90);
+    auto ccs = eventsOfType (seq, 0xb0);
+    REQUIRE (ccs.size() == 2);
+    bool sawHardLeft = false;
+    for (auto& e : ccs)
+        sawHardLeft |= e.key == 10 && e.velocity == 1;
+    CHECK (sawHardLeft);
+
+    auto bends = eventsOfType (seq, 0xe0);
+    REQUIRE (bends.size() == 2);
+    bool sawQuarterTone = false;
+    for (auto& e : bends)
+        sawQuarterTone |= bendValue (e) == 8192 + juce::roundToInt (0.5 / kPitchBendRangeSemitones * 8191.0);
+    CHECK (sawQuarterTone);
+}
+
+TEST_CASE ("Slide notes glide the sounding note instead of starting a new one", "[sequence][expression]")
+{
+    auto p = Project::createDefault();
+    auto ch = p->addChannel ("Bass", "builtin:testtone", nullptr);
+    auto list = p->getCurrentPattern().getNoteList (ch.getId(), true, nullptr);
+    list.addNote (0, 1920, 40, 1.0f, nullptr);
+    auto slide = list.addNote (960, 480, 43, 1.0f, nullptr);
+    slide.setSlide (true, nullptr);
+
+    auto seq = compilePattern (p->getCurrentPattern(), {{ch.getId(), {0, 0}}}, 0.0f);
+    auto ons = eventsOfType (seq, 0x90);
+    REQUIRE (ons.size() == 1); // the slide note itself does not play
+    CHECK (ons[0].midiChannel() >= 2);
+
+    auto bends = eventsOfType (seq, 0xe0);
+    REQUIRE (bends.size() > 3);
+    CHECK (bends.front().tick == 0);
+    CHECK (bendValue (bends.front()) == 8192);
+    const int target = 8192 + juce::roundToInt (3.0 / kPitchBendRangeSemitones * 8191.0);
+    CHECK (bends.back().tick == 960 + 480);
+    CHECK (bendValue (bends.back()) == target);
+    for (size_t i = 1; i + 1 < bends.size(); ++i) // monotonic glide upwards
+        CHECK (bendValue (bends[i]) >= bendValue (bends[i - 1]));
+}
+
+TEST_CASE ("Member channels are reused only after their note ends", "[sequence][expression]")
+{
+    auto p = Project::createDefault();
+    auto ch = p->addChannel ("Pad", "builtin:testtone", nullptr);
+    auto list = p->getCurrentPattern().getNoteList (ch.getId(), true, nullptr);
+    for (int i = 0; i < 20; ++i)
+        list.addNote (i * 10, 5000, 40 + i, 1.0f, nullptr).setPan (0.5f, nullptr); // 20 overlapping expressive notes
+    auto seq = compilePattern (p->getCurrentPattern(), {{ch.getId(), {0, 0}}}, 0.0f);
+    auto ons = eventsOfType (seq, 0x90);
+    REQUIRE (ons.size() == 20);
+    std::set<int> firstFifteen;
+    for (size_t i = 0; i < 15; ++i)
+        firstFifteen.insert (ons[i].midiChannel());
+    CHECK (firstFifteen.size() == 15); // all member channels used before any is shared
+    for (auto& e : ons)
+        CHECK (e.midiChannel() >= 2);
 }

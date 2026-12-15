@@ -6,6 +6,19 @@
 //  - processBlock must be real-time safe: no allocation, locks, I/O or logging.
 //  - Must work with any block size 1..4096 and sample rates 44.1–192 kHz.
 //  - Return nullptr from createEditor() (the default) to get the generic knob editor.
+//
+// MIDI that instruments receive from the sequencer (M2, "MPE style"):
+//  - Plain notes arrive on MIDI channel 1.
+//  - Notes with per-note pan, fine pitch or a slide arrive on their own member channel 2..16. Before the
+//    note-on, that channel gets CC 10 (pan, 64 = centre, 1 = hard left, 127 = hard right) and a pitch bend.
+//    Treat channel pressure, pitch bend and CC 10 on channels 2..16 as per-note (per-voice) expression.
+//  - Pitch bend range is 48 semitones on every channel (syntra::kPitchBendRangeSemitones in Sequence.h).
+//    Slide notes are pitch-bend glides on the member channel of the note being slid.
+//  - Note-off velocity is the note's release velocity.
+//  - On stop/position jumps all 16 channels get CC 123 (all notes off) and CC 120 (all sound off).
+//  - Live MIDI keyboard input is passed through unchanged (usually channel 1).
+//  Easiest with JUCE: juce::MPESynthesiser with a lower MPE zone of 15 member channels, pitch bend range 48,
+//  plus a voice that also follows channel 1 (legacy mode for channel 1 notes is fine).
 
 #include "engine/ProcessorRegistry.h"
 

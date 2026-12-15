@@ -294,6 +294,34 @@ Pattern Project::getCurrentPattern() const
 
 void Project::setCurrentPattern (const juce::String& id, juce::UndoManager* um) { state.setProperty (ids::currentPattern, id, um); }
 
+Channel Project::getSelectedChannel() const
+{
+    auto ch = findChannel (state[ids::selectedChannel].toString());
+    if (ch.isValid())
+        return ch;
+    auto all = getChannels();
+    return all.empty() ? Channel() : all.front();
+}
+
+void Project::setSelectedChannel (const juce::String& id, juce::UndoManager* um) { state.setProperty (ids::selectedChannel, id, um); }
+
+juce::int64 Project::getRecordQuantize() const
+{
+    return juce::jmax ((juce::int64) 0, (juce::int64) state.getProperty (ids::recordQuantize, 0));
+}
+
+void Project::setRecordQuantize (juce::int64 ticks, juce::UndoManager* um)
+{
+    state.setProperty (ids::recordQuantize, juce::jlimit ((juce::int64) 0, (juce::int64) kPpq * 4, ticks), um);
+}
+
+bool Project::isRecordReplaceMode() const { return state[ids::recordMode].toString() == "replace"; }
+
+void Project::setRecordReplaceMode (bool replace, juce::UndoManager* um)
+{
+    state.setProperty (ids::recordMode, replace ? "replace" : "overdub", um);
+}
+
 std::vector<Track> Project::getTracks() const { return childrenOfType<Track> (getChildConst (ids::PLAYLIST), ids::TRACK); }
 std::vector<Clip> Project::getClips() const { return childrenOfType<Clip> (getChildConst (ids::PLAYLIST), ids::CLIP); }
 

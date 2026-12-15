@@ -327,6 +327,16 @@ public:
     /** Selection is not an edit: pass nullptr as undo manager unless you really want it undoable. */
     void setCurrentPattern (const juce::String& id, juce::UndoManager* = nullptr);
 
+    /** The channel MIDI keyboards play/record: the `selectedChannel` property, or the first channel. */
+    Channel getSelectedChannel() const;
+    void setSelectedChannel (const juce::String& id, juce::UndoManager* = nullptr);
+
+    /** Recording options (no undo by default). */
+    juce::int64 getRecordQuantize() const;
+    void setRecordQuantize (juce::int64 ticks, juce::UndoManager* = nullptr);
+    bool isRecordReplaceMode() const;
+    void setRecordReplaceMode (bool replace, juce::UndoManager* = nullptr);
+
     // ---- playlist
     std::vector<Track> getTracks() const;
     std::vector<Clip> getClips() const;

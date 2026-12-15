@@ -11,6 +11,7 @@ namespace syntra
 {
 class Engine final : public EngineFacade,
                      private juce::AudioIODeviceCallback,
+                     private juce::MidiInputCallback,
                      private juce::ValueTree::Listener,
                      private juce::AsyncUpdater,
                      private juce::Timer
@@ -50,6 +51,10 @@ public:
     void renderOffline (juce::AudioBuffer<float>& buffer);
     Renderer& getRenderer() noexcept { return renderer; }
     juce::String getDeviceError() const { return deviceError; }
+    /** Feeds a message as if it came from a MIDI keyboard (any thread). */
+    void receiveMidi (const juce::MidiMessage&);
+    /** Turns recorded keyboard events into notes now (normally done by a timer). Message thread. */
+    void consumeRecordedNotes();
 
 private:
     struct PoolEntry
@@ -77,10 +82,22 @@ private:
     void modelChanged (const juce::ValueTree& changed);
 
     void handleAsyncUpdate() override { rebuildNow(); }
-    void timerCallback() override { renderer.collectGarbage(); }
+    void timerCallback() override;
+    void handleIncomingMidiMessage (juce::MidiInput*, const juce::MidiMessage& m) override { receiveMidi (m); }
+
+    struct PendingNote
+    {
+        juce::int64 tick;
+        float velocity;
+        juce::String channelId;
+    };
+    void finishRecordedNote (const PendingNote&, int key, juce::int64 offTick);
+    std::map<std::pair<juce::int64, int>, PendingNote> pendingRecorded; // (channel hash, key) -> note-on
+    bool takeActive = false, takeHasNotes = false;
+    juce::StringArray takeClearedChannels;
 
     juce::ValueTree project;
-    [[maybe_unused]] juce::UndoManager& undoManager; // used by recording / MIDI learn (M2+)
+    juce::UndoManager& undoManager;
     EngineOptions options;
 
     juce::AudioDeviceManager deviceManager;

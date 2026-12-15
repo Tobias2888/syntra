@@ -270,3 +270,155 @@ TEST_CASE ("File preview plays at the device rate and can be stopped", "[engine]
     CHECK (renderPeak (engine, 1000) == 0.0f);
     file.deleteFile();
 }
+
+TEST_CASE ("MIDI keyboard input plays the selected channel", "[engine][midi]")
+{
+    registerCoreBuiltins();
+    auto project = Project::createDefault();
+    auto a = project->addChannel ("A", "builtin:testtone", nullptr);
+    auto b = project->addChannel ("B", "builtin:testtone", nullptr);
+    b.setMixerInsert (2, nullptr);
+    Engine engine (project->getState(), project->getUndoManager(), offline());
+    renderPeak (engine, 64);
+
+    engine.receiveMidi (juce::MidiMessage::noteOn (1, 69, 1.0f)); // no selection -> first channel (A, master)
+    renderPeak (engine, 2400);
+    engine.getInsertMeter (2);
+    CHECK (renderPeak (engine, 2400) > 0.05f);
+    CHECK (engine.getInsertMeter (2).peakL == 0.0f);
+    engine.receiveMidi (juce::MidiMessage::noteOff (1, 69));
+    renderPeak (engine, 48000);
+
+    project->setSelectedChannel (b.getId());
+    engine.rebuildNow();
+    engine.receiveMidi (juce::MidiMessage::noteOn (1, 69, 1.0f));
+    renderPeak (engine, 2400);
+    CHECK (engine.getInsertMeter (2).peakL > 0.05f); // channel B (insert 2) plays now
+
+    engine.receiveMidi (juce::MidiMessage (0xf8)); // MIDI clock is ignored
+    juce::ignoreUnused (a);
+}
+
+namespace
+{
+struct RecordingFixture
+{
+    std::unique_ptr<Project> project = []
+    {
+        registerCoreBuiltins();
+        auto p = Project::createDefault();
+        p->setBpm (120.0, nullptr);                            // 1920 ticks per second, 40 samples per tick at 48 kHz... (25 samples/tick)
+        p->getCurrentPattern().setLengthTicks (1920, nullptr); // 1 s loop
+        return p;
+    }();
+    Channel channel = project->addChannel ("Keys", "builtin:testtone", nullptr);
+    Engine engine{project->getState(), project->getUndoManager(), offline()};
+
+    void render (double seconds)
+    {
+        juce::AudioBuffer<float> out (2, (int) (seconds * 48000.0));
+        engine.renderOffline (out);
+    }
+
+    std::vector<Note> notes() { return project->getCurrentPattern().getNoteList (channel.getId(), true, nullptr).getNotes(); }
+};
+} // namespace
+
+TEST_CASE ("Recording turns keyboard notes into pattern notes", "[engine][midi][record]")
+{
+    RecordingFixture f;
+    f.render (0.01);
+    f.engine.setRecordArmed (true);
+    f.engine.play();
+    f.render (0.25);
+    f.engine.receiveMidi (juce::MidiMessage::noteOn (1, 60, 0.5f));
+    f.render (0.25);
+    f.engine.receiveMidi (juce::MidiMessage::noteOff (1, 60));
+    f.render (0.01);
+    f.engine.consumeRecordedNotes();
+
+    auto notes = f.notes();
+    REQUIRE (notes.size() == 1);
+    CHECK (std::abs (notes[0].getStart() - 480) <= 30);
+    CHECK (std::abs (notes[0].getLength() - 480) <= 30);
+    CHECK (notes[0].getKey() == 60);
+    CHECK (std::abs (notes[0].getVelocity() - 0.5f) < 0.02f);
+
+    // a note held across the loop end keeps its real length
+    f.render (0.39); // now at ~0.9 s
+    f.engine.receiveMidi (juce::MidiMessage::noteOn (1, 64, 1.0f));
+    f.render (0.2); // wraps to ~0.1 s
+    f.engine.receiveMidi (juce::MidiMessage::noteOff (1, 64));
+    f.render (0.01);
+    f.engine.consumeRecordedNotes();
+    notes = f.notes();
+    REQUIRE (notes.size() == 2);
+    CHECK (std::abs (notes[1].getStart() - 1728) <= 40);
+    CHECK (std::abs (notes[1].getLength() - 384) <= 40);
+
+    // stopping ends the take: both notes are one undo step
+    f.engine.stop();
+    f.render (0.01);
+    f.engine.consumeRecordedNotes();
+    CHECK (f.project->getUndoManager().getUndoDescription() == "Record");
+    f.project->getUndoManager().undo();
+    CHECK (f.notes().empty());
+}
+
+TEST_CASE ("Recording quantize and replace mode", "[engine][midi][record]")
+{
+    RecordingFixture f;
+    f.project->getCurrentPattern().getNoteList (f.channel.getId(), true, nullptr).addNote (0, 100, 40, 1.0f, nullptr);
+    f.project->setRecordQuantize (240);
+    f.project->setRecordReplaceMode (true);
+    f.engine.rebuildNow();
+    f.render (0.01);
+    f.engine.setRecordArmed (true);
+    f.engine.play();
+    f.render (0.26); // ~499 ticks -> quantized to 480
+    f.engine.receiveMidi (juce::MidiMessage::noteOn (1, 62, 1.0f));
+    f.render (0.1);
+    f.engine.receiveMidi (juce::MidiMessage::noteOff (1, 62));
+    f.render (0.01);
+    f.engine.consumeRecordedNotes();
+
+    auto notes = f.notes();
+    REQUIRE (notes.size() == 1); // the old note was replaced
+    CHECK (notes[0].getStart() == 480);
+    CHECK (notes[0].getKey() == 62);
+}
+
+TEST_CASE ("Nothing is recorded unless armed and playing", "[engine][midi][record]")
+{
+    RecordingFixture f;
+    f.render (0.01);
+    f.engine.play();
+    f.engine.receiveMidi (juce::MidiMessage::noteOn (1, 60, 1.0f));
+    f.render (0.1);
+    f.engine.receiveMidi (juce::MidiMessage::noteOff (1, 60));
+    f.render (0.01);
+    f.engine.consumeRecordedNotes();
+    CHECK (f.notes().empty());
+}
+
+TEST_CASE ("Metronome clicks on every beat while playing", "[engine][metronome]")
+{
+    registerCoreBuiltins();
+    auto project = Project::createDefault();
+    project->setBpm (120.0, nullptr); // a beat every 0.5 s
+    Engine engine (project->getState(), project->getUndoManager(), offline());
+    renderPeak (engine, 64);
+    engine.setMetronome (true);
+    engine.play();
+    juce::AudioBuffer<float> out (2, 48000);
+    out.clear();
+    engine.renderOffline (out);
+    CHECK (out.getMagnitude (0, 0, 1000) > 0.1f);      // beat 1 (accent)
+    CHECK (out.getMagnitude (0, 2000, 20000) == 0.0f); // silence between clicks
+    CHECK (out.getMagnitude (0, 24000, 1000) > 0.1f);  // beat 2
+
+    engine.setMetronome (false);
+    out.clear();
+    engine.renderOffline (out);
+    CHECK (out.getMagnitude (0, 2000, 46000) == 0.0f); // (a click that started at the block boundary may ring for 30 ms)
+}

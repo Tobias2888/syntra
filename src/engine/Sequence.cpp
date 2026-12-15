@@ -1,6 +1,7 @@
 #include "engine/Sequence.h"
 
 #include <algorithm>
+#include <array>
 
 namespace syntra
 {
@@ -26,14 +27,14 @@ juce::int64 applySwing (juce::int64 tick, float swing) noexcept
 
 namespace
 {
-    void addNote (std::vector<SeqEvent>& out, juce::int64 start, juce::int64 end, int channel, int key, float velocity)
+    int eventOrder (const SeqEvent& e) noexcept
     {
-        if (end <= start)
-            return;
-        const auto k = (juce::uint8) juce::jlimit (0, 127, key);
-        const auto v = (juce::uint8) juce::jlimit (1, 127, juce::roundToInt (velocity * 127.0f));
-        out.push_back ({start, channel, 0x90, k, v});
-        out.push_back ({end, channel, 0x80, k, 0});
+        const auto type = e.status & 0xf0;
+        if (type == 0x80)
+            return 0; // note-offs first
+        if (type == 0x90)
+            return 2; // note-ons last
+        return 1;     // controllers and pitch bend set up the note before it starts
     }
 
     void sortEvents (std::vector<SeqEvent>& events)
@@ -43,8 +44,125 @@ namespace
                           {
                               if (a.tick != b.tick)
                                   return a.tick < b.tick;
-                              return !a.isNoteOn() && b.isNoteOn(); // offs first
+                              return eventOrder (a) < eventOrder (b);
                           });
+    }
+
+    juce::uint8 midiByte (int v) { return (juce::uint8) juce::jlimit (0, 127, v); }
+
+    void addPitchBend (std::vector<SeqEvent>& out, juce::int64 tick, int channelIndex, int midiChannel, double semitones)
+    {
+        const int value = juce::jlimit (0, 16383, 8192 + juce::roundToInt (semitones / kPitchBendRangeSemitones * 8191.0));
+        out.push_back (
+            {tick, channelIndex, (juce::uint8) (0xe0 | (midiChannel - 1)), (juce::uint8) (value & 0x7f), (juce::uint8) (value >> 7)});
+    }
+
+    struct PlacedNote
+    {
+        juce::int64 start, end;
+        int key;
+        Note note;
+        int midiChannel = 1;
+        double bend = 0.0; // current pitch bend in semitones (fine pitch + slides)
+    };
+
+    /** Adds the notes of one note list that start in [from, to) of the pattern timeline, shifted by `shift`.
+        Plain notes play on MIDI channel 1. Notes with pan, fine pitch or a slide get their own member channel
+        (2..16, MPE style) with CC 10 (pan) and pitch bend (range kPitchBendRangeSemitones) before the note-on.
+        Slide notes do not start a note: they glide the notes sounding at their start towards their own key. */
+    void addNoteList (std::vector<SeqEvent>& out, const NoteList& list, const ChannelPlayInfo& info, float swing, juce::int64 from,
+                      juce::int64 to, juce::int64 shift)
+    {
+        std::vector<PlacedNote> notes, slides;
+        for (auto& note : list.getNotes())
+        {
+            const auto start = applySwing (note.getStart(), swing);
+            if (start < from || start >= to)
+                continue;
+            PlacedNote p{start, juce::jmin (start + note.getLength(), to), juce::jlimit (0, 127, note.getKey() + info.transpose), note};
+            if (p.end <= p.start)
+                continue;
+            (note.isSlide() ? slides : notes).push_back (p);
+        }
+        if (notes.empty())
+            return;
+
+        auto byStart = [] (const PlacedNote& a, const PlacedNote& b) { return a.start < b.start; };
+        std::sort (notes.begin(), notes.end(), byStart);
+        std::sort (slides.begin(), slides.end(), byStart);
+
+        auto isSlid = [&] (const PlacedNote& n)
+        {
+            for (auto& s : slides)
+                if (s.start >= n.start && s.start < n.end)
+                    return true;
+            return false;
+        };
+
+        // member channel allocation: a channel is free again once its previous note has ended
+        std::array<juce::int64, 17> busyUntil{};
+        int nextChannel = 2;
+        for (auto& n : notes)
+        {
+            const bool expressive = n.note.getPan() != 0.0f || n.note.getFinePitch() != 0.0f || isSlid (n);
+            if (!expressive)
+                continue;
+            int chosen = -1;
+            for (int i = 0; i < 15 && chosen < 0; ++i)
+            {
+                const int ch = 2 + (nextChannel - 2 + i) % 15;
+                if (busyUntil[(size_t) ch] <= n.start)
+                    chosen = ch;
+            }
+            if (chosen < 0) // all 15 busy: reuse the one that frees up first
+            {
+                chosen = 2;
+                for (int ch = 3; ch <= 16; ++ch)
+                    if (busyUntil[(size_t) ch] < busyUntil[(size_t) chosen])
+                        chosen = ch;
+            }
+            nextChannel = chosen + 1 > 16 ? 2 : chosen + 1;
+            busyUntil[(size_t) chosen] = n.end;
+            n.midiChannel = chosen;
+            n.bend = n.note.getFinePitch() / 100.0;
+        }
+
+        for (auto& n : notes)
+        {
+            const auto ch0 = (juce::uint8) (n.midiChannel - 1);
+            if (n.midiChannel > 1)
+            {
+                out.push_back ({n.start + shift, info.index, (juce::uint8) (0xb0 | ch0), 10,
+                                midiByte (64 + juce::roundToInt (n.note.getPan() * 63.0f))});
+                addPitchBend (out, n.start + shift, info.index, n.midiChannel, n.bend);
+            }
+            const auto key = (juce::uint8) n.key;
+            out.push_back ({n.start + shift, info.index, (juce::uint8) (0x90 | ch0), key,
+                            midiByte (juce::jmax (1, juce::roundToInt (n.note.getVelocity() * 127.0f)))});
+            out.push_back (
+                {n.end + shift, info.index, (juce::uint8) (0x80 | ch0), key, midiByte (juce::roundToInt (n.note.getRelease() * 127.0f))});
+        }
+
+        // slides: pitch bend ramps on the channels of the notes sounding at the slide start
+        constexpr juce::int64 rampStep = kPpq / 32;
+        for (auto& s : slides)
+        {
+            for (auto& n : notes)
+            {
+                if (n.midiChannel < 2 || s.start < n.start || s.start >= n.end)
+                    continue;
+                const double startBend = n.bend;
+                const double target = juce::jlimit (-kPitchBendRangeSemitones, kPitchBendRangeSemitones,
+                                                    (double) (s.key - n.key) + n.note.getFinePitch() / 100.0);
+                const auto rampEnd = juce::jmin (s.end, n.end);
+                const auto length = juce::jmax ((juce::int64) 1, rampEnd - s.start);
+                for (juce::int64 t = s.start + rampStep; t < rampEnd; t += rampStep)
+                    addPitchBend (out, t + shift, info.index, n.midiChannel,
+                                  startBend + (target - startBend) * (double) (t - s.start) / (double) length);
+                addPitchBend (out, rampEnd + shift, info.index, n.midiChannel, target);
+                n.bend = target;
+            }
+        }
     }
 
     /** Adds the notes of `pattern` that fall in [from, to) of the pattern timeline, shifted by `shift`. */
@@ -56,16 +174,7 @@ namespace
             auto it = channels.find (list.getChannelId());
             if (it == channels.end() || it->second.index < 0)
                 continue;
-            const auto& info = it->second;
-
-            for (auto& note : list.getNotes())
-            {
-                const auto start = applySwing (note.getStart(), swing);
-                if (start < from || start >= to)
-                    continue;
-                const auto end = juce::jmin (start + note.getLength(), to);
-                addNote (out, start + shift, end + shift, info.index, note.getKey() + info.transpose, note.getVelocity());
-            }
+            addNoteList (out, list, it->second, swing, from, to, shift);
         }
     }
 } // namespace

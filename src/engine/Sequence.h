@@ -9,18 +9,25 @@
 
 namespace syntra
 {
+/** Pitch bend range used by the sequencer on every MIDI channel (MPE default for member channels).
+    Built-in instruments must interpret pitch bend with this range. See BuiltinProcessor.h. */
+inline constexpr double kPitchBendRangeSemitones = 48.0;
+
+/** One MIDI event of a compiled sequence. */
 struct SeqEvent
 {
     juce::int64 tick = 0;
-    int channel = 0;           // index into RenderSnapshot::channels
-    juce::uint8 status = 0x90; // 0x90 note on, 0x80 note off
-    juce::uint8 key = 60;
-    juce::uint8 velocity = 100;
+    int channel = 0;            // index into RenderSnapshot::channels (not the MIDI channel)
+    juce::uint8 status = 0x90;  // full MIDI status byte incl. MIDI channel: note on/off, CC (0xB0), pitch bend (0xE0)
+    juce::uint8 key = 60;       // data byte 1 (key, controller number, pitch bend LSB)
+    juce::uint8 velocity = 100; // data byte 2 (velocity, release velocity, controller value, pitch bend MSB)
 
     bool isNoteOn() const noexcept { return (status & 0xf0) == 0x90; }
+    bool isNoteOff() const noexcept { return (status & 0xf0) == 0x80; }
+    int midiChannel() const noexcept { return (status & 0x0f) + 1; }
 };
 
-/** A looping event list. Events are sorted by tick, note-offs before note-ons at the same tick.
+/** A looping event list. Events are sorted by tick; at the same tick: note-offs, then controllers/pitch bend, then note-ons.
     Note-offs may sit exactly at `length` (they are sent when the loop wraps). */
 struct CompiledSequence
 {

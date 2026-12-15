@@ -18,6 +18,14 @@ Engine::Engine (juce::ValueTree p, juce::UndoManager& um, EngineOptions opts) : 
         if (deviceError.isNotEmpty())
             DBG ("Audio device error: " << deviceError);
         deviceManager.addAudioCallback (this);
+
+        // MIDI keyboards: enable every input unless the user has chosen some (restored device state does that)
+        const auto inputs = juce::MidiInput::getAvailableDevices();
+        if (std::none_of (inputs.begin(), inputs.end(),
+                          [this] (const juce::MidiDeviceInfo& d) { return deviceManager.isMidiInputDeviceEnabled (d.identifier); }))
+            for (auto& d : inputs)
+                deviceManager.setMidiInputDeviceEnabled (d.identifier, true);
+        deviceManager.addMidiInputDeviceCallback ({}, this);
     }
     else
     {
@@ -25,7 +33,7 @@ Engine::Engine (juce::ValueTree p, juce::UndoManager& um, EngineOptions opts) : 
     }
 
     rebuildNow();
-    startTimerHz (10);
+    startTimerHz (30);
 }
 
 Engine::~Engine()
@@ -35,6 +43,7 @@ Engine::~Engine()
     project.removeListener (this);
     if (options.openAudioDevice)
     {
+        deviceManager.removeMidiInputDeviceCallback ({}, this);
         deviceManager.removeAudioCallback (this);
         deviceManager.closeAudioDevice();
     }
@@ -67,8 +76,108 @@ void Engine::setLoop (int64_t start, int64_t end)
     renderer.pushCommand (c);
 }
 
-void Engine::setRecordArmed (bool b) { recordArmed = b; }
-void Engine::setMetronome (bool b) { metronome = b; }
+void Engine::setRecordArmed (bool b)
+{
+    recordArmed = b;
+    renderer.setRecordArmed (b);
+}
+
+void Engine::setMetronome (bool b)
+{
+    metronome = b;
+    renderer.setMetronome (b);
+}
+
+// ---- MIDI input and recording --------------------------------------------------------------------
+void Engine::receiveMidi (const juce::MidiMessage& m)
+{
+    const auto size = m.getRawDataSize();
+    if (size < 1 || size > 3 || m.getRawData()[0] >= 0xf0) // no sysex, clock or active sensing
+        return;
+    renderer.pushLiveMidi (m.getRawData(), size);
+}
+
+void Engine::timerCallback()
+{
+    renderer.collectGarbage();
+    consumeRecordedNotes();
+}
+
+void Engine::consumeRecordedNotes()
+{
+    RecordedEvent e;
+    while (renderer.popRecorded (e))
+    {
+        if (!takeActive)
+        {
+            takeActive = true;
+            takeHasNotes = false;
+            takeClearedChannels.clear();
+        }
+
+        const auto type = e.status & 0xf0;
+        const auto noteKey = std::make_pair (e.channelHash, (int) e.data1);
+        if (type == 0x90 && e.data2 > 0)
+        {
+            juce::String channelId;
+            for (auto& ch : Project (project).getChannels())
+                if (ch.getId().hashCode64() == e.channelHash)
+                    channelId = ch.getId();
+            if (channelId.isNotEmpty())
+                pendingRecorded[noteKey] = {e.tick, e.data2 / 127.0f, channelId};
+        }
+        else
+        {
+            auto it = pendingRecorded.find (noteKey);
+            if (it != pendingRecorded.end())
+            {
+                finishRecordedNote (it->second, e.data1, e.tick);
+                pendingRecorded.erase (it);
+            }
+        }
+    }
+
+    // the take ends when recording stops; notes still held get a short default length
+    if (takeActive && !(renderer.isRecordArmed() && renderer.getTransportState().playing))
+    {
+        for (auto& [k, pending] : pendingRecorded)
+            finishRecordedNote (pending, k.second, pending.tick + kPpq / 4);
+        pendingRecorded.clear();
+        takeActive = false;
+    }
+}
+
+void Engine::finishRecordedNote (const PendingNote& on, int key, juce::int64 offTick)
+{
+    Project view (project);
+    auto pattern = view.getCurrentPattern();
+    if (!pattern.isValid())
+        return;
+    const auto length = juce::jmax ((juce::int64) 1, pattern.getLengthTicks());
+
+    if (!takeHasNotes)
+    {
+        undoManager.beginNewTransaction ("Record");
+        takeHasNotes = true;
+    }
+
+    auto list = pattern.getNoteList (on.channelId, true, &undoManager);
+    if (view.isRecordReplaceMode() && !takeClearedChannels.contains (on.channelId))
+    {
+        list.clear (&undoManager);
+        takeClearedChannels.add (on.channelId);
+    }
+
+    auto start = ((on.tick % length) + length) % length;
+    auto noteLength = offTick - on.tick;
+    if (noteLength <= 0)
+        noteLength += length; // held across the loop end
+    if (const auto q = view.getRecordQuantize(); q > 0)
+        start = (((start + q / 2) / q) * q) % length;
+    noteLength = juce::jlimit ((juce::int64) 1, length, noteLength);
+
+    list.addNote (start, noteLength, key, on.velocity, &undoManager);
+}
 
 TransportState Engine::getTransportState() const
 {
@@ -197,6 +306,10 @@ std::unique_ptr<RenderSnapshot> Engine::buildSnapshot()
     snap->maxBlockSize = kInternalBlockSize;
     snap->bpm = view.getBpm();
     snap->mainGain = faderToGain (view.getMasterVolume());
+    if (auto live = view.getSelectedChannel(); live.isValid())
+        snap->liveChannelHash = live.getId().hashCode64();
+    snap->beatsPerBar = juce::jmax (1, view.getTimeSigNumerator());
+    snap->beatTicks = (juce::int64) kPpq * 4 / juce::jmax (1, view.getTimeSigDenominator());
 
     buildMixer (view, *snap);
 

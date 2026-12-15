@@ -3,6 +3,7 @@
 #include "engine/EngineFacade.h"
 #include "engine/ProcessorRegistry.h"
 #include "engine/Sequence.h"
+#include "io/MidiFile.h"
 #include "io/ProjectFile.h"
 #include "io/Render.h"
 #include "mcp/McpServer.h"
@@ -187,11 +188,23 @@ namespace
                        { return a.getStart() != b.getStart() ? a.getStart() < b.getStart() : a.getKey() < b.getKey(); });
             juce::Array<juce::var> noteVars;
             for (auto& n : notes)
-                noteVars.add (O().set ("start", ticksToBeats (n.getStart()))
-                                  .set ("length", ticksToBeats (n.getLength()))
-                                  .set ("key", n.getKey())
-                                  .set ("keyName", keyName (n.getKey()))
-                                  .set ("velocity", round3 (n.getVelocity())));
+            {
+                O nv;
+                nv.set ("start", ticksToBeats (n.getStart()))
+                    .set ("length", ticksToBeats (n.getLength()))
+                    .set ("key", n.getKey())
+                    .set ("keyName", keyName (n.getKey()))
+                    .set ("velocity", round3 (n.getVelocity()));
+                if (n.getPan() != 0.0f)
+                    nv.set ("pan", round3 (n.getPan()));
+                if (n.getFinePitch() != 0.0f)
+                    nv.set ("finePitch", round3 (n.getFinePitch()));
+                if (n.getRelease() != 0.5f)
+                    nv.set ("release", round3 (n.getRelease()));
+                if (n.isSlide())
+                    nv.set ("slide", true);
+                noteVars.add (nv);
+            }
             auto ch = project().findChannel (list.getChannelId());
             lists.add (O().set ("channelId", list.getChannelId())
                            .set ("channel", ch.isValid() ? ch.getName() : juce::String())
@@ -528,11 +541,16 @@ namespace
                  return ToolResult::text ("Removed channel " + name);
              });
 
-        auto noteSchema = schemaObject ({{"start", schemaNumber ("Start in beats from the pattern start")},
-                                         {"length", schemaNumber ("Length in beats (default 0.25)")},
-                                         {"key", schemaString ("MIDI number or name, e.g. 60 or C4")},
-                                         {"velocity", schemaNumber ("0..1, default 0.8")}},
-                                        {"start", "key"});
+        auto noteSchema =
+            schemaObject ({{"start", schemaNumber ("Start in beats from the pattern start")},
+                           {"length", schemaNumber ("Length in beats (default 0.25)")},
+                           {"key", schemaString ("MIDI number or name, e.g. 60 or C4")},
+                           {"velocity", schemaNumber ("0..1, default 0.8")},
+                           {"pan", schemaNumber ("Per-note pan -1..1 (default 0)")},
+                           {"finePitch", schemaNumber ("Per-note detune in cents -100..100 (default 0)")},
+                           {"release", schemaNumber ("Release velocity 0..1 (default 0.5)")},
+                           {"slide", schemaBoolean ("Slide note: glides the notes sounding at its start to its key instead of playing")}},
+                          {"start", "key"});
 
         add ("add_notes", "Add notes to a channel in a pattern. Positions/lengths in beats. Extends the pattern if notes go past its end.",
              schemaObject ({{"pattern", patternArg()}, {"channel", channelArg()}, {"notes", schemaArray (noteSchema, "Notes to add")}},
@@ -556,7 +574,15 @@ namespace
                      if (start < 0 || length <= 0)
                          fail ("start must be >= 0 and length > 0");
                      const float velocity = has (n, "velocity") ? (float) (double) n["velocity"] : 0.8f;
-                     list.addNote (start, length, parseKey (n["key"]), velocity, um());
+                     auto note = list.addNote (start, length, parseKey (n["key"]), velocity, um());
+                     if (has (n, "pan"))
+                         note.setPan ((float) (double) n["pan"], um());
+                     if (has (n, "finePitch"))
+                         note.setFinePitch ((float) (double) n["finePitch"], um());
+                     if (has (n, "release"))
+                         note.setRelease ((float) (double) n["release"], um());
+                     if (has (n, "slide"))
+                         note.setSlide ((bool) n["slide"], um());
                      maxEnd = juce::jmax (maxEnd, start + length);
                  }
                  if (maxEnd > p.getLengthTicks())
@@ -861,6 +887,111 @@ namespace
              });
     }
 
+    void registerMidiTools()
+    {
+        add ("select_channel", "Select the channel that MIDI keyboards play and record into (like clicking it in the channel rack).",
+             schemaObject ({{"channel", channelArg()}}, {"channel"}), false,
+             [] (const juce::var& args)
+             {
+                 auto ch = findChannel (args["channel"]);
+                 project().setSelectedChannel (ch.getId());
+                 return ToolResult::text ("Selected " + ch.getName());
+             });
+
+        add ("set_recording",
+             "Recording options for MIDI keyboard input: arm/disarm recording, quantize grid for recorded notes and overdub/replace mode. "
+             "Recording happens while the transport plays and recording is armed; notes go into the current pattern on the selected "
+             "channel.",
+             schemaObject (
+                 {{"armed", schemaBoolean ("Arm recording")},
+                  {"quantizeBeats", schemaNumber ("Grid for recorded note starts in beats (0 = off, 0.25 = 16ths)")},
+                  {"mode", schemaString ("overdub (keep existing notes) or replace (clear the channel's notes when recording starts)")}}),
+             false,
+             [] (const juce::var& args)
+             {
+                 if (has (args, "armed"))
+                     host().getEngine().setRecordArmed ((bool) args["armed"]);
+                 if (has (args, "quantizeBeats"))
+                     project().setRecordQuantize (juce::jmax ((juce::int64) 0, beatsToTicks (args["quantizeBeats"], "quantizeBeats")));
+                 if (has (args, "mode"))
+                 {
+                     const auto m = text (args, "mode");
+                     if (m != "overdub" && m != "replace")
+                         fail ("mode must be overdub or replace");
+                     project().setRecordReplaceMode (m == "replace");
+                 }
+                 O out;
+                 if (has (args, "armed"))
+                     out.set ("armed", (bool) args["armed"]);
+                 return ToolResult::json (out.set ("quantizeBeats", ticksToBeats (project().getRecordQuantize()))
+                                              .set ("mode", project().isRecordReplaceMode() ? "replace" : "overdub"));
+             });
+
+        add ("set_metronome", "Turn the metronome click on or off.", schemaObject ({{"on", schemaBoolean ("Metronome on")}}, {"on"}), false,
+             [] (const juce::var& args)
+             {
+                 host().getEngine().setMetronome ((bool) args["on"]);
+                 return ToolResult::text ((bool) args["on"] ? "Metronome on" : "Metronome off");
+             });
+
+        add ("import_midi",
+             "Import a standard MIDI file (.mid): one new channel per track and a new pattern with all notes (also sets tempo and "
+             "time signature). The file must be inside the allowed folders.",
+             schemaObject ({{"path", schemaString ("Absolute path of the .mid file")},
+                            {"processorType", schemaString ("Instrument for the new channels (see list_processors)")},
+                            {"applyTempo", schemaBoolean ("Use the file's tempo and time signature (default true)")}},
+                           {"path"}),
+             true,
+             [] (const juce::var& args)
+             {
+                 const auto path = text (args, "path");
+                 if (!juce::File::isAbsolutePath (path))
+                     fail ("path must be absolute");
+                 const juce::File file (path);
+                 if (!isPathAllowed (file))
+                     fail ("Access to " + file.getFullPathName() + " is not allowed");
+                 io::MidiImportOptions options;
+                 options.processorType = text (args, "processorType");
+                 options.applyTempo = has (args, "applyTempo") ? (bool) args["applyTempo"] : true;
+                 io::MidiImportResult r;
+                 const auto result = io::importMidiFile (project(), file, options, um(), &r);
+                 if (result.failed())
+                     fail (result.getErrorMessage());
+                 juce::Array<juce::var> ids;
+                 for (auto& id : r.channelIds)
+                     ids.add (id);
+                 return ToolResult::json (
+                     O().set ("patternId", r.patternId).set ("channelIds", ids).set ("notes", r.numNotes).set ("bpm", r.bpm));
+             });
+
+        add ("export_midi", "Export the song (playlist) or a pattern as a standard MIDI file into the export folder.",
+             schemaObject ({{"mode", schemaString ("song (default) or pattern")},
+                            {"pattern", schemaString ("Pattern for pattern mode (default: current)")},
+                            {"fileName", schemaString ("File name (default: <project>.mid)")}}),
+             false,
+             [] (const juce::var& args)
+             {
+                 io::MidiExportOptions options;
+                 const auto mode = text (args, "mode", "song");
+                 if (mode != "song" && mode != "pattern")
+                     fail ("mode must be 'song' or 'pattern'");
+                 options.song = mode == "song";
+                 if (!options.song)
+                     options.patternId = findPattern (args).getId();
+                 auto name = juce::File::createLegalFileName (text (args, "fileName"));
+                 if (name.isEmpty())
+                     name =
+                         juce::File::createLegalFileName (project().getName().isNotEmpty() ? project().getName() : juce::String ("export"));
+                 if (!name.endsWithIgnoreCase (".mid"))
+                     name << ".mid";
+                 const auto file = host().getExportFolder().getChildFile (name);
+                 const auto result = io::exportMidiFile (project(), options, file);
+                 if (result.failed())
+                     fail (result.getErrorMessage());
+                 return ToolResult::json (O().set ("file", file.getFullPathName()));
+             });
+    }
+
     void registerHistoryTools()
     {
         add ("undo", "Undo the last change (the user's or the AI's).", schemaObject ({}), false,
@@ -947,6 +1078,7 @@ void registerCoreTools()
     registerProjectTools();
     registerCompositionTools();
     registerTransportTools();
+    registerMidiTools();
     registerHistoryTools();
 }
 } // namespace syntra::mcp

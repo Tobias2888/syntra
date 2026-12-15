@@ -47,6 +47,17 @@ struct RenderSnapshot
     std::vector<int> insertOrder;      // processing order of positions, sources before targets, master last
     CompiledSequence patternSequence;  // current pattern (pattern mode)
     CompiledSequence songSequence;     // playlist (song mode)
+    juce::int64 liveChannelHash = 0;   // channel that live MIDI input plays (selected channel)
+    int beatsPerBar = 4;
+    juce::int64 beatTicks = kPpq; // length of one beat (depends on the time signature denominator)
+};
+
+/** A MIDI message from a keyboard, recorded while the transport plays with recording armed. */
+struct RecordedEvent
+{
+    juce::int64 tick = 0;        // transport position (pattern position in pattern mode)
+    juce::int64 channelHash = 0; // channel it was played on
+    juce::uint8 status = 0, data1 = 0, data2 = 0;
 };
 
 /** Commands sent from the message thread to the audio thread. Plain data, no allocation. */
@@ -97,6 +108,17 @@ public:
     /** Starts playing a preview (replacing any current one). */
     void publishPreview (std::unique_ptr<PreviewBuffer>);
     bool isPreviewPlaying() const noexcept { return previewPlaying.load(); }
+    /** Recorded keyboard events, oldest first. Message thread (single consumer). */
+    bool popRecorded (RecordedEvent& e) noexcept { return recorded.pop (e); }
+
+    // ---- MIDI input threads (any number of producers) -------------------------------------------
+    /** Queues a short MIDI message (1..3 bytes) from a keyboard for the selected channel. */
+    void pushLiveMidi (const juce::uint8* data, int size) noexcept;
+
+    // ---- any thread ----------------------------------------------------------------------------
+    void setRecordArmed (bool b) noexcept { recordArmed.store (b); }
+    bool isRecordArmed() const noexcept { return recordArmed.load(); }
+    void setMetronome (bool b) noexcept { metronome.store (b); }
 
     // ---- device / config (not real-time) -------------------------------------------------------
     void setDeviceConfig (double sampleRate, int maxBlockSize) noexcept;
@@ -122,6 +144,9 @@ private:
     void sendAllNotesOff() noexcept;
     void releaseActiveNotes (RenderSnapshot& target) noexcept;
     void updateMeter (int insert, const float* l, const float* r, int numSamples) noexcept;
+    void handleLiveMidi() noexcept;
+    void scheduleClicks (double startTick, double endTick, double ticksPerSample, int sampleBase, int numSamples) noexcept;
+    void renderClicks (float* const* output, int numOutputChannels, int offset, int numSamples) noexcept;
 
     std::atomic<RenderSnapshot*> pending{nullptr};
     RenderSnapshot* current = nullptr; // audio thread only
@@ -148,11 +173,34 @@ private:
     std::atomic<bool> outputActive{false};
     double playPos = 0.0; // ticks, audio thread only
 
+    // live MIDI input: producers (MIDI threads) serialise with a spin lock, the audio thread pops lock-free
+    struct LiveMidi
+    {
+        juce::uint8 data[3]{};
+        int size = 0;
+    };
+    SpscQueue<LiveMidi, 1024> liveMidi;
+    juce::SpinLock liveMidiProducerLock;
+    SpscQueue<RecordedEvent, 4096> recorded;
+    std::atomic<bool> recordArmed{false}, metronome{false};
+
+    // metronome clicks scheduled for the current chunk (audio thread only)
+    struct Click
+    {
+        int sample;
+        bool accent;
+    };
+    std::array<Click, 16> clicks{};
+    int numClicks = 0;
+    int clickRemaining = 0, clickLength = 0;
+    double clickPhase = 0.0, clickInc = 0.0;
+
     // notes started by the sequencer and not yet released (audio thread only)
     struct ActiveNote
     {
         juce::int64 channelHash;
         juce::uint8 key;
+        juce::uint8 midiChannel0; // 0..15
     };
     std::array<ActiveNote, kMaxActiveNotes> activeNotes{};
     int numActiveNotes = 0;

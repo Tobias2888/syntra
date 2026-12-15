@@ -13,6 +13,7 @@ add_library(syntra-core STATIC
     io/AppSettings.cpp
     io/ProjectFile.cpp
     io/Render.cpp
+    io/MidiFile.cpp
     mcp/ToolRegistry.cpp
     mcp/McpServer.cpp
     mcp/CoreTools.cpp)

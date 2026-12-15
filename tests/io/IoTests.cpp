@@ -1,6 +1,7 @@
 #include "engine/Engine.h"
 #include "engine/TestToneInstrument.h"
 #include "io/AppSettings.h"
+#include "io/MidiFile.h"
 #include "io/ProjectFile.h"
 #include "io/Render.h"
 
@@ -198,4 +199,89 @@ TEST_CASE ("Integrated loudness matches BS.1770 reference values", "[io][loudnes
 
     sine.clear();
     CHECK (io::integratedLoudness (sine, fs) == -100.0);
+}
+
+TEST_CASE ("MIDI export and import round trip", "[io][midi]")
+{
+    TempDir tmp;
+    registerCoreBuiltins();
+    auto p = Project::createDefault();
+    p->setBpm (97.0, nullptr);
+    p->setTimeSig (3, 4, nullptr);
+    auto drums = p->addChannel ("Drums", "builtin:testtone", nullptr);
+    auto bass = p->addChannel ("Bass", "builtin:testtone", nullptr);
+    p->addChannel ("Empty", "builtin:testtone", nullptr);
+    auto pattern = p->getCurrentPattern();
+    pattern.setLengthTicks (2880, nullptr);
+    pattern.getNoteList (drums.getId(), true, nullptr).addNote (0, 240, 36, 1.0f, nullptr);
+    pattern.getNoteList (drums.getId(), true, nullptr).addNote (960, 240, 38, 0.5f, nullptr);
+    auto n = pattern.getNoteList (bass.getId(), true, nullptr).addNote (480, 1440, 40, 0.75f, nullptr);
+    n.setRelease (0.25f, nullptr);
+
+    const auto file = tmp.dir.getChildFile ("pattern.mid");
+    io::MidiExportOptions exportOptions;
+    exportOptions.song = false;
+    REQUIRE (io::exportMidiFile (*p, exportOptions, file).wasOk());
+
+    auto target = Project::createDefault();
+    io::MidiImportResult result;
+    auto& um = target->getUndoManager();
+    um.beginNewTransaction ("Import");
+    REQUIRE (io::importMidiFile (*target, file, {}, &um, &result).wasOk());
+    CHECK (result.numNotes == 3);
+    CHECK (result.channelIds.size() == 2); // the empty channel is not exported
+    CHECK (std::abs (target->getBpm() - 97.0) < 0.01);
+    CHECK (target->getTimeSigNumerator() == 3);
+
+    auto imported = target->findPattern (result.patternId);
+    CHECK (imported.getLengthTicks() == 2880);
+    CHECK (target->getCurrentPattern().getId() == result.patternId);
+    CHECK (target->findChannel (result.channelIds[0]).getName() == "Drums");
+    auto bassNotes = imported.getNoteList (result.channelIds[1], false, nullptr).getNotes();
+    REQUIRE (bassNotes.size() == 1);
+    CHECK (bassNotes[0].getStart() == 480);
+    CHECK (bassNotes[0].getLength() == 1440);
+    CHECK (bassNotes[0].getKey() == 40);
+    CHECK (std::abs (bassNotes[0].getVelocity() - 0.75f) < 0.01f);
+    CHECK (std::abs (bassNotes[0].getRelease() - 0.25f) < 0.01f);
+
+    um.undo(); // the whole import is one step
+    CHECK (target->getChannels().empty());
+    CHECK (target->getPatterns().size() == 1);
+}
+
+TEST_CASE ("MIDI song export uses the playlist", "[io][midi]")
+{
+    TempDir tmp;
+    auto p = beatProject();
+    p->addClip ("pattern", p->getCurrentPattern().getId(), 0, 3840, 3840, nullptr);
+    const auto file = tmp.dir.getChildFile ("song.mid");
+    REQUIRE (io::exportMidiFile (*p, {}, file).wasOk());
+
+    juce::MidiFile midi;
+    juce::FileInputStream in (file);
+    REQUIRE (midi.readFrom (in));
+    REQUIRE (midi.getNumTracks() == 2);
+    auto* track = midi.getTrack (1);
+    int ons = 0;
+    double first = -1.0;
+    for (auto* e : *track)
+        if (e->message.isNoteOn())
+        {
+            ++ons;
+            if (first < 0.0)
+                first = e->message.getTimeStamp();
+        }
+    CHECK (ons == 4);
+    CHECK (first == 3840.0);
+}
+
+TEST_CASE ("MIDI import rejects bad files", "[io][midi]")
+{
+    TempDir tmp;
+    auto p = Project::createDefault();
+    const auto bad = tmp.dir.getChildFile ("bad.mid");
+    bad.replaceWithText ("not midi");
+    CHECK (io::importMidiFile (*p, bad, {}, nullptr).failed());
+    CHECK (io::importMidiFile (*p, tmp.dir.getChildFile ("missing.mid"), {}, nullptr).failed());
 }

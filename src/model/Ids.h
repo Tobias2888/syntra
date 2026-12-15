@@ -46,9 +46,12 @@ SYNTRA_ID (bpm)
 SYNTRA_ID (timeSigNum)
 SYNTRA_ID (timeSigDen)
 SYNTRA_ID (ppq)
-SYNTRA_ID (swing)          // 0..1
-SYNTRA_ID (masterVolume)   // fader value 0..1, see faderToGain()
-SYNTRA_ID (currentPattern) // id of the pattern played in pattern mode (set without undo)
+SYNTRA_ID (swing)           // 0..1
+SYNTRA_ID (masterVolume)    // fader value 0..1, see faderToGain()
+SYNTRA_ID (currentPattern)  // id of the pattern played in pattern mode (set without undo)
+SYNTRA_ID (selectedChannel) // id of the channel that MIDI keyboards play and record into (set without undo)
+SYNTRA_ID (recordQuantize)  // ticks; recorded note starts snap to this grid (0 = off)
+SYNTRA_ID (recordMode)      // "overdub" (keep existing notes) | "replace" (clear the channel's notes when a take starts)
 
 // shared
 SYNTRA_ID (id)     // uuid string
