@@ -354,7 +354,7 @@ juce::var Dispatcher::listResources (bool modern)
         list.add (o);
     };
 
-    add ("syntra://project", "Current project", "The open project as SYNTRA XML (the full model)", "application/xml");
+    add ("syntra://project", "Current project", "The open project as SYNTRA XML (the model without UI-only data)", "application/xml");
     add ("syntra://schema", "Project schema", "How the project model is structured, with units", "text/markdown");
     for (auto& info : getBuiltins())
         add ("syntra://processors/" + info.typeId, info.displayName + " parameters", "Parameters of the built-in " + info.displayName,
@@ -395,7 +395,13 @@ juce::var Dispatcher::readResource (const juce::var& params, juce::var& error)
     if (uri == "syntra://project")
     {
         if (auto* host = getHost())
-            text = host->getProject().toXmlString();
+        {
+            // UI-only data (window layout, cover image as base64...) is left out; the saved file keeps it
+            auto copy = host->getProject().getStateCopy();
+            copy.removeChild (copy.getChildWithName (ids::UI_STATE), nullptr);
+            if (auto xml = copy.createXml())
+                text = xml->toString();
+        }
         mime = "application/xml";
     }
     else if (uri == "syntra://schema")

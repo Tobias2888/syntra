@@ -407,7 +407,7 @@ namespace
              });
 
         add ("new_project",
-             "Replace the open project with a new empty one. Unsaved changes in the open project are lost, so save first if needed.",
+             "Start a new empty project. In the SYNTRA app it opens in a new tab; in syntra-cli serve-mcp it replaces the open project (save first if needed).",
              schemaObject ({{"name", schemaString ("Project name")}, {"bpm", schemaNumber ("Tempo, default 130")}}), false,
              [] (const juce::var& args)
              {
@@ -423,7 +423,7 @@ namespace
                  return ToolResult::text ("Created a new project.");
              });
 
-        add ("open_project", "Open a .snt project file (must be inside the allowed folders, e.g. the user's SYNTRA folder).",
+        add ("open_project", "Open a .snt project file (must be inside the allowed folders, e.g. the user's SYNTRA folder). In the app it opens in a new tab.",
              schemaObject ({{"path", schemaString ("Absolute path of the .snt file")}}, {"path"}), false,
              [] (const juce::var& args)
              {

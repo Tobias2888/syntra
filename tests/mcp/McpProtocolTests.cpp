@@ -359,3 +359,15 @@ TEST_CASE ("create_automation stores the curve and places a clip", "[mcp][automa
                             R"({"target":"channel:Lead/pan","points":[{"beat":0,"value":0,"shape":"zigzag"}]})")["isError"]);
     CHECK (host.project->getAutomations().size() == 1); // failed calls left nothing behind
 }
+
+TEST_CASE ("syntra://project leaves UI-only data out (issue #21)", "[mcp]")
+{
+    TestHost host;
+    Dispatcher d;
+    host.project->getUiState().appendChild (juce::ValueTree ("COVER").setProperty ("data", "QUJDREVGRw==", nullptr), nullptr);
+    auto r = modernCall (d, "resources/read", R"("uri":"syntra://project")", "syntra://project");
+    const auto text = juce::JSON::parse (r.body)["result"]["contents"][0]["text"].toString();
+    CHECK (text.contains ("<PROJECT"));
+    CHECK_FALSE (text.contains ("COVER"));
+    CHECK (host.project->toXmlString().contains ("COVER")); // the project itself still has it
+}
