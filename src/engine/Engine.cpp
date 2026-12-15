@@ -5,6 +5,7 @@
 #include <juce_audio_formats/juce_audio_formats.h>
 
 #include <functional>
+#include <set>
 
 namespace syntra
 {
@@ -256,61 +257,84 @@ juce::AudioProcessor* Engine::getChannelProcessor (const juce::String& channelId
     return it != channelPool.end() ? it->second.processor.get() : nullptr;
 }
 
-juce::AudioProcessor* Engine::getSlotProcessor (int, int) { return nullptr; } // M3
+juce::AudioProcessor* Engine::getSlotProcessor (int insert, int slot)
+{
+    const auto key = std::make_pair (insert, slot);
+    auto it = slotPool.find (key);
+    if (it == slotPool.end())
+    {
+        syncPool();
+        it = slotPool.find (key);
+    }
+    return it != slotPool.end() ? it->second.processor.get() : nullptr;
+}
 
 void Engine::startMidiLearn (const juce::String& target) { juce::ignoreUnused (target); } // M4
 
 // ---- snapshot building -------------------------------------------------------------------------
+void Engine::syncEntry (PoolEntry& entry, const juce::String& processorType, const juce::String& state, double rate)
+{
+    if (entry.processor == nullptr || entry.processorType != processorType)
+    {
+        entry = {};
+        entry.processorType = processorType;
+        if (auto created = createProcessorForType (processorType))
+        {
+            restoreProcessorState (*created, state);
+            created->setPlayHead (&renderer.getPlayHead());
+            entry.processor = std::shared_ptr<juce::AudioProcessor> (created.release());
+            entry.appliedState = state;
+        }
+    }
+    else if (state != entry.appliedState)
+    {
+        // The model's state changed (undo/redo, preset load, file load...). Restore it, unless it is just
+        // the processor's own current state written back by storeProcessorStates() before a save/render.
+        if (state.isEmpty())
+        {
+            // no saved state means "defaults": take them from a fresh instance of the same type
+            if (auto fresh = createProcessorForType (entry.processorType))
+                restoreProcessorState (*entry.processor, encodeProcessorState (*fresh));
+        }
+        else if (state != encodeProcessorState (*entry.processor))
+        {
+            restoreProcessorState (*entry.processor, state);
+        }
+        entry.appliedState = state;
+    }
+
+    if (entry.processor != nullptr && entry.preparedRate != rate)
+    {
+        entry.processor->setRateAndBufferSizeDetails (rate, kInternalBlockSize);
+        entry.processor->prepareToPlay (rate, kInternalBlockSize);
+        entry.preparedRate = rate;
+    }
+}
+
 void Engine::syncPool()
 {
     const double rate = renderer.getSampleRate();
     Project view (project);
-    juce::StringArray seen;
 
+    juce::StringArray seen;
     for (auto& ch : view.getChannels())
     {
-        const auto id = ch.getId();
-        seen.add (id);
-        auto& entry = channelPool[id];
-
-        if (entry.processor == nullptr || entry.processorType != ch.getProcessorType())
-        {
-            entry = {};
-            entry.processorType = ch.getProcessorType();
-            if (auto created = createProcessorForType (entry.processorType))
-            {
-                restoreProcessorState (*created, ch.getProcessorState());
-                entry.processor = std::shared_ptr<juce::AudioProcessor> (created.release());
-                entry.appliedState = ch.getProcessorState();
-            }
-        }
-        else if (const auto state = ch.getProcessorState(); state != entry.appliedState)
-        {
-            // The model's state changed (undo/redo, preset load, file load...). Restore it, unless it is just
-            // the processor's own current state written back by storeProcessorStates() before a save/render.
-            if (state.isEmpty())
-            {
-                // no saved state means "defaults": take them from a fresh instance of the same type
-                if (auto fresh = createProcessorForType (entry.processorType))
-                    restoreProcessorState (*entry.processor, encodeProcessorState (*fresh));
-            }
-            else if (state != encodeProcessorState (*entry.processor))
-            {
-                restoreProcessorState (*entry.processor, state);
-            }
-            entry.appliedState = state;
-        }
-
-        if (entry.processor != nullptr && entry.preparedRate != rate)
-        {
-            entry.processor->setRateAndBufferSizeDetails (rate, kInternalBlockSize);
-            entry.processor->prepareToPlay (rate, kInternalBlockSize);
-            entry.preparedRate = rate;
-        }
+        seen.add (ch.getId());
+        syncEntry (channelPool[ch.getId()], ch.getProcessorType(), ch.getProcessorState(), rate);
     }
-
     for (auto it = channelPool.begin(); it != channelPool.end();)
         it = seen.contains (it->first) ? std::next (it) : channelPool.erase (it);
+
+    std::set<std::pair<int, int>> seenSlots;
+    for (auto& ins : view.getInserts())
+        for (auto& slot : ins.getSlots())
+        {
+            const auto key = std::make_pair (ins.getIndex(), slot.getIndex());
+            seenSlots.insert (key);
+            syncEntry (slotPool[key], slot.getProcessorType(), slot.getProcessorState(), rate);
+        }
+    for (auto it = slotPool.begin(); it != slotPool.end();)
+        it = seenSlots.count (it->first) > 0 ? std::next (it) : slotPool.erase (it);
 }
 
 std::unique_ptr<RenderSnapshot> Engine::buildSnapshot()
@@ -352,6 +376,8 @@ std::unique_ptr<RenderSnapshot> Engine::buildSnapshot()
         const float pan = ch.getPan();
         r.gainL = gain * juce::jmin (1.0f, 1.0f - pan);
         r.gainR = gain * juce::jmin (1.0f, 1.0f + pan);
+        r.volume = ch.getVolume();
+        r.pan = pan;
         r.muted = ch.isMuted() || (anySolo && !ch.isSolo());
         auto insertIt = insertPosForIndex.find (ch.getMixerInsert());
         r.insertPos = insertIt != insertPosForIndex.end() ? insertIt->second : 0;
@@ -364,7 +390,83 @@ std::unique_ptr<RenderSnapshot> Engine::buildSnapshot()
 
     snap->patternSequence = compilePattern (view.getCurrentPattern(), playMap, view.getSwing());
     snap->songSequence = compileSong (view, playMap, view.getSwing());
+    buildAutomations (view, playMap, insertPosForIndex, *snap);
     return snap;
+}
+
+void Engine::buildAutomations (const Project& view, const ChannelPlayMap& channels, const std::map<int, int>& insertPos,
+                               RenderSnapshot& snap)
+{
+    using Kind = RenderSnapshot::AutomationRender::Kind;
+    const auto clips = view.getClips();
+
+    auto paramOf = [] (const std::shared_ptr<juce::AudioProcessor>& proc, const juce::String& id)
+    {
+        if (proc != nullptr)
+            for (auto* p : proc->getParameters())
+                if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (p); ranged != nullptr && ranged->getParameterID() == id)
+                    return ParamRef (ranged);
+        return ParamRef();
+    };
+
+    for (auto& automation : view.getAutomations())
+    {
+        RenderSnapshot::AutomationRender a;
+        a.lane = compileAutomation (automation, clips);
+        if (a.lane.segments.empty())
+            continue;
+
+        const auto t = automation.getTarget();
+        bool ok = false;
+        if (t == "tempo")
+            a.kind = Kind::Tempo, ok = true;
+        else if (t == "master/volume")
+            a.kind = Kind::MasterVolume, ok = true;
+        else if (t.startsWith ("channel:"))
+        {
+            const auto rest = t.fromFirstOccurrenceOf ("channel:", false, false);
+            const auto id = rest.upToFirstOccurrenceOf ("/", false, false);
+            const auto what = rest.fromFirstOccurrenceOf ("/", false, false);
+            auto it = channels.find (id);
+            if (it != channels.end())
+            {
+                a.index = it->second.index;
+                if (what == "volume" || what == "pan")
+                    a.kind = what == "volume" ? Kind::ChannelVolume : Kind::ChannelPan, ok = true;
+                else if (what.startsWith ("param:"))
+                {
+                    a.owner = snap.channels[(size_t) a.index].processor;
+                    a.param = paramOf (a.owner, what.fromFirstOccurrenceOf ("param:", false, false));
+                    a.kind = Kind::Param, ok = (bool) a.param;
+                }
+            }
+        }
+        else if (t.startsWith ("insert:"))
+        {
+            const auto rest = t.fromFirstOccurrenceOf ("insert:", false, false);
+            const int index = rest.upToFirstOccurrenceOf ("/", false, false).getIntValue();
+            const auto what = rest.fromFirstOccurrenceOf ("/", false, false);
+            auto it = insertPos.find (index);
+            if (it != insertPos.end())
+            {
+                a.index = it->second;
+                if (what == "volume" || what == "pan")
+                    a.kind = what == "volume" ? Kind::InsertVolume : Kind::InsertPan, ok = true;
+                else if (what.startsWith ("slot:") && what.contains ("/param:"))
+                {
+                    auto slot = slotPool.find ({index, what.fromFirstOccurrenceOf ("slot:", false, false).getIntValue()});
+                    if (slot != slotPool.end())
+                    {
+                        a.owner = slot->second.processor;
+                        a.param = paramOf (a.owner, what.fromFirstOccurrenceOf ("/param:", false, false));
+                        a.kind = Kind::Param, ok = (bool) a.param;
+                    }
+                }
+            }
+        }
+        if (ok)
+            snap.automations.push_back (std::move (a));
+    }
 }
 
 void Engine::buildMixer (const Project& view, RenderSnapshot& snap)
@@ -380,6 +482,8 @@ void Engine::buildMixer (const Project& view, RenderSnapshot& snap)
         const float gain = faderToGain (volume);
         r.gainL = gain * juce::jmin (1.0f, 1.0f - pan);
         r.gainR = gain * juce::jmin (1.0f, 1.0f + pan);
+        r.volume = volume;
+        r.pan = pan;
         r.muted = muted;
         r.buffer.setSize (2, kInternalBlockSize);
         return r;
@@ -398,14 +502,32 @@ void Engine::buildMixer (const Project& view, RenderSnapshot& snap)
         const bool isMaster = ins.getIndex() == 0;
         const bool muted = ins.isMuted() || (!isMaster && anySolo && !ins.isSolo());
         posForIndex[ins.getIndex()] = (int) snap.inserts.size();
-        snap.inserts.push_back (makeRender (ins.getIndex(), ins.getVolume(), ins.getPan(), muted));
+        auto render = makeRender (ins.getIndex(), ins.getVolume(), ins.getPan(), muted);
+
+        auto slots = ins.getSlots();
+        std::sort (slots.begin(), slots.end(), [] (const Slot& a, const Slot& b) { return a.getIndex() < b.getIndex(); });
+        for (auto& slot : slots)
+        {
+            auto it = slotPool.find ({ins.getIndex(), slot.getIndex()});
+            if (slot.isBypassed() || it == slotPool.end() || it->second.processor == nullptr)
+                continue;
+            RenderSnapshot::SlotRender sr;
+            sr.processor = it->second.processor;
+            sr.mix = slot.getMix();
+            sr.dry.setSize (2, kInternalBlockSize);
+            sr.work.setSize (juce::jmax (2, sr.processor->getTotalNumInputChannels(), sr.processor->getTotalNumOutputChannels()),
+                             kInternalBlockSize);
+            sr.midi.ensureSize (1024);
+            render.slots.push_back (std::move (sr));
+        }
+        snap.inserts.push_back (std::move (render));
     }
     posForIndex[0] = 0;
 
     // Routing: explicit ROUTE children (non-sidechain) or, without any, the master.
     // Edges that would create a cycle are dropped (that insert then also feeds the master).
     const int n = (int) snap.inserts.size();
-    std::vector<std::vector<std::pair<int, float>>> edges ((size_t) n);
+    std::vector<std::vector<std::pair<int, float>>> edges ((size_t) n), sidechainEdges ((size_t) n);
     for (auto& ins : inserts)
     {
         const int from = posForIndex[ins.getIndex()];
@@ -413,11 +535,12 @@ void Engine::buildMixer (const Project& view, RenderSnapshot& snap)
             continue;
         for (auto& route : ins.getRoutes())
         {
-            if (route.isSidechain())
-                continue; // sidechain inputs: M3
             auto it = posForIndex.find (route.getTargetInsert());
-            if (it != posForIndex.end() && it->second != from)
-                edges[(size_t) from].push_back ({it->second, faderToGain (route.getLevel())});
+            if (it == posForIndex.end() || it->second == from)
+                continue;
+            // sidechain routes only order processing (source before target); the audio goes to the target's
+            // sidechain input instead of its mix
+            (route.isSidechain() ? sidechainEdges : edges)[(size_t) from].push_back ({it->second, faderToGain (route.getLevel())});
         }
     }
 
@@ -427,17 +550,20 @@ void Engine::buildMixer (const Project& view, RenderSnapshot& snap)
     std::function<void (int)> visit = [&] (int v)
     {
         state[(size_t) v] = 1;
-        auto& out = edges[(size_t) v];
-        for (auto it = out.begin(); it != out.end();)
+        for (auto* list : {&edges[(size_t) v], &sidechainEdges[(size_t) v]})
         {
-            if (state[(size_t) it->first] == 1)
+            auto& out = *list;
+            for (auto it = out.begin(); it != out.end();)
             {
-                it = out.erase (it); // back edge -> cycle
-                continue;
+                if (state[(size_t) it->first] == 1)
+                {
+                    it = out.erase (it); // back edge -> cycle
+                    continue;
+                }
+                if (state[(size_t) it->first] == 0)
+                    visit (it->first);
+                ++it;
             }
-            if (state[(size_t) it->first] == 0)
-                visit (it->first);
-            ++it;
         }
         state[(size_t) v] = 2;
         order.push_back (v); // post-order: targets before sources
@@ -451,7 +577,12 @@ void Engine::buildMixer (const Project& view, RenderSnapshot& snap)
         if (edges[(size_t) v].empty())
             edges[(size_t) v].push_back ({0, 1.0f});
         snap.inserts[(size_t) v].sends = edges[(size_t) v];
+        for (auto& [target, gain] : sidechainEdges[(size_t) v])
+            snap.inserts[(size_t) target].sidechainSources.push_back ({v, gain});
     }
+    for (auto& ins : snap.inserts)
+        if (!ins.sidechainSources.empty())
+            ins.sidechain.setSize (2, kInternalBlockSize);
 
     std::reverse (order.begin(), order.end()); // sources before targets
     order.erase (std::remove (order.begin(), order.end(), 0), order.end());

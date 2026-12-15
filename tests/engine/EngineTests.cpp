@@ -504,3 +504,108 @@ TEST_CASE ("Undoing a processorState change restores the live processor (issue #
     CHECK (std::abs (gain() - original) < 1e-3f);
     CHECK (engine.getChannelProcessor (ch.getId()) == tone); // same processor, restored in place
 }
+
+TEST_CASE ("Automation lanes follow points inside their clips", "[automation]")
+{
+    auto project = Project::createDefault();
+    auto a = project->addAutomation ("master/volume", "Fade", nullptr);
+    a.addPoint (0, 0.0f, nullptr);
+    a.addPoint (1920, 1.0f, nullptr);
+    project->addClip ("automation", a.getId(), 3, 3840, 1920, nullptr);
+    project->addClip ("automation", a.getId(), 3, 7680, 960, nullptr); // only the first half of the curve
+
+    auto lane = compileAutomation (a, project->getClips());
+    float v = -1.0f;
+    CHECK_FALSE (lane.valueAt (1000.0, v)); // before the first clip: not active
+    REQUIRE (lane.valueAt (3840.0, v));
+    CHECK (v == 0.0f);
+    lane.valueAt (4800.0, v);
+    CHECK (std::abs (v - 0.5f) < 1e-3f);
+    lane.valueAt (6000.0, v); // between clips: holds the last value
+    CHECK (std::abs (v - 1.0f) < 1e-3f);
+    lane.valueAt (7680.0 + 480.0, v);
+    CHECK (std::abs (v - 0.25f) < 1e-3f);
+    lane.valueAt (20000.0, v);
+    CHECK (std::abs (v - 0.5f) < 1e-3f);
+
+    a.getPoints()[0].setShape ("hold", nullptr);
+    lane = compileAutomation (a, project->getClips());
+    lane.valueAt (4800.0, v);
+    CHECK (v == 0.0f); // hold: stays at the first point's value until the next point
+}
+
+TEST_CASE ("Automation drives channel volume, effect parameters and tempo", "[automation][engine]")
+{
+    registerCoreBuiltins();
+    auto project = Project::createDefault();
+    project->setBpm (120.0, nullptr);
+    auto ch = project->addChannel ("Pad", "builtin:testtone", nullptr);
+    ch.setMixerInsert (1, nullptr);
+    auto pattern = project->getCurrentPattern();
+    pattern.setLengthTicks (7680, nullptr); // 4 s
+    pattern.getNoteList (ch.getId(), true, nullptr).addNote (0, 7600, 69, 1.0f, nullptr);
+    project->addClip ("pattern", pattern.getId(), 0, 0, 7680, nullptr);
+
+    // channel volume: silent for 1 s, then a jump to 0 dB
+    auto vol = project->addAutomation ("channel:" + ch.getId() + "/volume", "Volume", nullptr);
+    vol.addPoint (0, 0.0f, nullptr).setShape ("hold", nullptr);
+    vol.addPoint (1920, 0.8f, nullptr);
+    project->addClip ("automation", vol.getId(), 1, 0, 7680, nullptr);
+
+    // effect parameter: EQ output -24 dB from 2 s on
+    project->getInsert (1).setSlotProcessor (0, "builtin:eq", nullptr);
+    auto eqOut = project->addAutomation ("insert:1/slot:0/param:output", "EQ out", nullptr);
+    eqOut.addPoint (0, 0.5f, nullptr).setShape ("hold", nullptr);    // 0 dB (range -24..24)
+    eqOut.addPoint (3840, 0.0f, nullptr).setShape ("hold", nullptr); // -24 dB
+    project->addClip ("automation", eqOut.getId(), 2, 0, 7680, nullptr);
+
+    Engine engine (project->getState(), project->getUndoManager(), {false, 48000.0, 512});
+    engine.setPlayMode (PlayMode::Song);
+    engine.play();
+    juce::AudioBuffer<float> out (2, 48000 * 3);
+    out.clear();
+    engine.renderOffline (out);
+
+    auto db = [&] (double fromSec, double toSec)
+    { return juce::Decibels::gainToDecibels (out.getRMSLevel (0, (int) (fromSec * 48000), (int) ((toSec - fromSec) * 48000)), -120.0f); };
+    CHECK (db (0.1, 0.9) < -80.0f); // volume automated to 0
+    const float loud = db (1.2, 1.9);
+    CHECK (loud > -30.0f);                                    // after the jump
+    CHECK (std::abs ((loud - db (2.2, 2.9)) - 24.0f) < 1.0f); // EQ output -24 dB from 2 s
+
+    // tempo automation: 60 BPM constant -> the transport moves 960 ticks per second
+    auto tempo = project->addAutomation ("tempo", "Tempo", nullptr);
+    tempo.addPoint (0, (float) ((60.0 - kAutomationMinBpm) / (kAutomationMaxBpm - kAutomationMinBpm)), nullptr).setShape ("hold", nullptr);
+    project->addClip ("automation", tempo.getId(), 4, 0, 7680, nullptr);
+    engine.rebuildNow();
+    engine.setPositionTicks (0);
+    juce::AudioBuffer<float> second (2, 48000);
+    engine.renderOffline (second);
+    CHECK (std::abs (engine.getTransportState().tick - 960) <= 2);
+    CHECK (std::abs (engine.getTransportState().bpm - 60.0) < 0.01);
+}
+
+TEST_CASE ("Live note-off goes to the note's channel after the selection changed (issue #14)", "[engine][midi]")
+{
+    registerCoreBuiltins();
+    auto project = Project::createDefault();
+    auto a = project->addChannel ("A", "builtin:testtone", nullptr);
+    a.setMixerInsert (1, nullptr);
+    auto b = project->addChannel ("B", "builtin:testtone", nullptr);
+    b.setMixerInsert (2, nullptr);
+    project->setSelectedChannel (a.getId());
+    Engine engine (project->getState(), project->getUndoManager(), offline());
+    renderPeak (engine, 64);
+
+    engine.receiveMidi (juce::MidiMessage::noteOn (1, 69, 1.0f)); // plays on A
+    renderPeak (engine, 2400);
+    project->setSelectedChannel (b.getId()); // user clicks B while holding the key
+    engine.rebuildNow();
+    renderPeak (engine, 512);
+    engine.receiveMidi (juce::MidiMessage::noteOff (1, 69)); // must release A
+    renderPeak (engine, 24000);                              // release 150 ms
+    engine.getInsertMeter (1);
+    renderPeak (engine, 2400);
+    CHECK (engine.getInsertMeter (1).peakL == 0.0f); // A is silent: no hanging note
+    CHECK (engine.getInsertMeter (2).peakL == 0.0f); // B never played
+}

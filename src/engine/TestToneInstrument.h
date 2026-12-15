@@ -35,8 +35,6 @@ private:
     static constexpr int kNumVoices = 8;
     std::array<Voice, kNumVoices> voices{};
     double sampleRate = 48000.0;
-    std::atomic<float>* gainParam = nullptr;
-    std::atomic<float>* attackParam = nullptr;
-    std::atomic<float>* releaseParam = nullptr;
+    ParamRef gainParam, attackParam, releaseParam;
 };
 } // namespace syntra

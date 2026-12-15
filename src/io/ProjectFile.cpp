@@ -13,6 +13,15 @@ void storeProcessorStates (Project& project, EngineFacade& engine)
             if (encoded != ch.getProcessorState())
                 ch.setProcessorState (encoded, nullptr);
         }
+
+    for (auto& ins : project.getInserts())
+        for (auto& slot : ins.getSlots())
+            if (auto* p = engine.getSlotProcessor (ins.getIndex(), slot.getIndex()))
+            {
+                const auto encoded = encodeProcessorState (*p);
+                if (encoded != slot.getProcessorState())
+                    slot.setProcessorState (encoded, nullptr);
+            }
 }
 
 juce::Result saveProject (Project& project, const juce::File& file, EngineFacade* engine)

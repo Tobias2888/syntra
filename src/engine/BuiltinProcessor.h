@@ -35,6 +35,34 @@
 
 namespace syntra
 {
+/** Real-time view of one parameter. load() returns the plain value (float params: value in units; choice: index;
+    bool: 0/1) and never locks or allocates. Read parameters through ParamRef (not APVTS raw values): the engine
+    applies automation on the audio thread with setFromAutomation(), which updates the parameter object without
+    notifying listeners (that would lock). UI knobs should poll their value to follow automation. */
+class ParamRef
+{
+public:
+    ParamRef() = default;
+    explicit ParamRef (juce::RangedAudioParameter* p);
+
+    float load() const noexcept;
+    /** Audio thread: set from a normalized 0..1 value without notifying listeners. */
+    void setFromAutomation (float normalized) const noexcept
+    {
+        if (param != nullptr)
+            param->setValue (juce::jlimit (0.0f, 1.0f, normalized));
+    }
+    juce::RangedAudioParameter* get() const noexcept { return param; }
+    explicit operator bool() const noexcept { return param != nullptr; }
+
+private:
+    juce::RangedAudioParameter* param = nullptr;
+    juce::AudioParameterFloat* asFloat = nullptr;
+    juce::AudioParameterChoice* asChoice = nullptr;
+    juce::AudioParameterBool* asBool = nullptr;
+    juce::AudioParameterInt* asInt = nullptr;
+};
+
 class BuiltinProcessor : public juce::AudioProcessor
 {
 public:
@@ -44,6 +72,8 @@ public:
     const juce::String& getTypeId() const noexcept { return typeId; }
     ProcessorKind getKind() const noexcept { return kind; }
     juce::AudioProcessorValueTreeState& getParameterState() noexcept { return apvts; }
+    /** Look parameters up once (constructor); never by name on the audio thread. */
+    ParamRef paramRef (const juce::String& id) const;
 
     /** Default buses: instruments = stereo out; effects = stereo in/out; MIDI FX = no audio. */
     static BusesProperties defaultBuses (ProcessorKind);
