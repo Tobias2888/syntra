@@ -64,6 +64,10 @@
   channels or audio clips feed, everything else muted; stems add up to the mix).
 - `syntra-cli render` picks the format from the extension (`--bitrate`, `--quality`, `--normalize`, `--no-dither`,
   `--stems`); MCP `render` has `format`, `bits`, `normalize`, `stems`.
+## M6 part 1 (PR a/m6-packaging)
+- `.github/workflows/release.yml` (tags `v*`, or manual for artifacts): AppImage + tar.gz + Arch PKGBUILD (Linux),
+  Inno Setup installer + zip (Windows), unsigned DMG with Gatekeeper README (macOS), SHA256SUMS. See `docs/RELEASING.md`.
+  Not run locally (it downloads linuxdeploy); first real check is a manual run of the workflow after merging.
 
 ## Next
 - MIDI learn (PR #39), CLAP GUI embedding.

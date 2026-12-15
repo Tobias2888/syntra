@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=SYNTRA
+GenericName=Digital Audio Workstation
+GenericName[de]=Digitale Audio-Workstation
+Comment=Make music with patterns, a piano roll, sheet music and a mixer
+Comment[de]=Musik machen mit Patterns, Piano Roll, Notenansicht und Mixer
+Exec=SYNTRA %f
+Icon=syntra
+Terminal=false
+Categories=AudioVideo;Audio;Midi;Sequencer;Music;
+MimeType=application/x-syntra-project;
+Keywords=DAW;music;audio;MIDI;sequencer;
