@@ -128,7 +128,10 @@ TEST_CASE ("App settings: MCP token, port and recent files", "[io]")
     settings.addRecentProject (a);
     settings.addRecentProject (b);
     settings.addRecentProject (a);
-    CHECK (settings.getRecentProjects() == juce::StringArray ({a.getFullPathName(), b.getFullPathName()}));
+    juce::StringArray expected;
+    expected.add (a.getFullPathName());
+    expected.add (b.getFullPathName());
+    CHECK (settings.getRecentProjects() == expected);
 }
 
 TEST_CASE ("Rendering a pattern produces sound of the right length", "[io][render]")
