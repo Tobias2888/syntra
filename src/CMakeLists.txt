@@ -9,6 +9,7 @@ add_library(syntra-core STATIC
     engine/Sequence.cpp
     engine/AudioSources.cpp
     engine/AudioClips.cpp
+    engine/Controllers.cpp
     engine/Engine.cpp
     engine/FakeEngine.cpp
     hosting/PluginManager.cpp

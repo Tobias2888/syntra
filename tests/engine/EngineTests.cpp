@@ -721,3 +721,63 @@ TEST_CASE ("Moving a sounding note keeps it playing", "[engine][sequencer]")
         CHECK (crossings (9600) == 0);
     }
 }
+
+TEST_CASE ("MIDI learn maps a controller, which then moves its target", "[engine][midi][learn]")
+{
+    registerCoreBuiltins();
+    auto project = Project::createDefault();
+    auto ch = project->addChannel ("Tone", "builtin:testtone", nullptr);
+    ch.setMixerInsert (1, nullptr);
+    project->getInsert (1).setSlotProcessor (0, "builtin:eq", nullptr);
+    Engine engine (project->getState(), project->getUndoManager(), offline());
+
+    // learn: the next controller creates the mapping (one undo step), its value is not applied
+    engine.startMidiLearn ("channel:" + ch.getId() + "/volume");
+    CHECK (engine.isLearningMidi());
+    engine.receiveMidi (juce::MidiMessage::controllerEvent (3, 21, 5), "Knobs");
+    engine.consumeControllers();
+    CHECK_FALSE (engine.isLearningMidi());
+    auto mappings = project->getControllerMappings();
+    REQUIRE (mappings.size() == 1);
+    CHECK (mappings[0].getDeviceName() == "Knobs");
+    CHECK (mappings[0].getMidiChannel() == 3);
+    CHECK (mappings[0].getCc() == 21);
+    CHECK (project->findChannel (ch.getId()).getVolume() == 0.8f);
+
+    // the mapped controller moves the fader; the last value of a burst wins
+    engine.receiveMidi (juce::MidiMessage::controllerEvent (3, 21, 0), "Knobs");
+    engine.receiveMidi (juce::MidiMessage::controllerEvent (3, 21, 127), "Knobs");
+    engine.consumeControllers();
+    CHECK (project->findChannel (ch.getId()).getVolume() == 1.0f);
+    // other device or channel: not mapped
+    engine.receiveMidi (juce::MidiMessage::controllerEvent (3, 21, 0), "Other");
+    engine.receiveMidi (juce::MidiMessage::controllerEvent (4, 21, 0), "Knobs");
+    engine.consumeControllers();
+    CHECK (project->findChannel (ch.getId()).getVolume() == 1.0f);
+
+    // effect parameter with a range: controller 0..127 -> 0.25..0.75 of the parameter
+    auto eq = project->addControllerMapping ({}, 0, 74, "insert:1/slot:0/param:output", nullptr);
+    eq.setRange (0.25f, 0.75f, nullptr);
+    engine.rebuildNow();
+    engine.receiveMidi (juce::MidiMessage::controllerEvent (1, 74, 127), "Anything");
+    engine.consumeControllers();
+    auto* proc = engine.getSlotProcessor (1, 0);
+    REQUIRE (proc != nullptr);
+    juce::RangedAudioParameter* output = nullptr;
+    for (auto* p : proc->getParameters())
+        if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (p); r != nullptr && r->getParameterID() == "output")
+            output = r;
+    REQUIRE (output != nullptr);
+    CHECK (std::abs (output->getValue() - 0.75f) < 1.0e-3f);
+
+    // cancelling learn creates nothing
+    engine.startMidiLearn ("master/volume");
+    engine.startMidiLearn ({});
+    engine.receiveMidi (juce::MidiMessage::controllerEvent (1, 1, 64), "Knobs");
+    engine.consumeControllers();
+    CHECK (project->getControllerMappings().size() == 2);
+
+    // undo removes the learned mapping
+    project->getUndoManager().undo();
+    CHECK (project->getControllerMappings().size() == 1);
+}

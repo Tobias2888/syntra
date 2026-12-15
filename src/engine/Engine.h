@@ -53,8 +53,12 @@ public:
     void renderOffline (juce::AudioBuffer<float>& buffer);
     Renderer& getRenderer() noexcept { return renderer; }
     juce::String getDeviceError() const { return deviceError; }
-    /** Feeds a message as if it came from a MIDI keyboard (any thread). */
-    void receiveMidi (const juce::MidiMessage&);
+    /** Feeds a message as if it came from a MIDI keyboard (any thread). Controllers that are mapped (or being
+        learned) go to their targets instead of the selected channel. */
+    void receiveMidi (const juce::MidiMessage&, const juce::String& deviceName = {});
+    /** Applies the controller movements received since the last call (normally done by a timer). Message thread. */
+    void consumeControllers();
+    bool isLearningMidi() const noexcept { return learning.load(); }
     /** Turns recorded keyboard events into notes now (normally done by a timer). Message thread. */
     void consumeRecordedNotes();
 
@@ -92,7 +96,26 @@ private:
 
     void handleAsyncUpdate() override { rebuildNow(); }
     void timerCallback() override;
-    void handleIncomingMidiMessage (juce::MidiInput*, const juce::MidiMessage& m) override { receiveMidi (m); }
+    void handleIncomingMidiMessage (juce::MidiInput* source, const juce::MidiMessage& m) override
+    {
+        receiveMidi (m, source != nullptr ? source->getName() : juce::String());
+    }
+
+    // MIDI learn and controller mappings (Controllers.cpp)
+    struct ControllerEvent
+    {
+        juce::String device;
+        int channel = 1; // 1..16
+        int cc = 0;
+        int value = 0;
+    };
+    SpscQueue<ControllerEvent, 1024> controllerEvents; // MIDI threads -> message thread (producers take controllerLock)
+    juce::SpinLock controllerLock;
+    std::array<std::atomic<bool>, 16 * 128> controllerMapped{}; // [channel0 * 128 + cc]: some mapping uses it
+    std::atomic<bool> learning{false};
+    juce::String learnTarget; // message thread
+    void updateMappedControllers();
+    void applyController (const juce::String& target, float normalized);
 
     struct PendingNote
     {

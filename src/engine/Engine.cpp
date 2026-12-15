@@ -92,11 +92,21 @@ void Engine::setMetronome (bool b)
 }
 
 // ---- MIDI input and recording --------------------------------------------------------------------
-void Engine::receiveMidi (const juce::MidiMessage& m)
+void Engine::receiveMidi (const juce::MidiMessage& m, const juce::String& deviceName)
 {
     const auto size = m.getRawDataSize();
     if (size < 1 || size > 3 || m.getRawData()[0] >= 0xf0) // no sysex, clock or active sensing
         return;
+    if (m.isController() && m.getControllerNumber() < 120) // 120..127 are channel mode messages
+    {
+        const int channel = m.getChannel(), cc = m.getControllerNumber();
+        if (learning.load() || controllerMapped[(size_t) ((channel - 1) * 128 + cc)].load())
+        {
+            const juce::SpinLock::ScopedLockType lock (controllerLock);
+            controllerEvents.push ({deviceName, channel, cc, m.getControllerValue()});
+            return;
+        }
+    }
     renderer.pushLiveMidi (m.getRawData(), size);
 }
 
@@ -104,6 +114,7 @@ void Engine::timerCallback()
 {
     renderer.collectGarbage();
     consumeRecordedNotes();
+    consumeControllers();
     if (!isRecordingAutomation())
         recordingLanes.clear(); // the take ended
 }
@@ -327,8 +338,6 @@ juce::AudioProcessor* Engine::getSlotProcessor (int insert, int slot)
     }
     return it != slotPool.end() ? it->second.processor.get() : nullptr;
 }
-
-void Engine::startMidiLearn (const juce::String& target) { juce::ignoreUnused (target); } // M4
 
 // ---- snapshot building -------------------------------------------------------------------------
 void Engine::syncEntry (PoolEntry& entry, const juce::String& processorType, const juce::String& state, double rate)
@@ -742,6 +751,7 @@ void Engine::buildMixer (const Project& view, RenderSnapshot& snap)
 void Engine::rebuildNow()
 {
     cancelPendingUpdate();
+    updateMappedControllers();
     renderer.publish (buildSnapshot());
 }
 
