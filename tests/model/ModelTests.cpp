@@ -138,3 +138,23 @@ TEST_CASE ("Fader law", "[model]")
     CHECK (faderToGain (0.0f) == 0.0f);
     CHECK (std::abs (gainToFader (1.0f) - 0.8f) < 1e-6f);
 }
+
+TEST_CASE ("Audio files and the speed of clips are stored in the project", "[model]")
+{
+    const std::unique_ptr<syntra::Project> project = syntra::Project::createDefault();
+    const syntra::AudioFile file = project->addAudioFile ("/sounds/Loop.wav", nullptr);
+    CHECK (project->addAudioFile ("/sounds/Loop.wav", nullptr).getId() == file.getId());
+    CHECK (project->getAudioFiles().size() == 1);
+    CHECK (project->findAudioFile (file.getId()).getName() == "Loop");
+    CHECK_FALSE (project->findAudioFile ("missing").isValid());
+
+    syntra::Clip clip = project->addClip ("audio", file.getId(), 0, 0, 960, nullptr);
+    CHECK (clip.getSpeed() == 1.0);
+    CHECK (clip.getMixerInsert() == 0);
+    clip.setSpeed (100.0, nullptr);
+    CHECK (clip.getSpeed() == syntra::kMaxClipSpeed);
+    clip.setSpeed (0.5, nullptr);
+    clip.setMixerInsert (3, nullptr);
+    CHECK (clip.getSpeed() == 0.5);
+    CHECK (clip.getMixerInsert() == 3);
+}

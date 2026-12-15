@@ -24,11 +24,11 @@
 - PR #25 (`b/start-page`) is merged.
 - `b/recording-keys`: on-screen keys and the computer keyboard are recorded, and notes played up to half a beat before the count-in ends are kept (`Recording`, `UiContext::performNote`). Previewed sounds stop on the next click or Escape (`UiContext::playSound`). Playlist sounds stop with their clip. Clip drags are limited to 30 edits a second (`EditThrottle`).
 - Same branch, engine: a sounding note survives a changed length, and a moved note continues at the playhead (`Renderer::releaseChangedNotes`).
-- `b/audio-clips`: real audio clips including the engine part, see issue #27.
+- `b/audio-clips` (issue #27): real audio clips. Engine: `AudioSources` reads and stretches files in the background, `AudioClips` mixes them into their insert. UI: sounds dropped on the playlist are audio clips with a waveform (`Waveforms`); the Stretch button (Shift+M) or holding Shift makes both clip edges change the speed, also for pattern clips; a double click opens `ClipProperties`; the arrow in a clip's title opens its menu (`ClipActions`). Modes: resample, stretch, transient (drums), speech. Samplers continue a moved note instead of restarting it.
 
 ## Next
 - M1: MCP UI tools on top of the `UiBridge` (already implemented by `MainComponent`).
-- UI still missing: automation curve editing, real audio clips, routing and sends, plugin manager.
+- UI still missing: automation curve editing, routing and sends, plugin manager.
 - A content installer that unpacks downloaded packs into `SYNTRA/Sounds`.
 
 ## Known issues
