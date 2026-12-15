@@ -440,6 +440,7 @@ std::unique_ptr<RenderSnapshot> Engine::buildSnapshot()
         RenderSnapshot::ChannelRender r;
         r.idHash = ch.getId().hashCode64();
         r.processor = it->second.processor;
+        r.thirdParty = dynamic_cast<BuiltinProcessor*> (r.processor.get()) == nullptr;
         const float gain = faderToGain (ch.getVolume());
         const float pan = ch.getPan();
         r.gainL = gain * juce::jmin (1.0f, 1.0f - pan);
@@ -449,7 +450,8 @@ std::unique_ptr<RenderSnapshot> Engine::buildSnapshot()
         r.muted = ch.isMuted() || (anySolo && !ch.isSolo());
         auto insertIt = insertPosForIndex.find (ch.getMixerInsert());
         r.insertPos = insertIt != insertPosForIndex.end() ? insertIt->second : 0;
-        r.scratch.setSize (2, kInternalBlockSize);
+        r.scratch.setSize (juce::jmax (2, r.processor->getTotalNumInputChannels(), r.processor->getTotalNumOutputChannels()),
+                           kInternalBlockSize);
         r.midi.ensureSize (4096);
 
         playMap[ch.getId()] = {(int) snap->channels.size(), juce::roundToInt (ch.getPitch())};
@@ -581,6 +583,7 @@ void Engine::buildMixer (const Project& view, RenderSnapshot& snap)
                 continue;
             RenderSnapshot::SlotRender sr;
             sr.processor = it->second.processor;
+            sr.thirdParty = dynamic_cast<BuiltinProcessor*> (sr.processor.get()) == nullptr;
             sr.mix = slot.getMix();
             sr.dry.setSize (2, kInternalBlockSize);
             sr.work.setSize (juce::jmax (2, sr.processor->getTotalNumInputChannels(), sr.processor->getTotalNumOutputChannels()),

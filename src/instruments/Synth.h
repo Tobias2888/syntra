@@ -173,7 +173,7 @@ private:
         float velocity;
     };
 
-    float getParameter (size_t index) const noexcept;
+    float parameterValue (size_t index) const noexcept;
     EnvelopeSettings readEnvelope (size_t firstIndex) const noexcept;
     Settings readSettings() const noexcept;
     void handleMidi (const juce::MidiMessage& message, const Settings& settings) noexcept;

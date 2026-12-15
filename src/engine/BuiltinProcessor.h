@@ -33,6 +33,18 @@
     #define SYNTRA_NONBLOCKING
 #endif
 
+// Third-party plugin code (and JUCE's plugin wrappers) may lock or allocate; RealtimeSanitizer checks SYNTRA's code,
+// so calls into hosted plugins are excluded with this scope guard.
+#if defined(__has_feature)
+    #if __has_feature(realtime_sanitizer)
+        #include <sanitizer/rtsan_interface.h>
+        #define SYNTRA_RTSAN_UNCHECKED_SCOPE __rtsan::ScopedDisabler syntraRtsanUnchecked
+    #endif
+#endif
+#ifndef SYNTRA_RTSAN_UNCHECKED_SCOPE
+    #define SYNTRA_RTSAN_UNCHECKED_SCOPE
+#endif
+
 namespace syntra
 {
 /** Real-time view of one parameter. load() returns the plain value (float params: value in units; choice: index;

@@ -78,7 +78,7 @@ private:
     };
 
     void publish (std::unique_ptr<const Sample> sample);
-    float getParameter (size_t index) const noexcept;
+    float parameterValue (size_t index) const noexcept;
     Settings readSettings (const Sample& sample) const noexcept;
     void handleMidi (const juce::MidiMessage& message, const Sample& sample, const Settings& settings) noexcept;
     void handleExpression (const juce::MidiMessage& message) noexcept;

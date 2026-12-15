@@ -386,7 +386,7 @@ void Synth::saveExtraState (juce::ValueTree& extra) { extra.setProperty ("preset
 
 void Synth::loadExtraState (const juce::ValueTree& extra) { presetName = extra["preset"].toString(); }
 
-double Synth::getTailLengthSeconds() const { return static_cast<double> (getParameter (ampRelease)) * 0.001; }
+double Synth::getTailLengthSeconds() const { return static_cast<double> (parameterValue (ampRelease)) * 0.001; }
 
 void Synth::prepareToPlay (double newSampleRate, int)
 {
@@ -399,15 +399,15 @@ void Synth::prepareToPlay (double newSampleRate, int)
     lastPitch = -1.0f;
 }
 
-float Synth::getParameter (size_t index) const noexcept { return parameters[index]->load (std::memory_order_relaxed); }
+float Synth::parameterValue (size_t index) const noexcept { return parameters[index]->load (std::memory_order_relaxed); }
 
 Synth::EnvelopeSettings Synth::readEnvelope (size_t firstIndex) const noexcept
 {
     const float samplesPerMs = static_cast<float> (sampleRate * 0.001);
     const auto getFactor = [samplesPerMs] (float milliseconds) noexcept
     { return 1.0f - std::exp (-5.0f / (juce::jmax (2.0f, milliseconds) * samplesPerMs)); };
-    return {1.0f / (juce::jmax (0.5f, getParameter (firstIndex)) * samplesPerMs), getFactor (getParameter (firstIndex + 1)),
-            getParameter (firstIndex + 2), getFactor (getParameter (firstIndex + 3))};
+    return {1.0f / (juce::jmax (0.5f, parameterValue (firstIndex)) * samplesPerMs), getFactor (parameterValue (firstIndex + 1)),
+            parameterValue (firstIndex + 2), getFactor (parameterValue (firstIndex + 3))};
 }
 
 Synth::Settings Synth::readSettings() const noexcept
@@ -416,43 +416,43 @@ Synth::Settings Synth::readSettings() const noexcept
     const std::array<size_t, 2> firstIndex{osc1Wave, osc2Wave};
     for (size_t i = 0; i < settings.oscillators.size(); ++i)
     {
-        const float semitones = getParameter (firstIndex[i] + 2) + getParameter (firstIndex[i] + 3) * 0.01f;
-        settings.oscillators[i] = {static_cast<Wave> (juce::roundToInt (getParameter (firstIndex[i]))), std::exp2 (semitones / 12.0f),
-                                   getParameter (firstIndex[i] + 4)};
+        const float semitones = parameterValue (firstIndex[i] + 2) + parameterValue (firstIndex[i] + 3) * 0.01f;
+        settings.oscillators[i] = {static_cast<Wave> (juce::roundToInt (parameterValue (firstIndex[i]))), std::exp2 (semitones / 12.0f),
+                                   parameterValue (firstIndex[i] + 4)};
     }
-    settings.mix = {getParameter (osc1Level), getParameter (osc2Level), getParameter (subLevel), getParameter (noiseLevel)};
+    settings.mix = {parameterValue (osc1Level), parameterValue (osc2Level), parameterValue (subLevel), parameterValue (noiseLevel)};
 
-    settings.unison = juce::jlimit (1, kMaxUnison, juce::roundToInt (getParameter (unisonVoices)));
+    settings.unison = juce::jlimit (1, kMaxUnison, juce::roundToInt (parameterValue (unisonVoices)));
     const float unisonGain = 1.0f / std::sqrt (static_cast<float> (settings.unison));
     for (int i = 0; i < settings.unison; ++i)
     {
         const size_t index = static_cast<size_t> (i);
         const float position = settings.unison > 1 ? 2.0f * static_cast<float> (i) / static_cast<float> (settings.unison - 1) - 1.0f : 0.0f;
-        const float angle = (position * getParameter (unisonSpread) + 1.0f) * juce::MathConstants<float>::pi * 0.25f;
-        settings.unisonRatio[index] = std::exp2 (position * getParameter (unisonDetune) / 1200.0f);
+        const float angle = (position * parameterValue (unisonSpread) + 1.0f) * juce::MathConstants<float>::pi * 0.25f;
+        settings.unisonRatio[index] = std::exp2 (position * parameterValue (unisonDetune) / 1200.0f);
         settings.unisonLeft[index] = std::cos (angle) * juce::MathConstants<float>::sqrt2 * unisonGain;
         settings.unisonRight[index] = std::sin (angle) * juce::MathConstants<float>::sqrt2 * unisonGain;
     }
 
-    settings.filter = static_cast<FilterType> (juce::roundToInt (getParameter (filterType)));
-    settings.cutoff = std::log2 (juce::jmax (20.0f, getParameter (filterCutoff)));
-    settings.resonance = getParameter (filterResonance);
-    settings.filterEnvelope = getParameter (filterEnvelope) * kEnvelopeOctaves;
-    settings.filterKey = getParameter (filterKey);
-    settings.drive = getParameter (filterDrive);
+    settings.filter = static_cast<FilterType> (juce::roundToInt (parameterValue (filterType)));
+    settings.cutoff = std::log2 (juce::jmax (20.0f, parameterValue (filterCutoff)));
+    settings.resonance = parameterValue (filterResonance);
+    settings.filterEnvelope = parameterValue (filterEnvelope) * kEnvelopeOctaves;
+    settings.filterKey = parameterValue (filterKey);
+    settings.drive = parameterValue (filterDrive);
     settings.amp = readEnvelope (ampAttack);
     settings.filterEnv = readEnvelope (filterAttack);
 
     const float controlRate = static_cast<float> (sampleRate) / static_cast<float> (kControlInterval);
-    settings.lfoWave = juce::roundToInt (getParameter (lfoWave));
-    settings.lfoStep = getParameter (lfoRate) / controlRate;
-    settings.lfoPitch = getParameter (lfoPitch);
-    settings.lfoFilter = getParameter (lfoFilter) * kLfoOctaves;
-    settings.lfoVolume = getParameter (lfoVolume);
-    settings.mode = static_cast<Mode> (juce::roundToInt (getParameter (voiceMode)));
-    settings.glideSteps = getParameter (glideTime) * 0.001f * controlRate;
-    settings.velocityAmount = getParameter (velocityAmount);
-    settings.gain = getParameter (outputGain);
+    settings.lfoWave = juce::roundToInt (parameterValue (lfoWave));
+    settings.lfoStep = parameterValue (lfoRate) / controlRate;
+    settings.lfoPitch = parameterValue (lfoPitch);
+    settings.lfoFilter = parameterValue (lfoFilter) * kLfoOctaves;
+    settings.lfoVolume = parameterValue (lfoVolume);
+    settings.mode = static_cast<Mode> (juce::roundToInt (parameterValue (voiceMode)));
+    settings.glideSteps = parameterValue (glideTime) * 0.001f * controlRate;
+    settings.velocityAmount = parameterValue (velocityAmount);
+    settings.gain = parameterValue (outputGain);
     return settings;
 }
 

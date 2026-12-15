@@ -1,5 +1,6 @@
 #include "hosting/PluginManager.h"
 
+#include "hosting/ClapFormat.h"
 #include "io/AppSettings.h"
 
 namespace syntra
@@ -13,7 +14,11 @@ PluginManager& PluginManager::getInstance()
     return *instance;
 }
 
-PluginManager::PluginManager() { juce::addDefaultFormatsToManager (formatManager); }
+PluginManager::PluginManager()
+{
+    juce::addDefaultFormatsToManager (formatManager);
+    formatManager.addFormat (std::make_unique<ClapPluginFormat>());
+}
 
 PluginManager::~PluginManager()
 {
