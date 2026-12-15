@@ -1,6 +1,7 @@
 #include "ui/MainComponent.h"
 
 #include "ui/ChannelRack.h"
+#include "ui/CoverImage.h"
 #include "ui/InstrumentPanel.h"
 #include "ui/MixerView.h"
 #include "ui/PianoRoll.h"
@@ -21,6 +22,10 @@ namespace
         menuOpen,
         menuSave,
         menuSaveAs,
+        menuDemo,
+        menuChooseCover,
+        menuRemoveCover,
+        menuCloseSong,
         menuQuit,
         menuUndo,
         menuRedo,
@@ -85,6 +90,7 @@ MainComponent::MainComponent (Project& project, EngineFacade& engine)
     workspace.restoreLayout();
     workspace.onKeyPressed = [this] (const juce::KeyPress& key) { return keyPressed (key); };
     workspace.onKeyStateChanged = [this] (bool isKeyDown) { return keyStateChanged (isKeyDown); };
+    workspace.onPanelPressed = [this] { juce::NullCheckedInvocation::invoke (onActivated); };
     workspace.onLayoutChanged = [this] { updatePanelButtons(); };
     context.showPanel = [this] (PanelId id) { workspace.showPanel (id); };
     toolbar.onTogglePanel = [this] (PanelId id) { workspace.togglePanel (id); };
@@ -103,7 +109,10 @@ MainComponent::MainComponent (Project& project, EngineFacade& engine)
 MainComponent::~MainComponent()
 {
     settingsWindow.deleteAndZero();
-    mcp::setUiBridge (nullptr);
+    if (mcp::getUiBridge() == this)
+    {
+        mcp::setUiBridge (nullptr);
+    }
     menuBar.setModel (nullptr);
 }
 
@@ -139,11 +148,47 @@ void MainComponent::resized()
     juce::Rectangle<int> area = getLocalBounds();
     menuBar.setBounds (area.removeFromTop (kMenuHeight));
     toolbar.setBounds (area.removeFromTop (kToolbarHeight));
+    if (songTabs != nullptr && songTabs->getParentComponent() == this)
+    {
+        songTabs->setBounds (area.removeFromTop (SongTabs::kHeight));
+    }
     workspace.setBounds (area);
+}
+
+void MainComponent::setSongTabs (SongTabs& tabs)
+{
+    songTabs = &tabs;
+    addAndMakeVisible (tabs);
+    resized();
+}
+
+void MainComponent::setClipboard (const Clipboard& clipboard)
+{
+    context.noteClipboard = clipboard.channelNotes;
+    context.noteBlock = clipboard.notes;
+    context.stepBlock = clipboard.steps;
+}
+
+void MainComponent::resume() { mcp::setUiBridge (this); }
+
+void MainComponent::suspend()
+{
+    settingsWindow.deleteAndZero();
+    for (const std::pair<const int, juce::String>& held : heldKeys)
+    {
+        context.playNote (held.second, getNoteForKey (held.first), 0.0f, false);
+    }
+    heldKeys.clear();
+    if (context.recording.isArmed())
+    {
+        context.toggleRecording();
+    }
+    context.stop();
 }
 
 bool MainComponent::keyPressed (const juce::KeyPress& key)
 {
+    juce::NullCheckedInvocation::invoke (onActivated);
     if (handleShortcut (key))
         return true;
 
@@ -263,6 +308,16 @@ bool MainComponent::handleShortcut (const juce::KeyPress& key)
             return true;
         }
     }
+    if (mods.isCommandDown() && isLetter (key, 'W'))
+    {
+        juce::NullCheckedInvocation::invoke (fileActions.closeSong);
+        return true;
+    }
+    if (mods.isCommandDown() && key.isKeyCode (juce::KeyPress::tabKey))
+    {
+        juce::NullCheckedInvocation::invoke (fileActions.nextSong);
+        return true;
+    }
     if (mods.isCommandDown() && isLetter (key, ','))
     {
         showSettings();
@@ -322,9 +377,15 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
     {
         menu.addItem (menuNew, TRANS ("New") + " (Ctrl+N)", fileActions.newProject != nullptr);
         menu.addItem (menuOpen, TRANS ("Open...") + " (Ctrl+O)", fileActions.open != nullptr);
+        menu.addItem (menuDemo, TRANS ("Open demo project"), fileActions.openDemo != nullptr);
+        menu.addSeparator();
         menu.addItem (menuSave, TRANS ("Save") + " (Ctrl+S)", fileActions.save != nullptr);
         menu.addItem (menuSaveAs, TRANS ("Save as..."), fileActions.saveAs != nullptr);
         menu.addSeparator();
+        menu.addItem (menuChooseCover, TRANS ("Choose cover image..."), fileActions.chooseCover != nullptr);
+        menu.addItem (menuRemoveCover, TRANS ("Remove cover image"), hasCover (context.project));
+        menu.addSeparator();
+        menu.addItem (menuCloseSong, TRANS ("Close song") + " (Ctrl+W)", fileActions.closeSong != nullptr);
         menu.addItem (menuQuit, TRANS ("Quit"));
     }
     if (index == 1)
@@ -383,6 +444,18 @@ void MainComponent::menuItemSelected (int itemId, int)
         return;
     case menuSaveAs:
         juce::NullCheckedInvocation::invoke (fileActions.saveAs);
+        return;
+    case menuDemo:
+        juce::NullCheckedInvocation::invoke (fileActions.openDemo);
+        return;
+    case menuChooseCover:
+        juce::NullCheckedInvocation::invoke (fileActions.chooseCover);
+        return;
+    case menuRemoveCover:
+        removeCover (context.project, context.beginEdit (TRANS ("Remove cover image")));
+        return;
+    case menuCloseSong:
+        juce::NullCheckedInvocation::invoke (fileActions.closeSong);
         return;
     case menuCut:
         runCommand (EditCommand::Cut);

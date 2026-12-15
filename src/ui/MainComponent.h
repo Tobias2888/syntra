@@ -3,6 +3,7 @@
 #include "mcp/ToolRegistry.h"
 #include "ui/BrowserPanel.h"
 #include "ui/Preferences.h"
+#include "ui/SongTabs.h"
 #include "ui/Toolbar.h"
 #include "ui/Workspace.h"
 
@@ -22,6 +23,10 @@ public:
         std::function<void()> open;
         std::function<void()> save;
         std::function<void()> saveAs;
+        std::function<void()> openDemo;
+        std::function<void()> chooseCover;
+        std::function<void()> closeSong;
+        std::function<void()> nextSong;
     };
 
     FileActions fileActions;
@@ -29,6 +34,21 @@ public:
     std::function<void (const Preferences&)> onPreferencesChanged;
     void setPreferences (const Preferences& newPreferences);
     void showSettings();
+
+    std::function<void()> onActivated;
+    void setSongTabs (SongTabs& tabs);
+    void setFloatingHidden (bool shouldHide) { workspace.setFloatingHidden (shouldHide); }
+    struct Clipboard
+    {
+        juce::ValueTree channelNotes;
+        juce::ValueTree notes;
+        juce::ValueTree steps;
+    };
+
+    Clipboard getClipboard() const { return {context.noteClipboard, context.noteBlock, context.stepBlock}; }
+    void setClipboard (const Clipboard& clipboard);
+    void resume();
+    void suspend();
 
     void setDialogOpen (bool isOpen) { workspace.setDialogOpen (isOpen); }
 
@@ -57,6 +77,7 @@ private:
     juce::MenuBarComponent menuBar;
     Toolbar toolbar;
     Workspace workspace;
+    juce::Component::SafePointer<SongTabs> songTabs;
     juce::TooltipWindow tooltips;
     std::map<int, juce::String> heldKeys;
     Preferences preferences;

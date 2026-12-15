@@ -90,6 +90,7 @@ public:
     void toggleAlwaysOnTop (PanelId id);
     bool exitFullscreen();
     void setDialogOpen (bool isOpen);
+    void setFloatingHidden (bool shouldHide);
     void dockPanel (PanelId id, PanelId target, DockZone zone);
     bool isPanelOpen (PanelId id) const;
     bool isPanelFloating (PanelId id) const;
@@ -99,6 +100,7 @@ public:
     PanelId getActivePanel() const { return activePanel; }
 
     std::function<void()> onLayoutChanged;
+    std::function<void()> onPanelPressed;
     std::function<bool (const juce::KeyPress&)> onKeyPressed;
     std::function<bool (bool)> onKeyStateChanged;
 
@@ -152,6 +154,7 @@ private:
     bool placing = false;
     bool mainWindowMoving = false;
     bool dialogOpen = false;
+    bool floatingHidden = false;
     juce::Component::SafePointer<juce::Component> mainWindow;
     DockLayout::Arrangement arrangement;
     std::vector<std::unique_ptr<Panel>> panels;

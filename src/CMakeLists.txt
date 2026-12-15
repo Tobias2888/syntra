@@ -48,9 +48,11 @@ add_library(syntra-ui STATIC
     content/StarterKit.cpp
     ui/Assets.cpp
     ui/BrowserPanel.cpp
+    ui/ChangeTracker.cpp
     ui/ChannelActions.cpp
     ui/ChannelRack.cpp
     ui/Controls.cpp
+    ui/CoverImage.cpp
     ui/Cursors.cpp
     ui/DeletionEffect.cpp
     ui/DemoProject.cpp
@@ -69,9 +71,12 @@ add_library(syntra-ui STATIC
     ui/PlaylistView.cpp
     ui/Preferences.cpp
     ui/ProcessorEdit.cpp
+    ui/ProjectLibrary.cpp
     ui/Recording.cpp
     ui/Scale.cpp
     ui/SettingsView.cpp
+    ui/SongTabs.cpp
+    ui/StartPage.cpp
     ui/SyntraLookAndFeel.cpp
     ui/Theme.cpp
     ui/TimeGrid.cpp

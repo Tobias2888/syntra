@@ -420,7 +420,11 @@ void Workspace::addPanel (PanelId id, const juce::String& title, Icon icon, std:
     panel->window->onClose = [this, id] { closePanel (id); };
     panel->window->onMenu = [this, id] (juce::Component& button) { showMenu (id, button); };
     panel->window->onToggleFullscreen = [this] (PanelId tab) { toggleFullscreen (tab); };
-    panel->window->onPress = [this, id] { selectPanel (id); };
+    panel->window->onPress = [this, id]
+    {
+        selectPanel (id);
+        juce::NullCheckedInvocation::invoke (onPanelPressed);
+    };
     panel->window->onFloatingMoved = [this, &reference] { floatingMoved (reference); };
     panel->window->onKeyPressed = [this] (const juce::KeyPress& key) { return onKeyPressed != nullptr && onKeyPressed (key); };
     panel->window->onKeyStateChanged = [this] (bool isDown) { return onKeyStateChanged != nullptr && onKeyStateChanged (isDown); };
@@ -743,6 +747,15 @@ void Workspace::setDialogOpen (bool isOpen)
     arrange();
 }
 
+void Workspace::setFloatingHidden (bool shouldHide)
+{
+    if (floatingHidden == shouldHide)
+        return;
+
+    floatingHidden = shouldHide;
+    arrange();
+}
+
 void Workspace::placeFloating (Panel& panel)
 {
     const juce::Rectangle<int> size = panel.floatingBounds.withSize (juce::jmax (kMinimumWidth, panel.floatingBounds.getWidth()),
@@ -764,7 +777,7 @@ void Workspace::placeFloating (Panel& panel)
     panel.window->openAsWindow (*this, panel.alwaysOnTop, fill);
     panel.windowBounds = fill ? display->userBounds.getLargestIntegerWithin() : panel.floatingBounds;
     panel.window->setBounds (panel.windowBounds);
-    const bool covered = dialogOpen && panel.windowBounds.intersects (getTopLevelComponent()->getScreenBounds());
+    const bool covered = floatingHidden || (dialogOpen && panel.windowBounds.intersects (getTopLevelComponent()->getScreenBounds()));
     panel.window->setVisible (!covered);
     if (focused && !covered)
     {

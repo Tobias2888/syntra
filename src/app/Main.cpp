@@ -7,10 +7,13 @@
 #include "mcp/McpServer.h"
 #include "model/Model.h"
 #include "ui/Assets.h"
+#include "ui/ChangeTracker.h"
+#include "ui/CoverImage.h"
 #include "ui/DemoProject.h"
 #include "ui/HorizontalScroll.h"
 #include "ui/Localisation.h"
 #include "ui/MainComponent.h"
+#include "ui/StartPage.h"
 #include "ui/SyntraLookAndFeel.h"
 
 #include <juce_gui_basics/juce_gui_basics.h>
@@ -41,13 +44,24 @@ public:
         }
     }
 
+    void bringToFront()
+    {
+        if (isMinimised())
+        {
+            setMinimised (false);
+        }
+        toFront (true);
+    }
+
+    void setFocusTarget (juce::Component* target) { focusTarget = target; }
+
     void focusContent()
     {
         const juce::Component::SafePointer<MainWindow> self (this);
         juce::MessageManager::callAsync (
             [self]
             {
-                juce::Component* content = self != nullptr ? self->getContentComponent() : nullptr;
+                juce::Component* content = self != nullptr ? self->focusTarget.getComponent() : nullptr;
                 if (content != nullptr && content->isShowing() && !content->isCurrentlyBlockedByAnotherModalComponent() &&
                     !content->hasKeyboardFocus (true))
                 {
@@ -55,59 +69,57 @@ public:
                 }
             });
     }
-};
-
-class ChangeTracker final : private juce::ValueTree::Listener
-{
-public:
-    explicit ChangeTracker (Project& project) : state (project.getState())
-    {
-        for (const Channel& channel : project.getChannels())
-        {
-            processorStates[channel.getId()] = channel.getProcessorState();
-        }
-        state.addListener (this);
-    }
-    ~ChangeTracker() override { state.removeListener (this); }
-
-    bool hasChanges() const { return changed; }
-    void markSaved() { changed = false; }
 
 private:
-    void note (const juce::ValueTree& tree)
-    {
-        for (juce::ValueTree node = tree; node.isValid(); node = node.getParent())
-        {
-            if (node.hasType (ids::UI_STATE))
-                return;
-        }
+    juce::Component::SafePointer<juce::Component> focusTarget;
+};
 
-        changed = true;
+class SongShell final : public juce::Component
+{
+public:
+    explicit SongShell (juce::PropertiesFile& settings) : startPage (settings)
+    {
+        addChildComponent (startPage);
+        setSize (kWidth, kHeight);
     }
 
-    void valueTreePropertyChanged (juce::ValueTree& tree, const juce::Identifier& property) override
+    void resized() override
     {
-        if (property == ids::currentPattern || property == ids::selectedChannel || property == ids::recordQuantize ||
-            property == ids::recordMode)
-            return;
-
-        if (property == ids::processorState)
+        for (juce::Component* child : getChildren())
         {
-            const juce::String current = tree[property].toString();
-            const juce::String previous = std::exchange (processorStates[tree[ids::id].toString()], current);
-            if (previous.isEmpty() || previous == current)
-                return;
+            child->setBounds (getLocalBounds());
         }
-        note (tree);
     }
 
-    void valueTreeChildAdded (juce::ValueTree& parent, juce::ValueTree&) override { note (parent); }
-    void valueTreeChildRemoved (juce::ValueTree& parent, juce::ValueTree&, int) override { note (parent); }
-    void valueTreeChildOrderChanged (juce::ValueTree& parent, int, int) override { note (parent); }
+    SongTabs tabs;
+    StartPage startPage;
 
-    juce::ValueTree state;
-    std::map<juce::String, juce::String> processorStates;
-    bool changed = false;
+private:
+    static constexpr int kWidth = 1600;
+    static constexpr int kHeight = 920;
+};
+
+struct Song
+{
+    int id = 0;
+    int autosaveSlot = 0;
+    juce::File file;
+    juce::Image cover;
+    bool untouched = false;
+    bool running = false;
+    std::unique_ptr<Project> project;
+    std::unique_ptr<EngineFacade> engine;
+    std::unique_ptr<ChangeTracker> changes;
+    std::unique_ptr<io::Autosaver> autosaver;
+    std::unique_ptr<MainComponent> content;
+
+    juce::String getName() const
+    {
+        if (file != juce::File())
+            return file.getFileNameWithoutExtension();
+
+        return project->getName().isNotEmpty() ? project->getName() : TRANS ("Untitled");
+    }
 };
 
 class SyntraApplication final : public juce::JUCEApplication, public mcp::Host
@@ -125,13 +137,12 @@ public:
         registerCoreBuiltins();
         registerInstrumentBuiltins();
 
-        const juce::File starterKit = getSoundsFolder().getChildFile ("Starter kit");
+        starterKit = getSoundsFolder().getChildFile ("Starter kit");
         createStarterKit (starterKit);
 
         const juce::StringArray arguments = getCommandLineParameterArray();
         if (arguments[0] == "--screenshot")
         {
-            project = createDemoProject (starterKit);
             startScreenshot (arguments[1], arguments[2]);
             return;
         }
@@ -146,7 +157,8 @@ public:
         juce::Desktop::getInstance().setGlobalScaleFactor (static_cast<float> (preferences.scalePercent) / 100.0f);
         horizontalScroll = std::make_unique<HorizontalScroll>();
         mainWindow = std::make_unique<MainWindow> ("SYNTRA");
-        replaceProject (createDemoProject (starterKit), {});
+        createShell();
+        updateView();
         mainWindow->centreWithSize (mainWindow->getWidth(), mainWindow->getHeight());
         mainWindow->setVisible (true);
         mainWindow->focusContent();
@@ -168,13 +180,11 @@ public:
         saveDeviceState();
         messageBox = {};
         chooser = nullptr;
-        autosaver = nullptr;
-        changes = nullptr;
+        activeId.reset();
+        songs.clear();
+        screenshotSong = nullptr;
         horizontalScroll = nullptr;
         mainWindow = nullptr;
-        screenshotContent = nullptr;
-        engine = nullptr;
-        project = nullptr;
         if (settings != nullptr)
         {
             settings->save();
@@ -184,22 +194,18 @@ public:
         lookAndFeel = nullptr;
     }
 
-    void systemRequestedQuit() override
+    void systemRequestedQuit() override { quitFrom (0); }
+
+    Project& getProject() override { return *getServedSong().project; }
+    EngineFacade& getEngine() override { return *getServedSong().engine; }
+
+    juce::File getProjectFile() const override
     {
-        whenChangesAreHandled ([] { quit(); });
+        const Song* song = findServedSong();
+        return song != nullptr ? song->file : juce::File();
     }
 
-    Project& getProject() override { return *project; }
-    EngineFacade& getEngine() override { return *engine; }
-    juce::File getProjectFile() const override { return projectFile; }
-
-    void setProjectFile (const juce::File& file) override
-    {
-        projectFile = file;
-        settings->addRecentProject (file);
-        changes->markSaved();
-        updateTitle();
-    }
+    void setProjectFile (const juce::File& file) override { markSaved (getServedSong(), file); }
 
     juce::File getExportFolder() const override { return preferences.projectFolder.getChildFile ("Exports"); }
 
@@ -210,53 +216,309 @@ public:
 
     juce::String replaceProject (std::unique_ptr<Project> newProject, const juce::File& file) override
     {
-        saveDeviceState();
-        autosaver = nullptr;
-        changes = nullptr;
-        mainWindow->clearContentComponent();
-        engine = nullptr;
-
-        project = std::move (newProject);
-        projectFile = file;
-        if (file != juce::File())
-        {
-            settings->addRecentProject (file);
-        }
-
-        engine = createEngine (project->getState(), project->getUndoManager());
-        const std::unique_ptr<juce::XmlElement> savedDevice = settings->getAudioDeviceState();
-        if (savedDevice != nullptr)
-        {
-            engine->getDeviceManager().initialise (0, 2, savedDevice.get(), true);
-        }
-
-        createContent();
-        autosaver = std::make_unique<io::Autosaver> (*project, engine.get(), io::Autosaver::getDefaultDirectory());
-        changes = std::make_unique<ChangeTracker> (*project);
-        updateTitle();
+        addSong (std::move (newProject), file);
         return {};
     }
 
 private:
     static constexpr int kScreenshotDelayMs = 400;
+    static constexpr juce::uint32 kStopTimeoutMs = 150;
     static constexpr int kCancel = 0;
     static constexpr int kSaveChanges = 1;
     static constexpr int kDiscardChanges = 2;
 
-    void createContent()
+    Song* findSong (std::optional<int> id) const
     {
-        std::unique_ptr<MainComponent> content = std::make_unique<MainComponent> (*project, *engine);
-        content->fileActions = createFileActions();
-        content->setPreferences (preferences);
-        content->onPreferencesChanged = [this] (const Preferences& changed) { changePreferences (changed); };
-        const juce::Rectangle<int> bounds = mainWindow->getBounds();
+        for (const std::unique_ptr<Song>& song : songs)
+        {
+            if (song->id == id)
+                return song.get();
+        }
+
+        return nullptr;
+    }
+
+    Song* findServedSong() const
+    {
+        for (const std::optional<int>& id : {activeId, lastActiveId})
+        {
+            Song* song = findSong (id);
+            if (song != nullptr)
+                return song;
+        }
+
+        return songs.empty() ? nullptr : songs.front().get();
+    }
+
+    Song& getServedSong()
+    {
+        Song* song = findServedSong();
+        return song != nullptr ? *song : addSong (createEmptyProject(), {}, true);
+    }
+
+    int getActiveIndex() const
+    {
+        for (size_t i = 0; i < songs.size(); ++i)
+        {
+            if (songs[i]->id == activeId)
+                return static_cast<int> (i);
+        }
+
+        return -1;
+    }
+
+    int getFreeAutosaveSlot() const
+    {
+        int slot = 0;
+        while (std::any_of (songs.begin(), songs.end(), [slot] (const std::unique_ptr<Song>& song) { return song->autosaveSlot == slot; }))
+        {
+            ++slot;
+        }
+
+        return slot;
+    }
+
+    Song& addSong (std::unique_ptr<Project> project, const juce::File& file, bool isEmpty = false)
+    {
+        const Song* active = findSong (activeId);
+        const std::optional<int> replacedId =
+            active != nullptr && active->untouched && !active->changes->hasChanges() && !isEmpty ? activeId : std::nullopt;
+        activateSong (std::nullopt, false);
+
+        std::unique_ptr<Song> song = std::make_unique<Song>();
+        song->id = nextSongId++;
+        song->autosaveSlot = getFreeAutosaveSlot();
+        song->file = file;
+        song->untouched = isEmpty;
+        song->project = std::move (project);
+        song->cover = loadCover (*song->project);
+        song->engine = createEngine (song->project->getState(), song->project->getUndoManager());
+        createContent (*song);
+
+        const juce::File autosaves = io::Autosaver::getDefaultDirectory();
+        song->autosaver = std::make_unique<io::Autosaver> (
+            *song->project, song->engine.get(),
+            song->autosaveSlot == 0 ? autosaves : autosaves.getChildFile (juce::String (song->autosaveSlot + 1)));
+        song->changes = std::make_unique<ChangeTracker> (*song->project);
+        song->changes->onChange = [this, added = song.get()]
+        {
+            added->cover = loadCover (*added->project);
+            updateTabs();
+        };
+        if (file != juce::File())
+        {
+            settings->addRecentProject (file);
+        }
+
+        Song& result = *song;
+        const std::vector<std::unique_ptr<Song>>::iterator replaced = std::find_if (
+            songs.begin(), songs.end(), [replacedId] (const std::unique_ptr<Song>& other) { return other->id == replacedId; });
+        if (replaced != songs.end())
+        {
+            *replaced = std::move (song);
+        }
+        else
+        {
+            songs.push_back (std::move (song));
+        }
+        activateSong (result.id);
+        return result;
+    }
+
+    void createContent (Song& song)
+    {
+        song.content = std::make_unique<MainComponent> (*song.project, *song.engine);
+        song.content->fileActions = createFileActions (song.id);
+        song.content->setPreferences (preferences);
+        song.content->onPreferencesChanged = [this] (const Preferences& changed) { changePreferences (changed); };
+        song.content->onActivated = [this, id = song.id]
+        {
+            if (activeId != id)
+            {
+                later ([this, id] { activateSong (id); });
+            }
+        };
+        shell->addChildComponent (*song.content);
+        song.content->setBounds (shell->getLocalBounds());
+    }
+
+    void createShell()
+    {
+        std::unique_ptr<SongShell> created = std::make_unique<SongShell> (settings->getProperties());
+        shell = created.get();
+        shell->startPage.onNew = [this] { later ([this] { newSong(); }); };
+        shell->startPage.onOpen = [this] { later ([this] { chooseProject(); }); };
+        shell->startPage.onDemo = [this] { later ([this] { openDemo(); }); };
+        shell->startPage.onNextTab = [this] { later ([this] { activateNextSong(); }); };
+        shell->startPage.onOpenProject = [this] (const juce::File& file) { later ([this, file] { openProject (file); }); };
+        shell->tabs.onHome = [this] { later ([this] { activateSong (std::nullopt); }); };
+        shell->tabs.onNew = [this] { later ([this] { newSong(); }); };
+        shell->tabs.onSelect = [this] (int index) { later ([this, id = songs[static_cast<size_t> (index)]->id] { activateSong (id); }); };
+        shell->tabs.onClose = [this] (int index) { later ([this, id = songs[static_cast<size_t> (index)]->id] { closeSong (id); }); };
         const bool keepSize = mainWindow->isVisible();
-        mainWindow->setContentOwned (content.release(), !keepSize);
+        const juce::Rectangle<int> bounds = mainWindow->getBounds();
+        mainWindow->setContentOwned (created.release(), !keepSize);
         if (keepSize)
         {
             mainWindow->setBounds (bounds);
+        }
+    }
+
+    static void later (std::function<void()> action) { juce::MessageManager::callAsync (std::move (action)); }
+
+    void activateSong (std::optional<int> id, bool updatesView = true)
+    {
+        if (id.has_value() && findSong (id) == nullptr)
+            return;
+
+        Song* previous = findSong (activeId);
+        if (previous != nullptr && activeId != id)
+        {
+            suspend (*previous);
+        }
+
+        activeId = id;
+        Song* song = findSong (id);
+        if (song != nullptr)
+        {
+            lastActiveId = id;
+            resume (*song);
+        }
+        if (updatesView)
+        {
+            updateView();
+        }
+    }
+
+    void suspend (Song& song)
+    {
+        saveDeviceState();
+        song.content->suspend();
+        clipboard = song.content->getClipboard();
+        const juce::uint32 start = juce::Time::getMillisecondCounter();
+        while (song.engine->getTransportState().playing && juce::Time::getMillisecondCounter() - start < kStopTimeoutMs)
+        {
+            juce::Thread::sleep (2);
+        }
+
+        juce::AudioDeviceManager& devices = song.engine->getDeviceManager();
+        for (const juce::MidiDeviceInfo& input : juce::MidiInput::getAvailableDevices())
+        {
+            devices.setMidiInputDeviceEnabled (input.identifier, false);
+        }
+        devices.closeAudioDevice();
+        song.running = false;
+    }
+
+    void resume (Song& song)
+    {
+        song.content->resume();
+        if (std::exchange (song.running, true))
+            return;
+
+        song.content->setClipboard (clipboard);
+        juce::AudioDeviceManager& devices = song.engine->getDeviceManager();
+        const std::unique_ptr<juce::XmlElement> saved = settings->getAudioDeviceState();
+        if (saved != nullptr || devices.getCurrentAudioDevice() == nullptr)
+        {
+            devices.initialise (0, 2, saved.get(), true);
+        }
+    }
+
+    void updateView()
+    {
+        juce::Component* front = &shell->startPage;
+        Song* active = findSong (activeId);
+        if (active != nullptr)
+        {
+            front = active->content.get();
+            active->content->setSongTabs (shell->tabs);
+        }
+        else
+        {
+            shell->startPage.setSongTabs (shell->tabs);
+        }
+
+        front->setVisible (true);
+        shell->startPage.setVisible (active == nullptr);
+        for (const std::unique_ptr<Song>& song : songs)
+        {
+            song->content->setFloatingHidden (preferences.hidesInactiveWindows && song.get() != active);
+            song->content->setVisible (song.get() == active);
+        }
+
+        updateTabs();
+        mainWindow->setFocusTarget (front);
+        if (mainWindow->isVisible())
+        {
             mainWindow->focusContent();
         }
+    }
+
+    void updateTabs()
+    {
+        std::vector<SongTabs::Item> items;
+        for (const std::unique_ptr<Song>& song : songs)
+        {
+            items.push_back ({song->getName(), song->changes->hasChanges(), song->cover});
+        }
+
+        const int index = getActiveIndex();
+        shell->tabs.setItems (std::move (items), index >= 0 ? std::optional<int> (index) : std::nullopt);
+        const Song* active = findSong (activeId);
+        mainWindow->setName (active == nullptr ? juce::String ("SYNTRA")
+                                               : "SYNTRA - " + active->getName() + (active->changes->hasChanges() ? " *" : ""));
+    }
+
+    void activateNextSong()
+    {
+        if (!songs.empty())
+        {
+            activateSong (songs[static_cast<size_t> (getActiveIndex() + 1) % songs.size()]->id);
+        }
+    }
+
+    void newSong() { addSong (createEmptyProject(), {}, true); }
+
+    void openDemo() { addSong (createDemoProject (starterKit), {}); }
+
+    void closeSong (int id)
+    {
+        whenChangesAreHandled (id, [this, id] { removeSong (id); });
+    }
+
+    void removeSong (int id)
+    {
+        const std::vector<std::unique_ptr<Song>>::iterator closed =
+            std::find_if (songs.begin(), songs.end(), [id] (const std::unique_ptr<Song>& song) { return song->id == id; });
+        if (closed == songs.end())
+            return;
+
+        const size_t index = static_cast<size_t> (closed - songs.begin());
+        const bool wasActive = activeId == id;
+        if (wasActive)
+        {
+            activateSong (std::nullopt, false);
+        }
+        songs.erase (closed);
+        if (wasActive && !songs.empty())
+        {
+            activateSong (songs[juce::jmin (index, songs.size() - 1)]->id);
+            return;
+        }
+
+        updateView();
+    }
+
+    void quitFrom (size_t index)
+    {
+        if (index >= songs.size())
+        {
+            quit();
+            return;
+        }
+
+        whenChangesAreHandled (songs[index]->id, [this, index] { quitFrom (index + 1); });
     }
 
     void changePreferences (const Preferences& changed)
@@ -264,6 +526,20 @@ private:
         const Preferences previous = std::exchange (preferences, changed);
         preferences.store (settings->getProperties());
         settings->save();
+        for (const std::unique_ptr<Song>& song : songs)
+        {
+            if (song->id != activeId)
+            {
+                song->content->setPreferences (preferences);
+            }
+        }
+        if (previous.hidesInactiveWindows != preferences.hidesInactiveWindows)
+        {
+            for (const std::unique_ptr<Song>& song : songs)
+            {
+                song->content->setFloatingHidden (preferences.hidesInactiveWindows && song->id != activeId);
+            }
+        }
         if (previous.scalePercent != preferences.scalePercent)
         {
             juce::MessageManager::callAsync ([this] { applyScale(); });
@@ -293,41 +569,65 @@ private:
             return;
 
         setLanguage (preferences.getLanguage());
+        for (const std::unique_ptr<Song>& song : songs)
+        {
+            song->content = nullptr;
+        }
         mainWindow->clearContentComponent();
-        createContent();
-        static_cast<MainComponent*> (mainWindow->getContentComponent())->showSettings();
+        shell = nullptr;
+        createShell();
+        for (const std::unique_ptr<Song>& song : songs)
+        {
+            createContent (*song);
+        }
+        updateView();
+
+        Song* active = findSong (activeId);
+        if (active != nullptr)
+        {
+            active->content->resume();
+            active->content->showSettings();
+        }
     }
 
-    MainComponent::FileActions createFileActions()
+    MainComponent::FileActions createFileActions (int id)
     {
-        const auto later = [this] (std::function<void()> action)
-        { return [this, action] { juce::MessageManager::callAsync ([this, action] { whenChangesAreHandled (action); }); }; };
-        return {later ([this] { replaceProject (createEmptyProject(), {}); }), later ([this] { chooseProject(); }), [this] { save ({}); },
-                [this] { saveAs ({}); }};
+        MainComponent::FileActions actions;
+        actions.newProject = [this] { later ([this] { newSong(); }); };
+        actions.open = [this] { later ([this] { chooseProject(); }); };
+        actions.save = [this, id] { save (id, {}); };
+        actions.saveAs = [this, id] { saveAs (id, {}); };
+        actions.openDemo = [this] { later ([this] { openDemo(); }); };
+        actions.chooseCover = [this, id] { chooseCover (id); };
+        actions.closeSong = [this, id] { later ([this, id] { closeSong (id); }); };
+        actions.nextSong = [this] { later ([this] { activateNextSong(); }); };
+        return actions;
     }
 
-    void whenChangesAreHandled (std::function<void()> action)
+    void whenChangesAreHandled (int id, std::function<void()> action)
     {
-        if (changes == nullptr || !changes->hasChanges())
+        const Song* song = findSong (id);
+        if (song == nullptr || !song->changes->hasChanges())
         {
             action();
             return;
         }
 
+        activateSong (id);
         const juce::MessageBoxOptions options =
             juce::MessageBoxOptions()
                 .withIconType (juce::MessageBoxIconType::QuestionIcon)
                 .withTitle (TRANS ("Save changes?"))
-                .withMessage (TRANS ("Your project has changes that are not saved yet."))
+                .withMessage (TRANS ("This song has changes that are not saved yet:") + "\n" + song->getName())
                 .withButton (juce::MessageBoxButtonOptions (TRANS ("Save"), kSaveChanges).withPreferredAction())
                 .withButton (TRANS ("Don't save"), kDiscardChanges)
                 .withButton (juce::MessageBoxButtonOptions (TRANS ("Cancel"), kCancel).withRole (juce::MessageBoxButtonRole::cancel));
         showMessage (options,
-                     [this, action] (int result)
+                     [this, id, action] (int result)
                      {
                          if (result == kSaveChanges)
                          {
-                             save (action);
+                             save (id, action);
                          }
                          if (result == kDiscardChanges)
                          {
@@ -336,10 +636,32 @@ private:
                      });
     }
 
+    void chooseCover (int id)
+    {
+        chooser = std::make_unique<juce::FileChooser> (
+            TRANS ("Choose cover image"), juce::File::getSpecialLocation (juce::File::userPicturesDirectory), "*.png;*.jpg;*.jpeg;*.gif");
+        chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                              [this, id] (const juce::FileChooser& result)
+                              {
+                                  const juce::File image = result.getResult();
+                                  Song* song = findSong (id);
+                                  if (song == nullptr || image == juce::File())
+                                      return;
+
+                                  juce::UndoManager& undo = song->project->getUndoManager();
+                                  undo.beginNewTransaction (TRANS ("Choose cover image"));
+                                  if (!setCover (*song->project, image, &undo))
+                                  {
+                                      showError (TRANS ("Could not open the image"), image.getFullPathName());
+                                  }
+                              });
+    }
+
     void showMessage (const juce::MessageBoxOptions& options, std::function<void (int)> onResult)
     {
         setDialogOpen (true);
-        messageBox = juce::AlertWindow::showScopedAsync (options.withParentComponent (mainWindow->getContentComponent()),
+        mainWindow->bringToFront();
+        messageBox = juce::AlertWindow::showScopedAsync (options.withParentComponent (shell),
                                                          [this, onResult = std::move (onResult)] (int result)
                                                          {
                                                              juce::MessageManager::callAsync (
@@ -357,10 +679,9 @@ private:
 
     void setDialogOpen (bool isOpen)
     {
-        MainComponent* content = dynamic_cast<MainComponent*> (mainWindow->getContentComponent());
-        if (content != nullptr)
+        for (const std::unique_ptr<Song>& song : songs)
         {
-            content->setDialogOpen (isOpen);
+            song->content->setDialogOpen (isOpen);
         }
     }
 
@@ -379,6 +700,13 @@ private:
 
     void openProject (const juce::File& file)
     {
+        const Song* open = findSongWithFile (file);
+        if (open != nullptr)
+        {
+            activateSong (open->id);
+            return;
+        }
+
         juce::String error;
         std::unique_ptr<Project> loaded = io::loadProject (file, error);
         if (loaded == nullptr)
@@ -387,55 +715,92 @@ private:
             return;
         }
 
-        replaceProject (std::move (loaded), file);
+        addSong (std::move (loaded), file);
     }
 
-    void save (const std::function<void()>& onSaved)
+    const Song* findSongWithFile (const juce::File& file) const
     {
-        if (projectFile == juce::File())
+        for (const std::unique_ptr<Song>& song : songs)
         {
-            saveAs (onSaved);
+            if (song->file != juce::File() && song->file == file)
+                return song.get();
+        }
+
+        return nullptr;
+    }
+
+    void markSaved (Song& song, const juce::File& file)
+    {
+        song.file = file;
+        song.changes->markSaved();
+        settings->addRecentProject (file);
+        updateTabs();
+    }
+
+    void save (int id, const std::function<void()>& onSaved)
+    {
+        const Song* song = findSong (id);
+        if (song == nullptr)
+            return;
+        if (song->file == juce::File())
+        {
+            saveAs (id, onSaved);
             return;
         }
 
-        saveTo (projectFile, onSaved);
+        saveTo (id, song->file, onSaved);
     }
 
-    void saveAs (const std::function<void()>& onSaved)
+    void saveAs (int id, const std::function<void()>& onSaved)
     {
-        const juce::String name = project->getName().isNotEmpty() ? project->getName() : TRANS ("Untitled");
+        const Song* song = findSong (id);
+        if (song == nullptr)
+            return;
+
         const juce::File suggestion =
-            projectFile != juce::File() ? projectFile : getStartFolder().getChildFile (juce::File::createLegalFileName (name));
+            song->file != juce::File() ? song->file : getStartFolder().getChildFile (juce::File::createLegalFileName (song->getName()));
         chooser = std::make_unique<juce::FileChooser> (TRANS ("Save project"), suggestion.withFileExtension (io::kProjectExtension),
                                                        getProjectWildcard());
         chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles |
                                   juce::FileBrowserComponent::warnAboutOverwriting,
-                              [this, onSaved] (const juce::FileChooser& result)
+                              [this, id, onSaved] (const juce::FileChooser& result)
                               {
                                   if (result.getResult() != juce::File())
                                   {
-                                      saveTo (result.getResult().withFileExtension (io::kProjectExtension), onSaved);
+                                      saveTo (id, result.getResult().withFileExtension (io::kProjectExtension), onSaved);
                                   }
                               });
     }
 
-    void saveTo (const juce::File& file, const std::function<void()>& onSaved)
+    void saveTo (int id, const juce::File& file, const std::function<void()>& onSaved)
     {
-        const juce::Result result = io::saveProject (*project, file, engine.get());
+        Song* song = findSong (id);
+        if (song == nullptr)
+            return;
+
+        const Song* other = findSongWithFile (file);
+        if (other != nullptr && other != song)
+        {
+            showError (TRANS ("Could not save the project"), TRANS ("This file is open in another tab:") + "\n" + file.getFullPathName());
+            return;
+        }
+
+        const juce::Result result = io::saveProject (*song->project, file, song->engine.get());
         if (result.failed())
         {
             showError (TRANS ("Could not save the project"), result.getErrorMessage());
             return;
         }
 
-        setProjectFile (file);
+        markSaved (*song, file);
         juce::NullCheckedInvocation::invoke (onSaved);
     }
 
     juce::File getStartFolder() const
     {
-        if (projectFile != juce::File())
-            return projectFile.getParentDirectory();
+        const Song* active = findSong (activeId);
+        if (active != nullptr && active->file.getParentDirectory().isDirectory() && active->file != juce::File())
+            return active->file.getParentDirectory();
 
         const juce::File folder = preferences.projectFolder;
         return folder.createDirectory().wasOk() ? folder : folder.getParentDirectory();
@@ -451,12 +816,6 @@ private:
                          .withMessage (message)
                          .withButton (juce::MessageBoxButtonOptions (TRANS ("OK"), kCancel).withRole (juce::MessageBoxButtonRole::cancel)),
                      nullptr);
-    }
-
-    void updateTitle()
-    {
-        const juce::String projectName = project->getName().isNotEmpty() ? project->getName() : TRANS ("Untitled");
-        mainWindow->setName ("SYNTRA - " + (projectFile != juce::File() ? projectFile.getFileNameWithoutExtension() : projectName));
     }
 
     void startMcpServer()
@@ -475,21 +834,24 @@ private:
 
     void saveDeviceState()
     {
-        if (engine == nullptr || settings == nullptr)
+        const Song* active = findSong (activeId);
+        if (active == nullptr || settings == nullptr)
             return;
 
-        const std::unique_ptr<juce::XmlElement> state = engine->getDeviceManager().createStateXml();
+        const std::unique_ptr<juce::XmlElement> state = active->engine->getDeviceManager().createStateXml();
         settings->setAudioDeviceState (state.get());
     }
 
     void startScreenshot (const juce::String& panel, const juce::String& path)
     {
-        engine = createFakeEngine (project->getState());
-        screenshotContent = std::make_unique<MainComponent> (*project, *engine);
+        screenshotSong = std::make_unique<Song>();
+        screenshotSong->project = createDemoProject (starterKit);
+        screenshotSong->engine = createFakeEngine (screenshotSong->project->getState());
+        screenshotSong->content = std::make_unique<MainComponent> (*screenshotSong->project, *screenshotSong->engine);
         juce::Timer::callAfterDelay (kScreenshotDelayMs,
                                      [this, panel, path]
                                      {
-                                         setApplicationReturnValue (writeScreenshot (*screenshotContent, panel, path) ? 0 : 1);
+                                         setApplicationReturnValue (writeScreenshot (*screenshotSong->content, panel, path) ? 0 : 1);
                                          quit();
                                      });
     }
@@ -515,16 +877,18 @@ private:
     std::unique_ptr<AppSettings> settings;
     Preferences preferences;
     std::unique_ptr<SyntraLookAndFeel> lookAndFeel;
-    std::unique_ptr<Project> project;
-    std::unique_ptr<EngineFacade> engine;
-    std::unique_ptr<io::Autosaver> autosaver;
-    std::unique_ptr<ChangeTracker> changes;
-    std::unique_ptr<MainComponent> screenshotContent;
+    std::unique_ptr<Song> screenshotSong;
     std::unique_ptr<MainWindow> mainWindow;
+    SongShell* shell = nullptr;
+    std::vector<std::unique_ptr<Song>> songs;
+    std::optional<int> activeId;
+    std::optional<int> lastActiveId;
+    int nextSongId = 1;
+    MainComponent::Clipboard clipboard;
+    juce::File starterKit;
     std::unique_ptr<HorizontalScroll> horizontalScroll;
     std::unique_ptr<juce::FileChooser> chooser;
     juce::ScopedMessageBox messageBox;
-    juce::File projectFile;
     mcp::Server mcpServer;
 };
 } // namespace syntra

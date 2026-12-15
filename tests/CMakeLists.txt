@@ -14,6 +14,7 @@ add_executable(syntra-tests
     ui/LookAndFeelTests.cpp
     ui/MetronomeTests.cpp
     ui/PanelTests.cpp
+    ui/StartPageTests.cpp
     fx/EffectsTests.cpp)
 target_link_libraries(syntra-tests PRIVATE syntra-ui syntra-core Catch2::Catch2 syntra-warnings)
 target_compile_definitions(syntra-tests PRIVATE SYNTRA_SOURCE_DIR="${PROJECT_SOURCE_DIR}")

@@ -150,6 +150,31 @@ juce::Path createIcon (Icon icon)
     case Icon::Slide:
         path.addTriangle (4.0f, 18.5f, 20.0f, 18.5f, 20.0f, 5.5f);
         return path;
+    case Icon::Home:
+        addLine (path, 3.5f, 12.0f, 12.0f, 4.5f);
+        path.lineTo (20.5f, 12.0f);
+        addLine (path, 6.0f, 10.5f, 6.0f, 19.5f);
+        path.lineTo (18.0f, 19.5f);
+        path.lineTo (18.0f, 10.5f);
+        return stroked (path);
+    case Icon::Folder:
+        addLine (path, 3.5f, 18.5f, 3.5f, 5.5f);
+        path.lineTo (9.5f, 5.5f);
+        path.lineTo (11.5f, 8.0f);
+        path.lineTo (20.5f, 8.0f);
+        path.lineTo (20.5f, 18.5f);
+        path.closeSubPath();
+        return stroked (path);
+    case Icon::Star:
+        path.addStar ({12.0f, 12.5f}, 5, 4.4f, 10.0f);
+        return path;
+    case Icon::Note:
+        path.addEllipse (5.0f, 15.0f, 6.0f, 4.6f);
+        path.addEllipse (14.0f, 13.0f, 6.0f, 4.6f);
+        path.addRectangle (9.6f, 5.8f, 1.4f, 11.5f);
+        path.addRectangle (18.6f, 3.8f, 1.4f, 11.5f);
+        path.addQuadrilateral (9.6f, 5.8f, 20.0f, 3.8f, 20.0f, 7.0f, 9.6f, 9.0f);
+        return path;
     case Icon::Menu:
         for (const float y : {5.0f, 12.0f, 19.0f})
         {

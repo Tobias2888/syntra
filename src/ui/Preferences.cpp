@@ -7,6 +7,7 @@ namespace
     constexpr const char* kLanguageKey = "language";
     constexpr const char* kFollowModeKey = "followMode";
     constexpr const char* kPlaysSelectedPanelKey = "playsSelectedPanel";
+    constexpr const char* kHidesWindowsKey = "hideInactiveWindows";
     constexpr const char* kScaleKey = "interfaceScale";
     constexpr const char* kSpacePausesKey = "spacePauses";
     constexpr const char* kProjectFolderKey = "projectFolder";
@@ -29,6 +30,7 @@ Preferences Preferences::load (const juce::PropertiesFile& file)
     result.language = static_cast<LanguageChoice> (juce::jlimit (0, static_cast<int> (LanguageChoice::German), language));
     result.followMode = static_cast<FollowMode> (juce::jlimit (0, static_cast<int> (FollowMode::Start), followMode));
     result.playsSelectedPanel = file.getBoolValue (kPlaysSelectedPanelKey, result.playsSelectedPanel);
+    result.hidesInactiveWindows = file.getBoolValue (kHidesWindowsKey, result.hidesInactiveWindows);
     result.scalePercent = juce::jlimit (kSmallestScale, kLargestScale, file.getIntValue (kScaleKey, result.scalePercent));
     result.spacePauses = file.getBoolValue (kSpacePausesKey, result.spacePauses);
     const juce::String folder = file.getValue (kProjectFolderKey);
@@ -57,6 +59,7 @@ void Preferences::store (juce::PropertiesFile& file) const
     file.setValue (kLanguageKey, static_cast<int> (language));
     file.setValue (kFollowModeKey, static_cast<int> (followMode));
     file.setValue (kPlaysSelectedPanelKey, playsSelectedPanel);
+    file.setValue (kHidesWindowsKey, hidesInactiveWindows);
     file.setValue (kScaleKey, scalePercent);
     file.setValue (kSpacePausesKey, spacePauses);
     file.setValue (kProjectFolderKey, projectFolder == getDefaultProjectFolder() ? juce::String() : projectFolder.getFullPathName());

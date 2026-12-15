@@ -22,7 +22,11 @@ enum class Icon
     Previous,
     Next,
     Menu,
-    Slide
+    Slide,
+    Home,
+    Folder,
+    Star,
+    Note
 };
 
 juce::Path createIcon (Icon icon);

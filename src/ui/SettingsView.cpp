@@ -233,6 +233,10 @@ std::unique_ptr<juce::Component> SettingsView::createGeneralPage()
         changed();
     };
 
+    bindSwitch (page->addSwitch (TRANS ("Hide the windows of other songs"),
+                                 TRANS ("Undocked windows only show up while the tab of their song is selected.")),
+                preferences.hidesInactiveWindows);
+
     juce::ComboBox& space = page->addChoice (TRANS ("Space bar"), TRANS ("Stop jumps back to the start, pause stays where it is."));
     space.addItem (TRANS ("Space stops, Ctrl+Space pauses"), 1);
     space.addItem (TRANS ("Space pauses, Ctrl+Space stops"), 2);
@@ -329,6 +333,7 @@ void SettingsView::resetPage (Page page)
         preferences.language = defaults.language;
         preferences.followMode = defaults.followMode;
         preferences.playsSelectedPanel = defaults.playsSelectedPanel;
+        preferences.hidesInactiveWindows = defaults.hidesInactiveWindows;
         preferences.spacePauses = defaults.spacePauses;
         preferences.projectFolder = defaults.projectFolder;
         replacePage (page, createGeneralPage());

@@ -20,6 +20,7 @@ struct Preferences
     LanguageChoice language = LanguageChoice::System;
     FollowMode followMode = FollowMode::Centre;
     bool playsSelectedPanel = true;
+    bool hidesInactiveWindows = true;
     int scalePercent = 100;
     bool spacePauses = false;
     juce::File projectFolder = getDefaultProjectFolder();
