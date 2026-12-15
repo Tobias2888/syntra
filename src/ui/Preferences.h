@@ -21,6 +21,7 @@ struct Preferences
     FollowMode followMode = FollowMode::Centre;
     bool playsSelectedPanel = true;
     bool hidesInactiveWindows = true;
+    bool scrollChangesValues = true;
     int scalePercent = 100;
     bool spacePauses = false;
     juce::File projectFolder = getDefaultProjectFolder();

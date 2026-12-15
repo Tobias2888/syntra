@@ -10,7 +10,12 @@ namespace
     constexpr float kMeterCeilingDb = 6.0f;
     constexpr float kMeterHighDb = -9.0f;
     constexpr float kThumbGrabDistance = 12.0f;
-    constexpr float kSmoothWheelStep = 0.12f;
+    constexpr float kWheelNotch = 50.0f / 256.0f;
+    constexpr float kNumberWheelStep = 0.6f;
+    constexpr double kWheelShare = 0.02;
+    constexpr double kSnapSteps = 20.0;
+    constexpr double kSnapTolerance = 0.000001;
+    constexpr int kPopupMs = 900;
     constexpr juce::uint32 kWheelEditMs = 800;
 
     float levelToProportion (float gain)
@@ -26,6 +31,7 @@ ParameterSlider::ParameterSlider (UiContext& c, const juce::String& name, Slider
     setRange (range.getStart(), range.getEnd());
     setValue (defaultValue, juce::dontSendNotification);
     setScrollWheelEnabled (false);
+    setVelocityModeParameters (1.0, 1, 0.0, false);
     setWantsKeyboardFocus (false);
     setMouseCursor (style == LinearVertical ? getOpenHandCursor() : juce::MouseCursor (juce::MouseCursor::UpDownResizeCursor));
 }
@@ -47,6 +53,7 @@ void ParameterSlider::mouseDown (const juce::MouseEvent& event)
 
     if (!event.mods.isPopupMenu())
     {
+        dragModifiers = event.mods;
         lastPosition = event.position;
         scaledPosition = event.position;
         endlessDrag.start (localPointToGlobal (event.position));
@@ -69,6 +76,7 @@ void ParameterSlider::mouseDrag (const juce::MouseEvent& event)
     if (event.mods.isPopupMenu() || event.mods.isMiddleButtonDown())
         return;
 
+    dragModifiers = event.mods;
     if (getSliderStyle() == LinearVertical)
     {
         scaledPosition += getScaledDrag (event, lastPosition);
@@ -99,7 +107,8 @@ void ParameterSlider::dragEndlessly (const juce::MouseEvent& event)
 
     const float distance = getSliderStyle() == RotaryHorizontalVerticalDrag ? delta.x - delta.y : -delta.y;
     exactProportion = juce::jlimit (0.0, 1.0, exactProportion + static_cast<double> (distance) / getMouseDragSensitivity());
-    setValue (getDraggedValue (proportionOfLengthToValue (exactProportion), event.mods), juce::sendNotificationSync);
+    const double value = proportionOfLengthToValue (exactProportion);
+    setValue (event.mods.isCommandDown() ? getSnappedValue (value) : value, juce::sendNotificationSync);
 }
 
 void ParameterSlider::mouseUp (const juce::MouseEvent& event)
@@ -150,6 +159,80 @@ void ParameterSlider::changeValue (double value, bool continuesEdit)
     setValue (value, juce::sendNotificationSync);
 }
 
+double ParameterSlider::limitToRange (double proportion) { return proportionOfLengthToValue (juce::jlimit (0.0, 1.0, proportion)); }
+
+double ParameterSlider::getSnappedValue (double exactValue)
+{
+    return limitToRange (std::round (valueToProportionOfLength (exactValue) * kSnapSteps) / kSnapSteps);
+}
+
+double ParameterSlider::snapValue (double attemptedValue, DragMode mode)
+{
+    return mode != notDragging && dragModifiers.isCommandDown() ? getSnappedValue (attemptedValue) : attemptedValue;
+}
+
+double ParameterSlider::getScrolledValue (float notches, const juce::ModifierKeys& mods)
+{
+    const double proportion = valueToProportionOfLength (getValue());
+    if (mods.isCommandDown())
+    {
+        const double step = proportion * kSnapSteps;
+        const double next = notches > 0.0f ? std::floor (step + kSnapTolerance) + 1.0 : std::ceil (step - kSnapTolerance) - 1.0;
+        return limitToRange (next / kSnapSteps);
+    }
+
+    const double moved = static_cast<double> (notches) * kWheelShare * (mods.isShiftDown() ? kFineFactor : 1.0f);
+    const double value = limitToRange (proportion + moved);
+    const double previousDistance = getValue() - initialValue;
+    const bool passesDefault = previousDistance * (value - initialValue) < 0.0 && std::abs (previousDistance) > kSnapTolerance;
+    return passesDefault ? initialValue : value;
+}
+
+void ParameterSlider::mouseEnter (const juce::MouseEvent& event)
+{
+    enteredAt = localPointToGlobal (event.position);
+    scrollReady = false;
+    Slider::mouseEnter (event);
+}
+
+void ParameterSlider::mouseMove (const juce::MouseEvent& event)
+{
+    scrollReady = scrollReady || localPointToGlobal (event.position).getDistanceFrom (enteredAt) > 0.5f;
+    Slider::mouseMove (event);
+}
+
+void ParameterSlider::mouseWheelMove (const juce::MouseEvent& event, const juce::MouseWheelDetails& wheel)
+{
+    const bool sideways = std::abs (wheel.deltaX) > std::abs (wheel.deltaY);
+    if (!context.scrollChangesValues || !scrollReady || !isEnabled() || event.mods.isAnyMouseButtonDown() ||
+        (sideways && !event.mods.isShiftDown()))
+    {
+        Component::mouseWheelMove (event, wheel);
+        return;
+    }
+
+    const float moved = (sideways ? wheel.deltaX : wheel.deltaY) * (wheel.isReversed ? -1.0f : 1.0f);
+    if (juce::approximatelyEqual (moved, 0.0f))
+        return;
+
+    const float direction = moved > 0.0f ? 1.0f : -1.0f;
+    const double value = getScrolledValue (wheel.isSmooth ? moved / kWheelNotch : direction, event.mods);
+    const juce::uint32 now = juce::Time::getMillisecondCounter();
+    const bool continuesEdit = now - std::exchange (lastWheelTime, now) < kWheelEditMs;
+    changeValue (value, continuesEdit);
+    showPopup (event);
+}
+
+void ParameterSlider::showPopup (const juce::MouseEvent& event)
+{
+    if (!isShowing() || getSliderStyle() == LinearBarVertical)
+        return;
+
+    setPopupDisplayEnabled (true, true, nullptr, kPopupMs);
+    Slider::mouseMove (event);
+    setPopupDisplayEnabled (true, false, nullptr, kPopupMs);
+}
+
 Knob::Knob (UiContext& c, const juce::String& name, juce::Range<double> range, double defaultValue)
     : ParameterSlider (c, name, RotaryHorizontalVerticalDrag, range, defaultValue)
 {
@@ -169,29 +252,19 @@ ValueBox::ValueBox (UiContext& c, const juce::String& name, juce::Range<double> 
     addChildComponent (editor);
 }
 
-double ValueBox::getDraggedValue (double exactValue, const juce::ModifierKeys& mods) const
+double ValueBox::getSnappedValue (double exactValue) { return std::round (exactValue); }
+
+double ValueBox::getScrolledValue (float notches, const juce::ModifierKeys& mods)
 {
-    return mods.isCommandDown() ? std::round (exactValue) : exactValue;
-}
+    wheelDistance = (wheelDistance * notches < 0.0f ? 0.0f : wheelDistance) + notches;
+    if (std::abs (wheelDistance) < kNumberWheelStep)
+        return getValue();
 
-void ValueBox::mouseWheelMove (const juce::MouseEvent& event, const juce::MouseWheelDetails& wheel)
-{
-    if (!directEntry || isTyping() || event.mods.isAnyMouseButtonDown())
-    {
-        Slider::mouseWheelMove (event, wheel);
-        return;
-    }
+    const bool up = std::exchange (wheelDistance, 0.0f) > 0.0f;
+    if (mods.isShiftDown() && !mods.isCommandDown())
+        return getValue() + (up ? getInterval() : -getInterval());
 
-    const float moved = (std::abs (wheel.deltaY) > 0.0f ? wheel.deltaY : wheel.deltaX) * (wheel.isReversed ? -1.0f : 1.0f);
-    const float previous = wheelDistance * moved < 0.0f ? 0.0f : wheelDistance;
-    wheelDistance = previous + moved;
-    if (juce::approximatelyEqual (moved, 0.0f) || (wheel.isSmooth && std::abs (wheelDistance) < kSmoothWheelStep))
-        return;
-
-    wheelDistance = 0.0f;
-    const juce::uint32 now = juce::Time::getMillisecondCounter();
-    const bool continuesEdit = now - std::exchange (lastWheelTime, now) < kWheelEditMs;
-    changeValue (moved > 0.0f ? std::floor (getValue() + 1.0) : std::ceil (getValue() - 1.0), continuesEdit);
+    return up ? std::floor (getValue() + 1.0) : std::ceil (getValue() - 1.0);
 }
 
 void ValueBox::mouseDoubleClick (const juce::MouseEvent& event)

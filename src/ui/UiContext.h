@@ -97,6 +97,7 @@ public:
     juce::ValueTree clipBlock;
     FollowMode followMode = FollowMode::Centre;
     bool playsSelectedPanel = true;
+    bool scrollChangesValues = true;
     Recording recording;
 
     Scale getScale() const { return Scale::load (project.getUiState()); }

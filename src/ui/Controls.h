@@ -24,13 +24,20 @@ public:
     void mouseDown (const juce::MouseEvent& event) override;
     void mouseDrag (const juce::MouseEvent& event) override;
     void mouseUp (const juce::MouseEvent& event) override;
+    void mouseEnter (const juce::MouseEvent& event) override;
+    void mouseMove (const juce::MouseEvent& event) override;
+    void mouseWheelMove (const juce::MouseEvent& event, const juce::MouseWheelDetails& wheel) override;
+    double snapValue (double attemptedValue, DragMode mode) override;
     void modifierKeysChanged (const juce::ModifierKeys&) override {}
 
 protected:
-    virtual double getDraggedValue (double exactValue, const juce::ModifierKeys&) const { return exactValue; }
+    virtual double getSnappedValue (double exactValue);
+    virtual double getScrolledValue (float notches, const juce::ModifierKeys& mods);
     void changeValue (double value, bool continuesEdit);
 
 private:
+    double limitToRange (double proportion);
+    void showPopup (const juce::MouseEvent& event);
     void dragEndlessly (const juce::MouseEvent& event);
     void startedDragging() override;
     void stoppedDragging() override;
@@ -44,6 +51,10 @@ private:
     EndlessDrag endlessDrag;
     double exactProportion = 0.0;
     bool cursorHidden = false;
+    juce::ModifierKeys dragModifiers;
+    juce::Point<float> enteredAt;
+    bool scrollReady = false;
+    juce::uint32 lastWheelTime = 0;
     bool dragging = false;
     bool continuing = false;
 };
@@ -77,17 +88,16 @@ public:
     bool isTyping() const { return editor.isVisible(); }
 
     void paint (juce::Graphics& g) override;
-    void mouseWheelMove (const juce::MouseEvent& event, const juce::MouseWheelDetails& wheel) override;
     void mouseDoubleClick (const juce::MouseEvent& event) override;
 
 private:
-    double getDraggedValue (double exactValue, const juce::ModifierKeys& mods) const override;
+    double getSnappedValue (double exactValue) override;
+    double getScrolledValue (float notches, const juce::ModifierKeys& mods) override;
     void enterText (const juce::String& text);
 
     NameEditor editor;
     bool directEntry = false;
     float wheelDistance = 0.0f;
-    juce::uint32 lastWheelTime = 0;
 };
 
 class LedButton final : public juce::Button

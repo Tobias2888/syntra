@@ -70,6 +70,13 @@ void drag (juce::Component& root, juce::Point<int> from, juce::Point<int> to, ju
     target->mouseUp (makeEvent (*target, end, start, mods));
 }
 
+void hover (juce::Component& target)
+{
+    const juce::Point<float> position (2.0f, 2.0f);
+    target.mouseEnter (makeEvent (target, position, position, {}));
+    target.mouseMove (makeEvent (target, position.translated (6.0f, 6.0f), position, {}));
+}
+
 void click (juce::Component& root, juce::Point<int> position, juce::ModifierKeys mods = kLeft) { drag (root, position, position, mods); }
 
 size_t countNotes (Pattern pattern, const Channel& channel)
@@ -548,6 +555,54 @@ TEST_CASE ("Endless dragging counts every movement once", "[ui][controls]")
     CHECK (std::abs (total + 3600.0f) < 0.5f);
 }
 
+TEST_CASE ("Knobs and faders scroll, snap and slow down", "[ui][controls]")
+{
+    UiFixture ui;
+    const juce::ModifierKeys none;
+    const juce::ModifierKeys shift (juce::ModifierKeys::shiftModifier);
+    const juce::ModifierKeys control (juce::ModifierKeys::commandModifier);
+    const juce::Point<float> centre (12.0f, 12.0f);
+    juce::MouseWheelDetails up{0.0f, 0.2f, false, false, false};
+    juce::MouseWheelDetails down{0.0f, -0.2f, false, false, false};
+
+    Knob knob (ui.context, "Pan", {-1.0, 1.0}, 0.0);
+    knob.setSize (24, 24);
+    knob.setValue (0.43, juce::dontSendNotification);
+    knob.mouseWheelMove (makeEvent (knob, centre, centre, none), up);
+    CHECK (std::abs (knob.getValue() - 0.43) < 0.0001);
+
+    hover (knob);
+    knob.mouseWheelMove (makeEvent (knob, centre, centre, none), up);
+    CHECK (std::abs (knob.getValue() - 0.47) < 0.0001);
+    knob.mouseWheelMove (makeEvent (knob, centre, centre, shift), down);
+    CHECK (std::abs (knob.getValue() - 0.466) < 0.0001);
+    knob.mouseWheelMove (makeEvent (knob, centre, centre, control), up);
+    CHECK (std::abs (knob.getValue() - 0.5) < 0.0001);
+    knob.mouseWheelMove (makeEvent (knob, centre, centre, control), up);
+    CHECK (std::abs (knob.getValue() - 0.6) < 0.0001);
+    knob.setValue (0.01, juce::dontSendNotification);
+    knob.mouseWheelMove (makeEvent (knob, centre, centre, none), down);
+    CHECK (std::abs (knob.getValue()) < 0.0001);
+    knob.mouseWheelMove (makeEvent (knob, centre, centre, none), down);
+    CHECK (std::abs (knob.getValue() + 0.04) < 0.0001);
+
+    ui.context.scrollChangesValues = false;
+    knob.mouseWheelMove (makeEvent (knob, centre, centre, none), up);
+    CHECK (std::abs (knob.getValue() + 0.04) < 0.0001);
+
+    const juce::ModifierKeys dragControl (juce::ModifierKeys::leftButtonModifier | juce::ModifierKeys::commandModifier);
+    drag (knob, {12, 12}, {12, -20}, dragControl);
+    CHECK (std::abs (knob.getValue() * 10.0 - std::round (knob.getValue() * 10.0)) < 0.0001);
+    CHECK (knob.getValue() > 0.05);
+
+    ParameterSlider fader (ui.context, "Volume", juce::Slider::LinearVertical, {0.0, 1.0}, 0.8);
+    fader.setSize (24, 220);
+    const juce::Point<int> thumb (12, juce::roundToInt (fader.getPositionOfValue (0.8)));
+    drag (fader, thumb, thumb.translated (0, 57), dragControl);
+    CHECK (fader.getValue() < 0.7);
+    CHECK (std::abs (fader.getValue() * 20.0 - std::round (fader.getValue() * 20.0)) < 0.0001);
+}
+
 TEST_CASE ("The tempo can be dragged, scrolled and typed", "[ui][controls]")
 {
     UiFixture ui;
@@ -567,6 +622,7 @@ TEST_CASE ("The tempo can be dragged, scrolled and typed", "[ui][controls]")
 
     const juce::ModifierKeys none;
     juce::MouseWheelDetails wheel{0.0f, 0.2f, false, false, false};
+    hover (tempo);
     tempo.setValue (130.4, juce::dontSendNotification);
     tempo.mouseWheelMove (makeEvent (tempo, start, start, none), wheel);
     CHECK (std::abs (tempo.getValue() - 131.0) < 0.01);
@@ -1498,6 +1554,7 @@ TEST_CASE ("Recording settings and the project folder are stored", "[ui][setting
     Preferences changed;
     changed.projectFolder = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("songs");
     changed.spacePauses = true;
+    changed.scrollChangesValues = false;
     changed.recording.countInBars = 2;
     changed.recording.metronome = false;
     changed.recording.quantizeTicks = 240;
@@ -1505,6 +1562,7 @@ TEST_CASE ("Recording settings and the project folder are stored", "[ui][setting
     const Preferences loaded = Preferences::load (file);
     CHECK (loaded.projectFolder == changed.projectFolder);
     CHECK (loaded.spacePauses);
+    CHECK_FALSE (loaded.scrollChangesValues);
     CHECK (loaded.recording.countInBars == 2);
     CHECK_FALSE (loaded.recording.metronome);
     CHECK (loaded.recording.quantizeTicks == 240);
