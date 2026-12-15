@@ -143,11 +143,12 @@ std::vector<AudioClipRender> compileAudioClips (const Project& project, const st
 
         AudioClipRender render;
         render.rate = mode == "resample" ? clip.getSpeed() : 1.0;
-        if (mode == "stretch")
+        if (mode == "stretch" || mode == "transient" || mode == "speech")
         {
             AudioSources::Request stretched = request;
             stretched.speed = clip.getSpeed();
             stretched.pitch = clip.getPitchSemis();
+            stretched.algorithm = mode;
             render.source = sources.get (stretched, waitUntilReady);
             render.rate = render.source != nullptr ? 1.0 : clip.getSpeed();
         }

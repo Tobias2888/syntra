@@ -94,7 +94,7 @@ SYNTRA_ID (muted)
 SYNTRA_ID (gainDb)
 SYNTRA_ID (pitchSemis)
 SYNTRA_ID (speed)
-SYNTRA_ID (stretchMode) // "none" | "resample" | "stretch"
+SYNTRA_ID (stretchMode) // "none" | "resample" | "stretch" | "transient" | "speech"
 
 // AUDIO_FILE
 SYNTRA_ID (path)

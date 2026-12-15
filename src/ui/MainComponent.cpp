@@ -325,6 +325,11 @@ bool MainComponent::handleShortcut (const juce::KeyPress& key)
         static_cast<PianoRoll*> (workspace.getContent (PanelId::PianoRoll))->toggleSlideMode();
         return true;
     }
+    if (mods.isShiftDown() && !mods.isCommandDown() && !mods.isAltDown() && isLetter (key, 'M'))
+    {
+        static_cast<PlaylistView*> (workspace.getContent (PanelId::Playlist))->toggleStretch();
+        return true;
+    }
     const bool isPlus = key.isKeyCode (juce::KeyPress::numberPadAdd) || key.getTextCharacter() == '+';
     const bool isMinus = key.isKeyCode (juce::KeyPress::numberPadSubtract) || key.getTextCharacter() == '-';
     if ((isPlus || isMinus) && !mods.isCommandDown() && !mods.isAltDown())

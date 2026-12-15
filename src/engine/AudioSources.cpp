@@ -10,6 +10,7 @@ namespace syntra
 {
 namespace
 {
+    constexpr double kDrumBlockSeconds = 0.04;
     constexpr double kMaximumSeconds = 60.0 * 30.0;
     constexpr size_t kMaximumBytes = (size_t) 1024 * 1024 * 1024;
 
@@ -45,10 +46,19 @@ namespace
         return converted;
     }
 
-    std::shared_ptr<const AudioSource> stretch (const AudioSource& source, double sampleRate, double speed, float pitch)
+    std::shared_ptr<const AudioSource> stretch (const AudioSource& source, double sampleRate, double speed, float pitch,
+                                                const juce::String& algorithm)
     {
         signalsmith::stretch::SignalsmithStretch<float> stretcher (1);
         stretcher.presetDefault (2, (float) sampleRate);
+        if (algorithm == "transient")
+        {
+            stretcher.configure (2, (int) (sampleRate * kDrumBlockSeconds), (int) (sampleRate * kDrumBlockSeconds / 4.0));
+        }
+        if (algorithm == "speech")
+        {
+            stretcher.setFormantFactor (1.0f, true);
+        }
         stretcher.setTransposeSemitones (pitch);
 
         const int padding = stretcher.outputSeekLength ((float) speed) + (int) sampleRate / 10;
@@ -76,7 +86,7 @@ juce::String AudioSources::Request::getKey() const
 {
     const juce::String base = file.getFullPathName() + "|" + juce::String (file.getLastModificationTime().toMilliseconds()) + "|" +
                               juce::String (juce::roundToInt (sampleRate));
-    return isStretched() ? base + "|" + juce::String (speed, 5) + "|" + juce::String (pitch, 3) : base;
+    return isStretched() ? base + "|" + juce::String (speed, 5) + "|" + juce::String (pitch, 3) + "|" + algorithm : base;
 }
 
 AudioSources::~AudioSources() { pool.removeAllJobs (true, -1); }
@@ -134,7 +144,7 @@ std::shared_ptr<const AudioSource> AudioSources::create (const Request& request)
     original.speed = 1.0;
     original.pitch = 0.0f;
     const std::shared_ptr<const AudioSource> source = get (original, true);
-    return source != nullptr ? stretch (*source, request.sampleRate, request.speed, request.pitch) : nullptr;
+    return source != nullptr ? stretch (*source, request.sampleRate, request.speed, request.pitch, request.algorithm) : nullptr;
 }
 
 std::shared_ptr<const AudioSource> AudioSources::store (const juce::String& key, std::shared_ptr<const AudioSource> audio)

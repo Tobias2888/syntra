@@ -14,6 +14,7 @@ public:
     ~PlaylistView() override;
 
     void renameSelectedPattern();
+    void toggleStretch();
     bool arrowPressed (juce::Point<int> direction, const juce::ModifierKeys& mods) override;
     bool runCommand (EditCommand command) override;
     bool enterPressed() override;
@@ -34,6 +35,7 @@ private:
     std::unique_ptr<PatternPicker> picker;
     juce::TextButton addPatternButton;
     juce::ComboBox snapBox;
+    juce::TextButton stretchButton;
     std::unique_ptr<PlaylistCanvas> canvas;
     bool pickerKeys = false;
     bool pickerActive = true;

@@ -51,6 +51,9 @@ add_library(syntra-ui STATIC
     content/StarterKit.cpp
     ui/AboutView.cpp
     ui/Assets.cpp
+    ui/ClipActions.cpp
+    ui/ClipProperties.cpp
+    ui/Waveforms.cpp
     ui/BrowserPanel.cpp
     ui/ChangeTracker.cpp
     ui/ChannelActions.cpp

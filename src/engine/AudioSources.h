@@ -20,6 +20,7 @@ public:
         double speed = 1.0;
         float pitch = 0.0f;
         juce::String owner;
+        juce::String algorithm;
 
         bool isStretched() const;
         juce::String getKey() const;

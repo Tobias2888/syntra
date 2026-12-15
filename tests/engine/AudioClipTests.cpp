@@ -197,6 +197,18 @@ TEST_CASE ("Audio clips change speed and pitch", "[engine][audioclips]")
         song.start();
         CHECK (isNear (measureFrequency (song.render (3.5), 1.0, 3.0), 880.0, 6.0));
     }
+    SECTION ("the drum and voice modes keep the pitch too")
+    {
+        for (const char* mode : {"transient", "speech"})
+        {
+            song.clip.setStretchMode (mode, nullptr);
+            song.clip.setSpeed (0.8, nullptr);
+            song.start();
+            const juce::AudioBuffer<float> audio = song.render (3.0);
+            CHECK (isNear (measureFrequency (audio, 0.5, 2.5), 440.0, 4.0));
+            CHECK (audio.getRMSLevel (0, kRate / 2, kRate) > 0.2f);
+        }
+    }
     SECTION ("the original mode ignores speed and pitch")
     {
         song.clip.setSpeed (2.0, nullptr);

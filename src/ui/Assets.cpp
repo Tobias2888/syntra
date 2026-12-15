@@ -5,6 +5,7 @@
 #include "engine/BuiltinProcessor.h"
 #include "instruments/Sampler.h"
 #include "ui/ChannelActions.h"
+#include "ui/ClipActions.h"
 
 #include <juce_audio_formats/juce_audio_formats.h>
 
@@ -41,48 +42,9 @@ namespace
         return asset.kind == Asset::Kind::Sound ? makeBuiltinProcessorType (Sampler::kTypeId) : asset.value;
     }
 
-    juce::String getProcessorState (const Asset& asset, bool oneShot = true)
+    juce::String getProcessorState (const Asset& asset)
     {
-        return asset.kind == Asset::Kind::Sound ? Sampler::createState (juce::File (asset.value), oneShot) : juce::String();
-    }
-
-    juce::int64 getSoundLength (const UiContext& context, const juce::File& file)
-    {
-        juce::AudioFormatManager formats;
-        formats.registerBasicFormats();
-        const std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file));
-        if (reader == nullptr || reader->sampleRate <= 0.0)
-            return kStepTicks;
-
-        const double seconds = static_cast<double> (reader->lengthInSamples) / reader->sampleRate;
-        return juce::jmax (static_cast<juce::int64> (1),
-                           static_cast<juce::int64> (std::llround (seconds * context.project.getBpm() / 60.0 * kPpq)));
-    }
-
-    Channel findSoundChannel (const UiContext& context, const Asset& asset)
-    {
-        const juce::String type = getProcessorType (asset);
-        const juce::String state = getProcessorState (asset, false);
-        for (const Channel& channel : context.project.getChannels())
-        {
-            if (channel.getProcessorType() == type && channel.getProcessorState() == state)
-                return channel;
-        }
-
-        return {};
-    }
-
-    Pattern findSoundPattern (const UiContext& context, const Asset& asset, const Channel& channel)
-    {
-        for (const Pattern& pattern : context.project.getPatterns())
-        {
-            const std::vector<NoteList> lists = pattern.getNoteLists();
-            if (pattern.getName() == asset.name && lists.size() == 1 && lists.front().getChannelId() == channel.getId() &&
-                lists.front().getNotes().size() == 1)
-                return pattern;
-        }
-
-        return {};
+        return asset.kind == Asset::Kind::Sound ? Sampler::createState (juce::File (asset.value)) : juce::String();
     }
 
     Pattern createAssetPattern (UiContext& context, const Asset& asset, const Channel& channel, juce::UndoManager* undo)
@@ -90,17 +52,8 @@ namespace
         const size_t count = context.project.getPatterns().size();
         Pattern pattern = context.project.addPattern (asset.name, undo);
         pattern.setColour (juce::Colour (kPatternColours[count % kPatternColours.size()]), undo);
-        NoteList list = pattern.getNoteList (channel.getId(), true, undo);
-        if (asset.kind != Asset::Kind::Sound)
-        {
-            pattern.setLengthTicks (context.getBarTicks(), undo);
-            return pattern;
-        }
-
-        const juce::int64 length = getSoundLength (context, juce::File (asset.value));
-        const juce::int64 bar = context.getBarTicks();
-        list.addNote (0, length, kStepKey, kStepVelocity, undo);
-        pattern.setLengthTicks ((length + bar - 1) / bar * bar, undo);
+        pattern.getNoteList (channel.getId(), true, undo);
+        pattern.setLengthTicks (context.getBarTicks(), undo);
         return pattern;
     }
 } // namespace
@@ -165,6 +118,12 @@ void removeUserFolder (const juce::File& folder)
     saveUserFolders (folders);
 }
 
+juce::int64 getSoundLength (const UiContext& context, const juce::File& file)
+{
+    const juce::int64 ticks = secondsToTicks (getSoundSeconds (file), context.project.getBpm());
+    return ticks > 0 ? ticks : kStepTicks;
+}
+
 Channel addAssetChannel (UiContext& context, const Asset& asset, juce::UndoManager* undo)
 {
     Channel channel = context.project.addChannel (asset.name, getProcessorType (asset), undo);
@@ -199,21 +158,16 @@ void replaceChannelAsset (UiContext& context, Channel channel, const Asset& asse
 
 Clip addAssetClip (UiContext& context, const Asset& asset, int track, juce::int64 start, juce::UndoManager* undo)
 {
-    Pattern pattern = asset.kind == Asset::Kind::Pattern ? context.project.findPattern (asset.value) : Pattern();
-    if (asset.isPlayable())
+    if (asset.kind == Asset::Kind::Sound)
     {
-        Channel channel = asset.kind == Asset::Kind::Sound ? findSoundChannel (context, asset) : Channel();
-        if (!channel.isValid())
-        {
-            channel = addAssetChannel (context, asset, undo);
-            channel.setProcessorState (getProcessorState (asset, false), undo);
-        }
+        const AudioFile file = context.project.addAudioFile (asset.value, undo);
+        return context.project.addClip ("audio", file.getId(), track, start, getSoundLength (context, juce::File (asset.value)), undo);
+    }
 
-        pattern = findSoundPattern (context, asset, channel);
-        if (!pattern.isValid())
-        {
-            pattern = createAssetPattern (context, asset, channel, undo);
-        }
+    Pattern pattern = asset.kind == Asset::Kind::Pattern ? context.project.findPattern (asset.value) : Pattern();
+    if (asset.kind == Asset::Kind::Instrument)
+    {
+        pattern = createAssetPattern (context, asset, addAssetChannel (context, asset, undo), undo);
     }
     if (!pattern.isValid())
         return {};

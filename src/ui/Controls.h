@@ -17,6 +17,7 @@ public:
     ParameterSlider (UiContext& context, const juce::String& editName, SliderStyle style, juce::Range<double> range, double defaultValue);
 
     std::function<void (float, juce::UndoManager*)> onEdit;
+    std::function<void()> onMenu;
 
     void showValue (double value);
     void setHint (const juce::String& newHint) { hint = newHint; }
