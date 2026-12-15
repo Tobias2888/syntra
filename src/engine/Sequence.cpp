@@ -138,7 +138,7 @@ namespace
             }
             const auto key = (juce::uint8) n.key;
             out.push_back ({n.start + shift, info.index, (juce::uint8) (0x90 | ch0), key,
-                            midiByte (juce::jmax (1, juce::roundToInt (n.note.getVelocity() * 127.0f)))});
+                            midiByte (juce::jmax (1, juce::roundToInt (n.note.getVelocity() * 127.0f))), n.end - n.start});
             out.push_back (
                 {n.end + shift, info.index, (juce::uint8) (0x80 | ch0), key, midiByte (juce::roundToInt (n.note.getRelease() * 127.0f))});
         }
@@ -213,10 +213,17 @@ CompiledSequence compileSong (const Project& project, const ChannelPlayMap& chan
         if (it == patterns.end())
             continue;
 
-        // The clip shows the pattern timeline from `offset` for `length` ticks (no looping inside a clip).
-        const auto from = clip.getOffset();
-        const auto to = juce::jmin (from + clip.getLength(), it->second.getLengthTicks());
-        addPatternNotes (seq.events, it->second, channels, swing, from, to, clip.getStart() - from);
+        // The clip shows the pattern timeline from `offset` for `length` ticks; the pattern repeats to fill the clip.
+        const auto patternLength = juce::jmax ((juce::int64) 1, it->second.getLengthTicks());
+        auto patternPos = clip.getOffset() % patternLength;
+        for (juce::int64 inClip = 0, guard = 0; inClip < clip.getLength() && guard < 4096; ++guard)
+        {
+            const auto segment = juce::jmin (patternLength - patternPos, clip.getLength() - inClip);
+            addPatternNotes (seq.events, it->second, channels, swing, patternPos, patternPos + segment,
+                             clip.getStart() + inClip - patternPos);
+            inClip += segment;
+            patternPos = 0;
+        }
     }
 
     const juce::int64 bar = (juce::int64) kPpq * project.getTimeSigNumerator() * 4 / juce::jmax (1, project.getTimeSigDenominator());

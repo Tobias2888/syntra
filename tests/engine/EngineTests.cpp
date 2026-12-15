@@ -35,11 +35,13 @@ TEST_CASE ("Engine plays a model channel and follows model changes", "[engine]")
 
     ch.setMuted (true, nullptr);
     engine.rebuildNow();
+    renderPeak (engine, 512); // gain changes glide over one block
     CHECK (renderPeak (engine, 4096) == 0.0f);
 
     ch.setMuted (false, nullptr);
     project->setMasterVolume (0.0f, nullptr);
     engine.rebuildNow();
+    renderPeak (engine, 512);
     CHECK (renderPeak (engine, 4096) == 0.0f);
 }
 
@@ -421,4 +423,84 @@ TEST_CASE ("Metronome clicks on every beat while playing", "[engine][metronome]"
     out.clear();
     engine.renderOffline (out);
     CHECK (out.getMagnitude (0, 2000, 46000) == 0.0f); // (a click that started at the block boundary may ring for 30 ms)
+}
+
+TEST_CASE ("Mixer changes during playback keep notes sounding (issue #12)", "[engine][sequencer]")
+{
+    registerCoreBuiltins();
+    auto project = Project::createDefault();
+    project->setBpm (120.0, nullptr);
+    auto ch = project->addChannel ("Pad", "builtin:testtone", nullptr);
+    auto pattern = project->getCurrentPattern();
+    pattern.setLengthTicks (3840, nullptr); // 2 s
+    auto list = pattern.getNoteList (ch.getId(), true, nullptr);
+    list.addNote (0, 3800, 57, 1.0f, nullptr); // almost the whole pattern
+
+    Engine engine (project->getState(), project->getUndoManager(), offline());
+    engine.play();
+    renderPeak (engine, 24000); // 0.5 s in, note sounding
+
+    project->getInsert (5).setVolume (0.3f, nullptr); // unrelated fader
+    engine.rebuildNow();
+    CHECK (renderPeak (engine, 4800) > 0.05f);
+    ch.setVolume (0.7f, nullptr); // the channel's own volume
+    engine.rebuildNow();
+    CHECK (renderPeak (engine, 4800) > 0.05f);
+
+    // editing the sounding note away releases it (release 150 ms, so silent after ~0.2 s)
+    list.clear (nullptr);
+    engine.rebuildNow();
+    renderPeak (engine, 12000);
+    CHECK (renderPeak (engine, 4800) == 0.0f);
+}
+
+TEST_CASE ("Pattern clips longer than the pattern repeat it (issue #10)", "[sequence]")
+{
+    auto p = Project::createDefault();
+    auto ch = p->addChannel ("Hat", "builtin:testtone", nullptr);
+    auto pattern = p->getCurrentPattern();
+    pattern.setLengthTicks (960, nullptr); // one beat
+    pattern.getNoteList (ch.getId(), true, nullptr).addNote (0, 240, 42, 1.0f, nullptr);
+    pattern.getNoteList (ch.getId(), true, nullptr).addNote (480, 240, 44, 1.0f, nullptr);
+    auto clip = p->addClip ("pattern", pattern.getId(), 0, 0, 2400, nullptr); // 2.5 beats
+    clip.setOffset (480, nullptr);                                            // starts in the middle of the pattern
+
+    auto seq = compileSong (*p, {{ch.getId(), {0, 0}}}, 0.0f);
+    std::vector<std::pair<juce::int64, int>> ons;
+    for (auto& e : seq.events)
+        if (e.isNoteOn())
+            ons.push_back ({e.tick, e.key});
+    // pattern positions 480 (44), then repeats: 0 (42), 480 (44), 0 (42), 480 (44); the clip ends at 2400
+    REQUIRE (ons.size() == 5);
+    CHECK (ons[0] == std::make_pair ((juce::int64) 0, 44));
+    CHECK (ons[1] == std::make_pair ((juce::int64) 480, 42));
+    CHECK (ons[2] == std::make_pair ((juce::int64) 960, 44));
+    CHECK (ons[3] == std::make_pair ((juce::int64) 1440, 42));
+    CHECK (ons[4] == std::make_pair ((juce::int64) 1920, 44));
+}
+
+TEST_CASE ("Undoing a processorState change restores the live processor (issue #7)", "[engine]")
+{
+    registerCoreBuiltins();
+    auto project = Project::createDefault();
+    auto ch = project->addChannel ("Tone", "builtin:testtone", nullptr);
+    Engine engine (project->getState(), project->getUndoManager(), offline());
+    auto* tone = dynamic_cast<TestToneInstrument*> (engine.getChannelProcessor (ch.getId()));
+    REQUIRE (tone != nullptr);
+    auto gain = [tone] { return tone->getParameterState().getRawParameterValue ("gain")->load(); };
+    const float original = gain();
+
+    // the UI changes the sound: sets the live processor and the model (one undo step)
+    TestToneInstrument other;
+    other.getParameterState().getParameter ("gain")->setValueNotifyingHost (0.9f);
+    auto& um = project->getUndoManager();
+    um.beginNewTransaction ("Load sound");
+    ch.setProcessorState (encodeProcessorState (other), &um);
+    engine.rebuildNow();
+    CHECK (std::abs (gain() - 0.9f) < 1e-3f);
+
+    um.undo();
+    engine.rebuildNow();
+    CHECK (std::abs (gain() - original) < 1e-3f);
+    CHECK (engine.getChannelProcessor (ch.getId()) == tone); // same processor, restored in place
 }

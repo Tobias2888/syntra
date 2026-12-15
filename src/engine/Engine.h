@@ -62,6 +62,7 @@ private:
         juce::String processorType;
         std::shared_ptr<juce::AudioProcessor> processor;
         double preparedRate = 0.0;
+        juce::String appliedState; // processorState the processor was last restored from (or found to match)
     };
 
     void syncPool();

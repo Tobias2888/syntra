@@ -21,6 +21,7 @@ struct SeqEvent
     juce::uint8 status = 0x90;  // full MIDI status byte incl. MIDI channel: note on/off, CC (0xB0), pitch bend (0xE0)
     juce::uint8 key = 60;       // data byte 1 (key, controller number, pitch bend LSB)
     juce::uint8 velocity = 100; // data byte 2 (velocity, release velocity, controller value, pitch bend MSB)
+    juce::int64 length = 0;     // note-ons only: ticks until the matching note-off (identifies the note across edits)
 
     bool isNoteOn() const noexcept { return (status & 0xf0) == 0x90; }
     bool isNoteOff() const noexcept { return (status & 0xf0) == 0x80; }
@@ -54,7 +55,8 @@ inline constexpr juce::int64 kMaxSwingTicks = kPpq / 8;
 /** Compiles one pattern (pattern mode). Notes are cut at the pattern end. */
 CompiledSequence compilePattern (const Pattern&, const ChannelPlayMap&, float swing);
 
-/** Compiles the playlist (song mode): pattern clips on unmuted tracks, cut at clip boundaries.
+/** Compiles the playlist (song mode): pattern clips on unmuted tracks, cut at clip boundaries; a clip longer
+    than its pattern repeats the pattern.
     The length is the end of the last clip rounded up to a whole bar (at least one bar). */
 CompiledSequence compileSong (const Project&, const ChannelPlayMap&, float swing);
 

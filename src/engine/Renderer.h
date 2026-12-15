@@ -24,9 +24,10 @@ struct RenderSnapshot
         std::shared_ptr<juce::AudioProcessor> processor; // keeps the processor alive while in use
         float gainL = 1.0f, gainR = 1.0f;
         bool muted = false;
-        int insertPos = 0;                // position in `inserts`
-        juce::AudioBuffer<float> scratch; // preallocated to maxBlockSize
-        juce::MidiBuffer midi;            // preallocated
+        float rampL = -1.0f, rampR = -1.0f; // gains applied last (audio thread); < 0 = none yet
+        int insertPos = 0;                  // position in `inserts`
+        juce::AudioBuffer<float> scratch;   // preallocated to maxBlockSize
+        juce::MidiBuffer midi;              // preallocated
     };
 
     struct InsertRender
@@ -34,6 +35,7 @@ struct RenderSnapshot
         int index = 0; // model index (meter id); position 0 is always the master
         float gainL = 1.0f, gainR = 1.0f;
         bool muted = false;
+        float rampL = -1.0f, rampR = -1.0f;       // gains applied last (audio thread); < 0 = none yet
         std::vector<std::pair<int, float>> sends; // (target position, gain); empty for the master
         juce::AudioBuffer<float> buffer;          // preallocated to maxBlockSize
     };
@@ -145,6 +147,8 @@ private:
     void releaseActiveNotes (RenderSnapshot& target) noexcept;
     void updateMeter (int insert, const float* l, const float* r, int numSamples) noexcept;
     void handleLiveMidi() noexcept;
+    void carryOverState (const RenderSnapshot& from, RenderSnapshot& to) noexcept;
+    void releaseChangedNotes (const RenderSnapshot& from, RenderSnapshot& to) noexcept;
     void scheduleClicks (double startTick, double endTick, double ticksPerSample, int sampleBase, int numSamples) noexcept;
     void renderClicks (float* const* output, int numOutputChannels, int offset, int numSamples) noexcept;
 
@@ -171,7 +175,8 @@ private:
     std::atomic<int> mode{0};
     std::atomic<juce::int64> loopStart{0}, loopEnd{0};
     std::atomic<bool> outputActive{false};
-    double playPos = 0.0; // ticks, audio thread only
+    double playPos = 0.0;       // ticks, audio thread only
+    float lastMainGain = -1.0f; // audio thread only
 
     // live MIDI input: producers (MIDI threads) serialise with a spin lock, the audio thread pops lock-free
     struct LiveMidi
@@ -201,6 +206,7 @@ private:
         juce::int64 channelHash;
         juce::uint8 key;
         juce::uint8 midiChannel0; // 0..15
+        juce::int64 onTick, length;
     };
     std::array<ActiveNote, kMaxActiveNotes> activeNotes{};
     int numActiveNotes = 0;

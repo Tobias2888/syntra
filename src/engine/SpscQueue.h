@@ -34,6 +34,7 @@ public:
     }
 
     int getNumReady() const noexcept { return fifo.getNumReady(); }
+    bool hasSpace() const noexcept { return fifo.getFreeSpace() > 0; }
 
 private:
     juce::AbstractFifo fifo{Capacity};

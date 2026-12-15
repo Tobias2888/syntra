@@ -281,7 +281,24 @@ void Engine::syncPool()
             {
                 restoreProcessorState (*created, ch.getProcessorState());
                 entry.processor = std::shared_ptr<juce::AudioProcessor> (created.release());
+                entry.appliedState = ch.getProcessorState();
             }
+        }
+        else if (const auto state = ch.getProcessorState(); state != entry.appliedState)
+        {
+            // The model's state changed (undo/redo, preset load, file load...). Restore it, unless it is just
+            // the processor's own current state written back by storeProcessorStates() before a save/render.
+            if (state.isEmpty())
+            {
+                // no saved state means "defaults": take them from a fresh instance of the same type
+                if (auto fresh = createProcessorForType (entry.processorType))
+                    restoreProcessorState (*entry.processor, encodeProcessorState (*fresh));
+            }
+            else if (state != encodeProcessorState (*entry.processor))
+            {
+                restoreProcessorState (*entry.processor, state);
+            }
+            entry.appliedState = state;
         }
 
         if (entry.processor != nullptr && entry.preparedRate != rate)
