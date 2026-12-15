@@ -60,6 +60,13 @@ CompiledSequence compilePattern (const Pattern&, const ChannelPlayMap&, float sw
     The length is the end of the last clip rounded up to a whole bar (at least one bar). */
 CompiledSequence compileSong (const Project&, const ChannelPlayMap&, float swing);
 
+inline constexpr double kAutomationMinBpm = 20.0, kAutomationMaxBpm = 300.0;
+
+inline double automationToBpm (float value) noexcept
+{
+    return kAutomationMinBpm + (double) value * (kAutomationMaxBpm - kAutomationMinBpm);
+}
+
 /** One piece of an automation curve on the song timeline. */
 struct AutomationSegment
 {

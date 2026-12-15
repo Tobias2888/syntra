@@ -12,6 +12,7 @@ namespace syntra
 class Engine final : public EngineFacade,
                      private juce::AudioIODeviceCallback,
                      private juce::MidiInputCallback,
+                     private juce::ChangeListener,
                      private juce::ValueTree::Listener,
                      private juce::AsyncUpdater,
                      private juce::Timer
@@ -69,6 +70,8 @@ private:
     void syncEntry (PoolEntry&, const juce::String& processorType, const juce::String& state, double rate);
     std::unique_ptr<RenderSnapshot> buildSnapshot();
     void buildMixer (const Project&, RenderSnapshot&);
+    void buildAudioClips (const Project&, const std::map<int, int>& insertPos, RenderSnapshot&);
+    void changeListenerCallback (juce::ChangeBroadcaster*) override { triggerAsyncUpdate(); }
     void buildAutomations (const Project&, const ChannelPlayMap&, const std::map<int, int>& insertPos, RenderSnapshot&);
 
     // AudioIODeviceCallback
@@ -103,6 +106,7 @@ private:
     juce::UndoManager& undoManager;
     EngineOptions options;
 
+    juce::SharedResourcePointer<AudioSources> audioSources;
     juce::AudioDeviceManager deviceManager;
     Renderer renderer;
     // ---- recording knob movements into automation (message thread) ----

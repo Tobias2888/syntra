@@ -7,6 +7,8 @@ add_library(syntra-core STATIC
     engine/TestToneInstrument.cpp
     engine/Renderer.cpp
     engine/Sequence.cpp
+    engine/AudioSources.cpp
+    engine/AudioClips.cpp
     engine/Engine.cpp
     engine/FakeEngine.cpp
     hosting/PluginManager.cpp
@@ -24,7 +26,7 @@ add_library(syntra-core STATIC
     mcp/McpServer.cpp
     mcp/CoreTools.cpp)
 target_include_directories(syntra-core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(syntra-core PUBLIC syntra-juce PRIVATE syntra-httplib syntra-clap syntra-warnings)
+target_link_libraries(syntra-core PUBLIC syntra-juce PRIVATE syntra-httplib syntra-clap syntra-stretch syntra-warnings)
 target_compile_definitions(syntra-core PUBLIC SYNTRA_VERSION="${PROJECT_VERSION}")
 
 # ---- syntra-instruments: built-in instruments and MIDI FX (Session B) ------------------------

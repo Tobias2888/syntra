@@ -2,6 +2,7 @@
 // Internal to Session A. The audio-thread side of the engine, independent of any audio device,
 // so it can be driven by a device callback, the CLI renderer or tests.
 
+#include "engine/AudioClips.h"
 #include "engine/BuiltinProcessor.h"
 #include "engine/EngineFacade.h"
 #include "engine/Sequence.h"
@@ -23,6 +24,7 @@ struct RenderSnapshot
         juce::int64 idHash = 0;
         std::shared_ptr<juce::AudioProcessor> processor; // keeps the processor alive while in use
         bool thirdParty = false;                         // hosted plugin: not checked by RTSan
+        bool startsInsideNotes = false;
         float gainL = 1.0f, gainR = 1.0f;
         bool muted = false;
         float rampL = -1.0f, rampR = -1.0f; // gains applied last (audio thread); < 0 = none yet
@@ -85,6 +87,8 @@ struct RenderSnapshot
         AutomationLane lane;
     };
     std::vector<AutomationRender> automations; // song mode only
+    std::vector<AudioClipRender> audioClips;
+    SongTime songTime;
     int beatsPerBar = 4;
     juce::int64 beatTicks = kPpq; // length of one beat (depends on the time signature denominator)
 };
@@ -138,7 +142,6 @@ struct PreviewBuffer
 /** Automation is applied every this many samples. */
 inline constexpr int kAutomationBlockSize = 32;
 /** Tempo automation maps 0..1 to this BPM range. */
-inline constexpr double kAutomationMinBpm = 20.0, kAutomationMaxBpm = 300.0;
 
 class Renderer
 {
@@ -191,6 +194,8 @@ private:
     void swapInPendingSnapshot() noexcept;
     void processChunk (float* const* output, int numOutputChannels, int offset, int numSamples) noexcept;
     void scheduleSequence (int numSamples) noexcept;
+    void addSongPiece (double startTick, int sample, int numSamples) noexcept;
+    void renderAudioClips (double ticksPerSample) noexcept;
     void emitEvents (const CompiledSequence&, juce::int64 fromTick, juce::int64 toTick, bool includeTo, double startTick,
                      double ticksPerSample, int sampleBase, int numSamples) noexcept;
     void handleCommand (const EngineCommand&) noexcept;
@@ -199,6 +204,7 @@ private:
     void updateMeter (int insert, const float* l, const float* r, int numSamples) noexcept;
     void handleLiveMidi() noexcept;
     void carryOverState (const RenderSnapshot& from, RenderSnapshot& to) noexcept;
+    void continueAt (RenderSnapshot::ChannelRender& channel, const SeqEvent& event, double bpm) noexcept;
     const SeqEvent* findReplacement (const RenderSnapshot& from, const RenderSnapshot& to, int oldChannel, int newChannel,
                                      int replaced) const noexcept;
     bool isSequenceNoteDown (juce::int64 channelHash, int key, int midiChannel0, int ignored = -1) const noexcept;
@@ -257,6 +263,17 @@ private:
     };
     std::array<Click, 16> clicks{};
     int numClicks = 0;
+
+    struct SongPiece
+    {
+        double startTick = 0.0;
+        int sample = 0;
+        int numSamples = 0;
+        bool jumped = false;
+    };
+    std::array<SongPiece, 16> songPieces{};
+    int numSongPieces = 0;
+    double nextPieceTick = -1.0;
     int clickRemaining = 0, clickLength = 0;
     double clickPhase = 0.0, clickInc = 0.0;
 

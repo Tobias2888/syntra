@@ -177,6 +177,31 @@ namespace
             addNoteList (out, list, it->second, swing, from, to, shift);
         }
     }
+
+    void addScaledClip (std::vector<SeqEvent>& out, const Pattern& pattern, const ChannelPlayMap& channels, float swing, const Clip& clip,
+                        double speed)
+    {
+        std::vector<SeqEvent> events;
+        const juce::int64 patternLength = juce::jmax ((juce::int64) 1, pattern.getLengthTicks());
+        const juce::int64 length = juce::jmax ((juce::int64) 1, (juce::int64) std::llround ((double) clip.getLength() * speed));
+        juce::int64 position = (juce::int64) std::llround ((double) clip.getOffset() * speed) % patternLength;
+        for (juce::int64 done = 0, guard = 0; done < length && guard < 4096; ++guard)
+        {
+            const juce::int64 segment = juce::jmin (patternLength - position, length - done);
+            addPatternNotes (events, pattern, channels, swing, position, position + segment, done - position);
+            done += segment;
+            position = 0;
+        }
+
+        const auto scale = [speed] (juce::int64 tick) { return (juce::int64) std::llround ((double) tick / speed); };
+        for (SeqEvent event : events)
+        {
+            const juce::int64 tick = event.tick;
+            event.tick = clip.getStart() + juce::jmin (scale (tick), clip.getLength());
+            event.length = event.length > 0 ? juce::jmax ((juce::int64) 1, scale (tick + event.length) - scale (tick)) : 0;
+            out.push_back (event);
+        }
+    }
 } // namespace
 
 CompiledSequence compilePattern (const Pattern& pattern, const ChannelPlayMap& channels, float swing)
@@ -215,6 +240,12 @@ CompiledSequence compileSong (const Project& project, const ChannelPlayMap& chan
 
         // The clip shows the pattern timeline from `offset` for `length` ticks; the pattern repeats to fill the clip.
         const auto patternLength = juce::jmax ((juce::int64) 1, it->second.getLengthTicks());
+        const double speed = clip.getSpeed();
+        if (std::abs (speed - 1.0) > 1.0e-6)
+        {
+            addScaledClip (seq.events, it->second, channels, swing, clip, speed);
+            continue;
+        }
         auto patternPos = clip.getOffset() % patternLength;
         for (juce::int64 inClip = 0, guard = 0; inClip < clip.getLength() && guard < 4096; ++guard)
         {

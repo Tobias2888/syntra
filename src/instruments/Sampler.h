@@ -23,6 +23,7 @@ public:
     void releaseResources() override {}
     void processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi) SYNTRA_NONBLOCKING override;
     using BuiltinProcessor::processBlock;
+    bool canStartInsideNote() const noexcept override { return true; }
 
 protected:
     void saveExtraState (juce::ValueTree& extra) override;
@@ -60,6 +61,8 @@ private:
         float velocity = 0.0f;
         float level = 0.0f;
         float releaseStep = 0.0f;
+        float fade = 1.0f;
+        float fadeStep = 0.0f;
         juce::uint32 age = 0;
     };
 
@@ -83,6 +86,9 @@ private:
     void handleMidi (const juce::MidiMessage& message, const Sample& sample, const Settings& settings) noexcept;
     void handleExpression (const juce::MidiMessage& message) noexcept;
     void startVoice (int key, int channel, float velocity, const Sample& sample, const Settings& settings) noexcept;
+    double getIncrement (int key, const Sample& sample, const Settings& settings) const noexcept;
+    void continueVoice (int key, int channel, const Sample& sample, const Settings& settings) noexcept;
+    void skipAhead (Voice& voice, double seconds, const Settings& settings) const noexcept;
     void releaseVoice (Voice& voice, float samples) const noexcept;
     void renderVoice (Voice& voice, const Sample& sample, const Settings& settings, juce::AudioBuffer<float>& buffer, int start,
                       int numSamples) noexcept;
@@ -96,6 +102,8 @@ private:
     std::array<Voice, kNumVoices> voices{};
     std::array<double, kNumChannels> channelBend{};
     std::array<float, kNumChannels> channelPan{};
+    std::array<int, 3> elapsedParts{};
+    int continuedKey = -1;
     double sampleRate = 48000.0;
     juce::uint32 voiceCounter = 0;
 };

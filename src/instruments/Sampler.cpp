@@ -203,9 +203,25 @@ void Sampler::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& 
 
 void Sampler::handleMidi (const juce::MidiMessage& message, const Sample& sample, const Settings& settings) noexcept
 {
+    if (message.isNoteOn() && continuedKey >= 0)
+    {
+        continueVoice (message.getNoteNumber(), message.getChannel(), sample, settings);
+        return;
+    }
     if (message.isNoteOn())
     {
         startVoice (message.getNoteNumber(), message.getChannel(), message.getFloatVelocity(), sample, settings);
+        return;
+    }
+    const int elapsedPart = message.isController() ? message.getControllerNumber() - kNoteElapsedController : -1;
+    if (juce::isPositiveAndBelow (elapsedPart, static_cast<int> (elapsedParts.size())))
+    {
+        elapsedParts[static_cast<size_t> (elapsedPart)] = message.getControllerValue();
+        return;
+    }
+    if (message.isControllerOfType (kNoteContinuesController))
+    {
+        continuedKey = message.getControllerValue();
         return;
     }
     if (message.isPitchWheel() || message.isControllerOfType (10))
@@ -266,8 +282,6 @@ void Sampler::startVoice (int key, int channel, float velocity, const Sample& sa
         }
     }
 
-    const float semitones = static_cast<float> (key - kRootKey) + parameterValue (pitchIndex);
-    const double increment = std::exp2 (static_cast<double> (semitones) / 12.0) * sample.sampleRate / sampleRate;
     *target = {};
     target->stage = Stage::Attack;
     target->key = key;
@@ -276,9 +290,67 @@ void Sampler::startVoice (int key, int channel, float velocity, const Sample& sa
     target->bend = channelBend[static_cast<size_t> (channel)];
     target->pan = channelPan[static_cast<size_t> (channel)];
     target->position = settings.reverse ? settings.end - 1.0 : settings.start;
-    target->increment = settings.reverse ? -increment : increment;
+    target->increment = getIncrement (key, sample, settings);
     target->velocity = velocity;
     target->age = ++voiceCounter;
+
+    const std::array<int, 3> parts = std::exchange (elapsedParts, {});
+    const int elapsedMs = parts[0] + (parts[1] << 7) + (parts[2] << 14);
+    if (elapsedMs > 0)
+    {
+        skipAhead (*target, elapsedMs * 0.001, settings);
+    }
+}
+
+double Sampler::getIncrement (int key, const Sample& sample, const Settings& settings) const noexcept
+{
+    const float semitones = static_cast<float> (key - kRootKey) + parameterValue (pitchIndex);
+    const double increment = std::exp2 (static_cast<double> (semitones) / 12.0) * sample.sampleRate / sampleRate;
+    return settings.reverse ? -increment : increment;
+}
+
+void Sampler::continueVoice (int key, int channel, const Sample& sample, const Settings& settings) noexcept
+{
+    const int oldKey = std::exchange (continuedKey, -1);
+    for (Voice& voice : voices)
+    {
+        if (voice.stage != Stage::Off && voice.held && voice.key == oldKey && voice.channel == channel)
+        {
+            voice.key = key;
+            voice.increment = getIncrement (key, sample, settings);
+        }
+    }
+}
+
+void Sampler::skipAhead (Voice& voice, double seconds, const Settings& settings) const noexcept
+{
+    const double elapsed = seconds * sampleRate;
+    voice.position += voice.increment * voice.bend * elapsed;
+    const bool isOutside = voice.position >= settings.end || voice.position < settings.start;
+    if (isOutside && !settings.loop)
+    {
+        voice.stage = Stage::Off;
+        return;
+    }
+    if (isOutside)
+    {
+        const double region = settings.end - settings.start;
+        voice.position = settings.start + std::fmod (std::fmod (voice.position - settings.start, region) + region, region);
+    }
+
+    const double attackSamples = 1.0 / settings.attackStep;
+    if (elapsed < attackSamples)
+    {
+        voice.level = static_cast<float> (elapsed) * settings.attackStep;
+    }
+    else
+    {
+        const float decayed = static_cast<float> (elapsed - attackSamples) * settings.decayStep;
+        voice.stage = decayed >= 1.0f ? Stage::Sustain : Stage::Decay;
+        voice.level = 1.0f - juce::jmin (1.0f, decayed) * (1.0f - settings.sustain);
+    }
+    voice.fade = 0.0f;
+    voice.fadeStep = 1.0f / (kFastReleaseSeconds * static_cast<float> (sampleRate));
 }
 
 void Sampler::releaseVoice (Voice& voice, float numSamples) const noexcept
@@ -348,7 +420,8 @@ void Sampler::renderVoice (Voice& voice, const Sample& sample, const Settings& s
             voice.position = settings.start + (offset < 0.0 ? offset + region : offset);
         }
 
-        const float gain = advanceEnvelope (voice, settings) * voice.velocity * settings.gain;
+        voice.fade = juce::jmin (1.0f, voice.fade + voice.fadeStep);
+        const float gain = advanceEnvelope (voice, settings) * voice.velocity * settings.gain * voice.fade;
         for (int channel = 0; channel < buffer.getNumChannels(); ++channel)
         {
             const int source = juce::jmin (channel, sample.audio.getNumChannels() - 1);

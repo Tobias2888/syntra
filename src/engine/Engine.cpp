@@ -12,6 +12,7 @@ namespace syntra
 Engine::Engine (juce::ValueTree p, juce::UndoManager& um, EngineOptions opts) : project (std::move (p)), undoManager (um), options (opts)
 {
     project.addListener (this);
+    audioSources->addChangeListener (this);
 
     if (options.openAudioDevice)
     {
@@ -40,6 +41,7 @@ Engine::Engine (juce::ValueTree p, juce::UndoManager& um, EngineOptions opts) : 
 Engine::~Engine()
 {
     stopTimer();
+    audioSources->removeChangeListener (this);
     cancelPendingUpdate();
     project.removeListener (this);
     if (options.openAudioDevice)
@@ -440,7 +442,9 @@ std::unique_ptr<RenderSnapshot> Engine::buildSnapshot()
         RenderSnapshot::ChannelRender r;
         r.idHash = ch.getId().hashCode64();
         r.processor = it->second.processor;
-        r.thirdParty = dynamic_cast<BuiltinProcessor*> (r.processor.get()) == nullptr;
+        const BuiltinProcessor* builtin = dynamic_cast<const BuiltinProcessor*> (r.processor.get());
+        r.thirdParty = builtin == nullptr;
+        r.startsInsideNotes = builtin != nullptr && builtin->canStartInsideNote();
         const float gain = faderToGain (ch.getVolume());
         const float pan = ch.getPan();
         r.gainL = gain * juce::jmin (1.0f, 1.0f - pan);
@@ -461,7 +465,23 @@ std::unique_ptr<RenderSnapshot> Engine::buildSnapshot()
     snap->patternSequence = compilePattern (view.getCurrentPattern(), playMap, view.getSwing());
     snap->songSequence = compileSong (view, playMap, view.getSwing());
     buildAutomations (view, playMap, insertPosForIndex, *snap);
+    buildAudioClips (view, insertPosForIndex, *snap);
     return snap;
+}
+
+void Engine::buildAudioClips (const Project& view, const std::map<int, int>& insertPos, RenderSnapshot& snap)
+{
+    const AutomationLane* tempo = nullptr;
+    for (const RenderSnapshot::AutomationRender& automation : snap.automations)
+    {
+        if (automation.kind == RenderSnapshot::AutomationRender::Kind::Tempo)
+        {
+            tempo = &automation.lane;
+        }
+    }
+
+    snap.songTime = SongTime::create (snap.bpm, tempo, snap.songSequence.length);
+    snap.audioClips = compileAudioClips (view, insertPos, snap.songTime, *audioSources, snap.sampleRate, !options.openAudioDevice);
 }
 
 void Engine::buildAutomations (const Project& view, const ChannelPlayMap& channels, const std::map<int, int>& insertPos,
