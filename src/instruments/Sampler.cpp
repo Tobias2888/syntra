@@ -146,24 +146,24 @@ void Sampler::loadExtraState (const juce::ValueTree& extra)
     loadFile (juce::File::isAbsolutePath (path) ? juce::File (path) : juce::File());
 }
 
-float Sampler::getParameter (size_t index) const noexcept { return parameters[index]->load (std::memory_order_relaxed); }
+float Sampler::parameterValue (size_t index) const noexcept { return parameters[index]->load (std::memory_order_relaxed); }
 
 Sampler::Settings Sampler::readSettings (const Sample& sample) const noexcept
 {
     const float samplesPerMs = static_cast<float> (sampleRate * 0.001);
     const double length = sample.audio.getNumSamples();
-    const double start = std::floor (static_cast<double> (getParameter (startIndex)) * (length - 1.0));
-    const double end = std::floor (static_cast<double> (getParameter (endIndex)) * length);
-    return {getParameter (gainIndex),
-            1.0f / juce::jmax (1.0f, getParameter (attackIndex) * samplesPerMs),
-            1.0f / juce::jmax (1.0f, getParameter (decayIndex) * samplesPerMs),
-            getParameter (sustainIndex),
-            juce::jmax (1.0f, getParameter (releaseIndex) * samplesPerMs),
+    const double start = std::floor (static_cast<double> (parameterValue (startIndex)) * (length - 1.0));
+    const double end = std::floor (static_cast<double> (parameterValue (endIndex)) * length);
+    return {parameterValue (gainIndex),
+            1.0f / juce::jmax (1.0f, parameterValue (attackIndex) * samplesPerMs),
+            1.0f / juce::jmax (1.0f, parameterValue (decayIndex) * samplesPerMs),
+            parameterValue (sustainIndex),
+            juce::jmax (1.0f, parameterValue (releaseIndex) * samplesPerMs),
             start,
             juce::jmin (length, juce::jmax (start + 1.0, end)),
-            getParameter (oneShotIndex) > 0.5f,
-            getParameter (loopIndex) > 0.5f,
-            getParameter (reverseIndex) > 0.5f};
+            parameterValue (oneShotIndex) > 0.5f,
+            parameterValue (loopIndex) > 0.5f,
+            parameterValue (reverseIndex) > 0.5f};
 }
 
 void Sampler::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
@@ -265,7 +265,7 @@ void Sampler::startVoice (int key, int channel, float velocity, const Sample& sa
         }
     }
 
-    const float semitones = static_cast<float> (key - kRootKey) + getParameter (pitchIndex);
+    const float semitones = static_cast<float> (key - kRootKey) + parameterValue (pitchIndex);
     const double increment = std::exp2 (static_cast<double> (semitones) / 12.0) * sample.sampleRate / sampleRate;
     *target = {};
     target->stage = Stage::Attack;
