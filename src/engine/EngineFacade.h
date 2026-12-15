@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <vector>
 
 namespace syntra
 {
@@ -27,6 +28,12 @@ struct TransportState
     PlayMode mode = PlayMode::Pattern;
     int64_t loopStart = 0;
     int64_t loopEnd = 0; // loopEnd <= loopStart means "no loop region"
+};
+
+struct ProcessorLoad
+{
+    juce::String target;
+    float load = 0.0f;
 };
 
 struct MeterReading
@@ -60,7 +67,11 @@ public:
 
     // ---- metering
     virtual MeterReading getInsertMeter (int insert) const = 0;
-    virtual float getCpuLoad() const = 0; // 0..1
+    virtual float getCpuLoad() const = 0;
+    /** Share of real time each processor needed recently (0.25 = a quarter of the audio time), averaged since the
+        previous call (call it from a UI timer, a few times per second). Targets: "channel:<id>", "insert:<n>/slot:<k>".
+        Message thread. */
+    virtual std::vector<ProcessorLoad> getProcessorLoads() { return {}; } // 0..1
 
     // ---- processors (for showing editors). Returned pointers stay valid until the channel/slot
     //      is removed from the model or its processorType changes.
