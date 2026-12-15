@@ -595,3 +595,27 @@ TEST_CASE ("Volume and fades of a pattern clip change the sound of its instrumen
         CHECK (isNear (song.getLast (1.5), level, level * 0.02));
     }
 }
+
+TEST_CASE ("Levels of pattern clips are compiled for the channels they play", "[sequence][audioclips]")
+{
+    const std::unique_ptr<Project> project = Project::createDefault();
+    const Channel played = project->addChannel ("Played", "builtin:testtone", nullptr);
+    const Channel silent = project->addChannel ("Silent", "builtin:testtone", nullptr);
+    Pattern pattern = project->getCurrentPattern();
+    pattern.getNoteList (played.getId(), true, nullptr).addNote (0, kPpq, 60, 1.0f, nullptr);
+    Clip clip = project->addClip ("pattern", pattern.getId(), 0, kPpq, kPpq * 4, nullptr);
+    const ChannelPlayMap channels{{played.getId(), {0, 0}}, {silent.getId(), {1, 0}}};
+    CHECK (compileClipLevels (*project, channels).empty());
+
+    clip.setFadeIn (kPpq * 2, nullptr);
+    const std::map<int, std::vector<ClipLevel>> levels = compileClipLevels (*project, channels);
+    REQUIRE (levels.size() == 1);
+    REQUIRE (levels.at (0).size() == 1);
+    const ClipLevel level = levels.at (0).front();
+    CHECK_FALSE (level.isActive (0.0));
+    CHECK (isNear (level.levelAt (kPpq * 2.0), 0.5, 1.0e-6));
+    CHECK (isNear (level.levelAt (kPpq * 4.0), 1.0, 1.0e-6));
+
+    clip.setMuted (true, nullptr);
+    CHECK (compileClipLevels (*project, channels).empty());
+}
