@@ -2,6 +2,7 @@
 // Internal to Session A. Turns patterns and the playlist into flat, sorted event lists that the
 // audio thread can play without touching the model. Built on the message thread.
 
+#include "engine/NoteStretch.h"
 #include "model/Model.h"
 
 #include <map>
@@ -22,6 +23,7 @@ struct SeqEvent
     juce::uint8 key = 60;       // data byte 1 (key, controller number, pitch bend LSB)
     juce::uint8 velocity = 100; // data byte 2 (velocity, release velocity, controller value, pitch bend MSB)
     juce::int64 length = 0;     // note-ons only: ticks until the matching note-off (identifies the note across edits)
+    NoteStretch stretch;
 
     bool isNoteOn() const noexcept { return (status & 0xf0) == 0x90; }
     bool isNoteOff() const noexcept { return (status & 0xf0) == 0x80; }
@@ -46,6 +48,7 @@ struct ChannelPlayInfo
 {
     int index = -1;
     int transpose = 0; // semitones (channel pitch)
+    bool playsRecordings = false;
 };
 using ChannelPlayMap = std::map<juce::String, ChannelPlayInfo>;
 
@@ -59,6 +62,13 @@ CompiledSequence compilePattern (const Pattern&, const ChannelPlayMap&, float sw
     than its pattern repeats the pattern.
     The length is the end of the last clip rounded up to a whole bar (at least one bar). */
 CompiledSequence compileSong (const Project&, const ChannelPlayMap&, float swing);
+
+inline constexpr double kAutomationMinBpm = 20.0, kAutomationMaxBpm = 300.0;
+
+inline double automationToBpm (float value) noexcept
+{
+    return kAutomationMinBpm + (double) value * (kAutomationMaxBpm - kAutomationMinBpm);
+}
 
 /** One piece of an automation curve on the song timeline. */
 struct AutomationSegment
@@ -81,6 +91,20 @@ struct AutomationLane
 
 /** Builds a lane from an automation's points and the playlist clips that use it (kind "automation"). */
 AutomationLane compileAutomation (const Automation&, const std::vector<Clip>& clips);
+
+struct ClipLevel
+{
+    juce::int64 start = 0;
+    juce::int64 end = 0;
+    juce::int64 fadeIn = 0;
+    juce::int64 fadeOut = 0;
+    float gain = 1.0f;
+
+    bool isActive (double tick) const noexcept { return tick >= (double) start && tick < (double) end; }
+    float levelAt (double tick) const noexcept;
+};
+
+std::map<int, std::vector<ClipLevel>> compileClipLevels (const Project& project, const ChannelPlayMap& channels);
 
 /** Applies swing to a tick position. */
 juce::int64 applySwing (juce::int64 tick, float swing) noexcept;

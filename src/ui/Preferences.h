@@ -3,6 +3,7 @@
 #include "ui/Localisation.h"
 #include "ui/Recording.h"
 #include "ui/ScrollOptions.h"
+#include "ui/StretchOptions.h"
 #include "ui/TimeGrid.h"
 
 #include <juce_data_structures/juce_data_structures.h>
@@ -25,6 +26,9 @@ struct Preferences
     ScrollOptions scrolling;
     int scalePercent = 100;
     bool spacePauses = false;
+    bool matchesTempo = true;
+    StretchOptions stretching;
+    int velocityHeight = 72;
     juce::File projectFolder = getDefaultProjectFolder();
     RecordingOptions recording;
 

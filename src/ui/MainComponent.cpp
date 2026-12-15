@@ -325,6 +325,11 @@ bool MainComponent::handleShortcut (const juce::KeyPress& key)
         static_cast<PianoRoll*> (workspace.getContent (PanelId::PianoRoll))->toggleSlideMode();
         return true;
     }
+    if (mods.isShiftDown() && !mods.isCommandDown() && !mods.isAltDown() && isLetter (key, 'M'))
+    {
+        static_cast<PlaylistView*> (workspace.getContent (PanelId::Playlist))->toggleStretch();
+        return true;
+    }
     const bool isPlus = key.isKeyCode (juce::KeyPress::numberPadAdd) || key.getTextCharacter() == '+';
     const bool isMinus = key.isKeyCode (juce::KeyPress::numberPadSubtract) || key.getTextCharacter() == '-';
     if ((isPlus || isMinus) && !mods.isCommandDown() && !mods.isAltDown())
@@ -568,6 +573,19 @@ void MainComponent::setPreferences (const Preferences& newPreferences)
     preferences = newPreferences;
     context.followMode = preferences.followMode;
     context.scrolling = preferences.scrolling;
+    context.matchesTempo = preferences.matchesTempo;
+    context.stretching = preferences.stretching;
+    context.velocityHeight = preferences.velocityHeight;
+    context.optionsChanged = [this]
+    {
+        Preferences changed = preferences;
+        changed.matchesTempo = context.matchesTempo;
+        changed.stretching = context.stretching;
+        changed.velocityHeight = context.velocityHeight;
+        setPreferences (changed);
+        juce::NullCheckedInvocation::invoke (onPreferencesChanged, changed);
+    };
+    static_cast<BrowserPanel*> (workspace.getContent (PanelId::Browser))->showTempoMatching();
     context.recording.setOptions (preferences.recording);
     toolbar.setSpacePauses (preferences.spacePauses);
     if (std::exchange (context.playsSelectedPanel, preferences.playsSelectedPanel) != preferences.playsSelectedPanel)
@@ -585,8 +603,11 @@ void MainComponent::showSettings()
     }
 
     std::unique_ptr<SettingsView> view = std::make_unique<SettingsView> (context.engine.getDeviceManager(), preferences);
-    view->onChanged = [this] (const Preferences& changed)
+    view->onChanged = [this] (Preferences changed)
     {
+        changed.matchesTempo = preferences.matchesTempo;
+        changed.stretching = preferences.stretching;
+        changed.velocityHeight = preferences.velocityHeight;
         setPreferences (changed);
         juce::NullCheckedInvocation::invoke (onPreferencesChanged, changed);
     };

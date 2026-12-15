@@ -72,6 +72,11 @@ void ParameterSlider::mouseDown (const juce::MouseEvent& event)
     }
     if (dragging || !isEnabled())
         return;
+    if (onMenu != nullptr)
+    {
+        onMenu();
+        return;
+    }
 
     setValue (initialValue, juce::sendNotificationSync);
 }

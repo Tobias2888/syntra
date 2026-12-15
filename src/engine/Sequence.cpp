@@ -1,7 +1,10 @@
 #include "engine/Sequence.h"
 
+#include <juce_audio_basics/juce_audio_basics.h>
+
 #include <algorithm>
 #include <array>
+#include <set>
 
 namespace syntra
 {
@@ -177,6 +180,52 @@ namespace
             addNoteList (out, list, it->second, swing, from, to, shift);
         }
     }
+
+    void addScaledClip (std::vector<SeqEvent>& out, const Pattern& pattern, const ChannelPlayMap& channels, float swing, const Clip& clip,
+                        double speed)
+    {
+        std::vector<SeqEvent> events;
+        const juce::int64 patternLength = juce::jmax ((juce::int64) 1, pattern.getLengthTicks());
+        const juce::int64 length = juce::jmax ((juce::int64) 1, (juce::int64) std::llround ((double) clip.getLength() * speed));
+        juce::int64 position = (juce::int64) std::llround ((double) clip.getOffset() * speed) % patternLength;
+        for (juce::int64 done = 0, guard = 0; done < length && guard < 4096; ++guard)
+        {
+            const juce::int64 segment = juce::jmin (patternLength - position, length - done);
+            addPatternNotes (events, pattern, channels, swing, position, position + segment, done - position);
+            done += segment;
+            position = 0;
+        }
+
+        const juce::String mode = clip.getStretchMode();
+        const int pitch = mode == "none" || mode == "resample" ? 0 : juce::jlimit (-48, 48, juce::roundToInt (clip.getPitchSemis()));
+        const bool movesNotesOnly = mode == "notes";
+        const NoteStretch stretch{(float) speed, NoteStretch::getMode (mode), (juce::int8) pitch};
+        std::set<int> recordings;
+        for (const ChannelPlayMap::value_type& channel : channels)
+        {
+            if (channel.second.playsRecordings && !movesNotesOnly)
+            {
+                recordings.insert (channel.second.index);
+            }
+        }
+
+        const auto scale = [speed] (juce::int64 tick) { return (juce::int64) std::llround ((double) tick / speed); };
+        for (SeqEvent event : events)
+        {
+            const juce::int64 tick = event.tick;
+            if (recordings.count (event.channel) > 0)
+            {
+                event.stretch = stretch;
+            }
+            else if (event.isNoteOn() || event.isNoteOff())
+            {
+                event.key = midiByte (event.key + pitch);
+            }
+            event.tick = clip.getStart() + juce::jmin (scale (tick), clip.getLength());
+            event.length = event.length > 0 ? juce::jmax ((juce::int64) 1, scale (tick + event.length) - scale (tick)) : 0;
+            out.push_back (event);
+        }
+    }
 } // namespace
 
 CompiledSequence compilePattern (const Pattern& pattern, const ChannelPlayMap& channels, float swing)
@@ -215,6 +264,13 @@ CompiledSequence compileSong (const Project& project, const ChannelPlayMap& chan
 
         // The clip shows the pattern timeline from `offset` for `length` ticks; the pattern repeats to fill the clip.
         const auto patternLength = juce::jmax ((juce::int64) 1, it->second.getLengthTicks());
+        const double speed = clip.getSpeed();
+        const bool transposes = NoteStretch::getMode (clip.getStretchMode()) > 0 || clip.getStretchMode() == "notes";
+        if (std::abs (speed - 1.0) > 1.0e-6 || (transposes && juce::roundToInt (clip.getPitchSemis()) != 0))
+        {
+            addScaledClip (seq.events, it->second, channels, swing, clip, speed);
+            continue;
+        }
         auto patternPos = clip.getOffset() % patternLength;
         for (juce::int64 inClip = 0, guard = 0; inClip < clip.getLength() && guard < 4096; ++guard)
         {
@@ -231,6 +287,64 @@ CompiledSequence compileSong (const Project& project, const ChannelPlayMap& chan
     sortEvents (seq.events);
     return seq;
 }
+
+float ClipLevel::levelAt (double tick) const noexcept
+{
+    float level = gain;
+    if (fadeIn > 0)
+    {
+        level *= juce::jlimit (0.0f, 1.0f, (float) ((tick - (double) start) / (double) fadeIn));
+    }
+    if (fadeOut > 0)
+    {
+        level *= juce::jlimit (0.0f, 1.0f, (float) (((double) end - tick) / (double) fadeOut));
+    }
+    return level;
+}
+
+std::map<int, std::vector<ClipLevel>> compileClipLevels (const Project& project, const ChannelPlayMap& channels)
+{
+    std::map<int, bool> mutedTracks;
+    for (const Track& track : project.getTracks())
+    {
+        mutedTracks[track.getIndex()] = track.isMuted();
+    }
+
+    std::map<int, std::vector<ClipLevel>> levels;
+    std::set<int> changed;
+    for (const Clip& clip : project.getClips())
+    {
+        if (clip.getKind() != "pattern" || clip.isMuted() || mutedTracks[clip.getTrack()])
+            continue;
+
+        const ClipLevel level{clip.getStart(), clip.getStart() + clip.getLength(), clip.getFadeIn(), clip.getFadeOut(),
+                              juce::Decibels::decibelsToGain (clip.getGainDb())};
+        const bool isChanged = level.fadeIn > 0 || level.fadeOut > 0 || std::abs (level.gain - 1.0f) > 1.0e-5f;
+        const Pattern pattern = project.findPattern (clip.getRefId());
+        if (!pattern.isValid())
+            continue;
+
+        for (const NoteList& list : pattern.getNoteLists())
+        {
+            const ChannelPlayMap::const_iterator found = channels.find (list.getChannelId());
+            if (found == channels.end() || found->second.index < 0 || list.getNotes().empty())
+                continue;
+
+            levels[found->second.index].push_back (level);
+            if (isChanged)
+            {
+                changed.insert (found->second.index);
+            }
+        }
+    }
+
+    for (std::map<int, std::vector<ClipLevel>>::iterator it = levels.begin(); it != levels.end();)
+    {
+        it = changed.count (it->first) > 0 ? std::next (it) : levels.erase (it);
+    }
+    return levels;
+}
+
 bool AutomationLane::valueAt (double tick, float& value) const noexcept
 {
     if (segments.empty() || tick < (double) segments.front().start)

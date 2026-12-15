@@ -51,6 +51,15 @@ public:
         };
         solo.onClick = [this] { getInsert().setSolo (!getInsert().isSolo(), context.beginEdit (TRANS ("Solo insert"))); };
         arm.onClick = [this] { getInsert().setArmed (!getInsert().isArmed(), context.beginEdit (TRANS ("Arm insert"))); };
+        ToggleSweep::add (
+            mute, "mute", [this] { return getInsert().isMuted(); },
+            [this] { getInsert().setMuted (!getInsert().isMuted(), context.continueEdit()); });
+        ToggleSweep::add (
+            solo, "solo", [this] { return getInsert().isSolo(); },
+            [this] { getInsert().setSolo (!getInsert().isSolo(), context.continueEdit()); });
+        ToggleSweep::add (
+            arm, "arm", [this] { return getInsert().isArmed(); },
+            [this] { getInsert().setArmed (!getInsert().isArmed(), context.continueEdit()); });
         for (juce::Component* child : std::initializer_list<juce::Component*>{&pan, &fader, &meter, &mute, &solo, &arm})
         {
             addAndMakeVisible (child);
@@ -263,11 +272,30 @@ public:
         if (slot.isValid() && event.x > getWidth() - kBypassWidth - 4)
         {
             toggleBypass (index);
+            bypasses = slot.isBypassed();
             return;
         }
 
         showMenu (index);
     }
+
+    void mouseDrag (const juce::MouseEvent& event) override
+    {
+        if (!bypasses.has_value())
+            return;
+
+        for (int i = 0; i < MixerInsert::kNumSlots; ++i)
+        {
+            Slot slot = getInsert().getSlot (i);
+            const juce::Rectangle<int> row = getSlotBounds (i);
+            if (slot.isValid() && event.y >= row.getY() && event.y < row.getBottom() && slot.isBypassed() != *bypasses)
+            {
+                slot.setBypassed (*bypasses, context.continueEdit());
+            }
+        }
+    }
+
+    void mouseUp (const juce::MouseEvent&) override { bypasses.reset(); }
 
 private:
     MixerInsert getInsert() const { return context.project.getInsert (context.getSelectedInsert()); }
@@ -376,6 +404,7 @@ private:
     }
 
     UiContext& context;
+    std::optional<bool> bypasses;
     int hovered = -1;
     DeletionEffect deletions{*this};
 };

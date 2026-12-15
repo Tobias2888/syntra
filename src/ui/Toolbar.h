@@ -3,6 +3,8 @@
 #include "ui/Controls.h"
 #include "ui/Icons.h"
 
+#include "ui/ToggleSweep.h"
+
 namespace syntra
 {
 class ModeSwitch;
@@ -51,5 +53,6 @@ private:
     juce::Rectangle<int> cpuArea;
     juce::String positionText;
     int cpuPercent = 0;
+    ToggleSweep sweep{*this, ToggleSweep::Direction::Horizontal};
 };
 } // namespace syntra

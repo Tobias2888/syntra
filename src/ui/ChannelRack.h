@@ -4,6 +4,7 @@
 #include "ui/Icons.h"
 #include "ui/KeyboardCursor.h"
 #include "ui/PanGesture.h"
+#include "ui/ToggleSweep.h"
 
 #include <set>
 
@@ -14,6 +15,7 @@ class DeletionEffect;
 
 class ChannelRack final : public ModelView,
                           public juce::DragAndDropTarget,
+                          public juce::FileDragAndDropTarget,
                           public juce::TooltipClient,
                           private juce::ScrollBar::Listener,
                           private juce::Timer
@@ -33,12 +35,18 @@ public:
     void paint (juce::Graphics& g) override;
     void paintOverChildren (juce::Graphics& g) override;
     void resized() override;
+    void mouseMove (const juce::MouseEvent& event) override;
+    void mouseDoubleClick (const juce::MouseEvent& event) override;
     void mouseWheelMove (const juce::MouseEvent& event, const juce::MouseWheelDetails& wheel) override;
 
     bool isInterestedInDragSource (const SourceDetails& details) override;
     void itemDragMove (const SourceDetails& details) override;
     void itemDragExit (const SourceDetails& details) override;
     void itemDropped (const SourceDetails& details) override;
+    bool isInterestedInFileDrag (const juce::StringArray& files) override;
+    void fileDragMove (const juce::StringArray& files, int x, int y) override;
+    void fileDragExit (const juce::StringArray& files) override;
+    void filesDropped (const juce::StringArray& files, int x, int y) override;
 
 private:
     class LengthHandle;
@@ -85,6 +93,8 @@ private:
         bool free;
     };
 
+    juce::Rectangle<int> getPatternNameArea() const;
+    void dropAsset (const Asset& asset, Drop target, juce::UndoManager* undo);
     void modelChanged() override;
     void valuesChanged() override;
     bool showsValue (const juce::ValueTree& tree, const juce::Identifier& property) const override;
@@ -127,6 +137,7 @@ private:
     std::vector<std::unique_ptr<ChannelRow>> rows;
     juce::TextButton addButton;
     Knob swingKnob;
+    NameEditor patternName;
     juce::ScrollBar stepScrollBar;
     std::unique_ptr<LengthHandle> lengthHandle;
     std::unique_ptr<DeletionEffect> deletions;
@@ -144,5 +155,6 @@ private:
     juce::Point<int> selectionAnchor;
     Keys keys;
     std::unique_ptr<PanGesture> pan;
+    ToggleSweep sweep{rowContainer, ToggleSweep::Direction::Vertical};
 };
 } // namespace syntra

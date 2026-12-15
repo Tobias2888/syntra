@@ -350,6 +350,9 @@ public:
             Channel channel = getChannel();
             channel.setMuted (!channel.isMuted(), context.beginEdit (TRANS ("Mute channel")));
         };
+        ToggleSweep::add (
+            mute, "mute", [this] { return getChannel().isMuted(); },
+            [this] { getChannel().setMuted (!getChannel().isMuted(), context.continueEdit()); });
         pan.textFromValueFunction = formatPan;
         pan.onEdit = [this] (float value, juce::UndoManager* undo) { getChannel().setPan (value, undo); };
         volume.textFromValueFunction = formatFader;
@@ -789,6 +792,7 @@ ChannelRack::ChannelRack (UiContext& c)
 {
     addButton.setWantsKeyboardFocus (false);
     addButton.onClick = [this] { showAddMenu(); };
+    addChildComponent (patternName);
     swingKnob.textFromValueFunction = [] (double value) { return juce::String (juce::roundToInt (value * 100.0)) + "%"; };
     swingKnob.setHint (TRANS ("Plays every second step a little late, so the beat feels looser and starts to bounce. At 0% everything is "
                               "exactly on time. Applies to the whole song."));
@@ -835,13 +839,12 @@ void ChannelRack::paint (juce::Graphics& g)
 {
     g.fillAll (findColour (themePanel));
     const Pattern pattern = context.getSelectedPattern();
-    juce::Rectangle<int> header = getLocalBounds().removeFromTop (kHeaderHeight).reduced (10, 0);
+    const juce::Rectangle<int> header = getLocalBounds().removeFromTop (kHeaderHeight).reduced (10, 0);
     g.setColour (pattern.isValid() ? pattern.getColourValue() : findColour (themeOutline));
-    g.fillRoundedRectangle (header.removeFromLeft (4).withSizeKeepingCentre (4, 16).toFloat(), 2.0f);
-    header.removeFromLeft (8);
+    g.fillRoundedRectangle (header.withWidth (4).withSizeKeepingCentre (4, 16).toFloat(), 2.0f);
     g.setColour (findColour (themeText));
     g.setFont (juce::FontOptions (14.0f, juce::Font::bold));
-    g.drawText (pattern.getName(), header.removeFromLeft (150), juce::Justification::centredLeft);
+    g.drawText (pattern.getName(), getPatternNameArea(), juce::Justification::centredLeft);
 
     g.setColour (findColour (themeTextDim));
     g.setFont (juce::FontOptions (12.0f));
@@ -852,6 +855,24 @@ void ChannelRack::paint (juce::Graphics& g)
     {
         drawEmptyHint (g, viewport.getBounds(), TRANS ("Drag a sound or instrument here from the browser"), findColour (themeTextDim));
     }
+}
+
+juce::Rectangle<int> ChannelRack::getPatternNameArea() const { return {22, 0, 150, kHeaderHeight}; }
+
+void ChannelRack::mouseMove (const juce::MouseEvent& event)
+{
+    const bool overName = getPatternNameArea().contains (event.getPosition()) && context.getSelectedPattern().isValid();
+    setMouseCursor (overName ? juce::MouseCursor::IBeamCursor : juce::MouseCursor::NormalCursor);
+}
+
+void ChannelRack::mouseDoubleClick (const juce::MouseEvent& event)
+{
+    const Pattern pattern = context.getSelectedPattern();
+    if (event.eventComponent != this || !pattern.isValid() || !getPatternNameArea().contains (event.getPosition()))
+        return;
+
+    patternName.open (getPatternNameArea().withSizeKeepingCentre (150, 22), pattern.getName(), [this, pattern] (const juce::String& name)
+                      { Pattern (pattern).setName (name, context.beginEdit (TRANS ("Rename pattern"))); });
 }
 
 void ChannelRack::renameSelectedChannel()
@@ -1454,17 +1475,45 @@ void ChannelRack::itemDropped (const SourceDetails& details)
     itemDragExit (details);
     if (!asset.has_value())
         return;
+
+    dropAsset (*asset, target, context.beginEdit (target.replace ? TRANS ("Replace instrument") : TRANS ("Add channel")));
+}
+
+void ChannelRack::dropAsset (const Asset& asset, Drop target, juce::UndoManager* undo)
+{
     if (target.replace)
     {
         const juce::String id = rows[static_cast<size_t> (target.index)]->getId();
-        replaceChannelAsset (context, context.project.findChannel (id), *asset, context.beginEdit (TRANS ("Replace instrument")));
+        replaceChannelAsset (context, context.project.findChannel (id), asset, undo);
         return;
     }
 
-    juce::UndoManager* undo = context.beginEdit (TRANS ("Add channel"));
     const int last = static_cast<int> (context.project.getChannels().size());
-    const Channel channel = addAssetChannel (context, *asset, undo);
-    moveChannel (channel, target.index - last, undo);
+    moveChannel (addAssetChannel (context, asset, undo), target.index - last, undo);
+}
+
+bool ChannelRack::isInterestedInFileDrag (const juce::StringArray& files) { return !findSoundFiles (files).empty(); }
+
+void ChannelRack::fileDragMove (const juce::StringArray&, int x, int y) { itemDragMove ({juce::var(), this, {x, y}}); }
+
+void ChannelRack::fileDragExit (const juce::StringArray&)
+{
+    drop.reset();
+    repaint();
+}
+
+void ChannelRack::filesDropped (const juce::StringArray& files, int x, int y)
+{
+    Drop target = findDrop ({juce::var(), this, {x, y}});
+    fileDragExit (files);
+    juce::UndoManager* undo = context.beginEdit (target.replace ? TRANS ("Replace instrument") : TRANS ("Add channel"));
+    for (const Asset& sound : findSoundFiles (files))
+    {
+        dropAsset (sound, target, undo);
+        target.index += 1;
+        if (std::exchange (target.replace, false))
+            return;
+    }
 }
 
 void ChannelRack::reorderChannel (ChannelRow& row, const juce::MouseEvent& event, bool finished)

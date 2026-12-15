@@ -26,7 +26,8 @@ enum class Icon
     Home,
     Folder,
     Star,
-    Note
+    Note,
+    Expand
 };
 
 juce::Path createIcon (Icon icon);

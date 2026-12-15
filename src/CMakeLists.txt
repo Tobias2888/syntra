@@ -7,6 +7,8 @@ add_library(syntra-core STATIC
     engine/TestToneInstrument.cpp
     engine/Renderer.cpp
     engine/Sequence.cpp
+    engine/AudioSources.cpp
+    engine/AudioClips.cpp
     engine/Engine.cpp
     engine/FakeEngine.cpp
     hosting/PluginManager.cpp
@@ -23,8 +25,10 @@ add_library(syntra-core STATIC
     mcp/ToolRegistry.cpp
     mcp/McpServer.cpp
     mcp/CoreTools.cpp)
+set_source_files_properties(engine/AudioSources.cpp PROPERTIES COMPILE_OPTIONS
+    "$<$<AND:$<CONFIG:Debug>,$<NOT:$<CXX_COMPILER_ID:MSVC>>>:-O2>")
 target_include_directories(syntra-core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(syntra-core PUBLIC syntra-juce PRIVATE syntra-httplib syntra-clap syntra-warnings)
+target_link_libraries(syntra-core PUBLIC syntra-juce PRIVATE syntra-httplib syntra-clap syntra-stretch syntra-warnings)
 target_compile_definitions(syntra-core PUBLIC SYNTRA_VERSION="${PROJECT_VERSION}")
 
 # ---- syntra-instruments: built-in instruments and MIDI FX (Session B) ------------------------
@@ -49,6 +53,11 @@ add_library(syntra-ui STATIC
     content/StarterKit.cpp
     ui/AboutView.cpp
     ui/Assets.cpp
+    ui/ClipActions.cpp
+    ui/ClipProperties.cpp
+    ui/StretchSettings.cpp
+    ui/TempoDetection.cpp
+    ui/Waveforms.cpp
     ui/BrowserPanel.cpp
     ui/ChangeTracker.cpp
     ui/ChannelActions.cpp
@@ -72,7 +81,10 @@ add_library(syntra-ui STATIC
     ui/NoteThumbnail.cpp
     ui/ObjectActions.cpp
     ui/PanGesture.cpp
+    ui/PatternProperties.cpp
     ui/PianoRoll.cpp
+    ui/ToggleSweep.cpp
+    ui/VelocityLfo.cpp
     ui/PlaylistView.cpp
     ui/Preferences.cpp
     ui/ProcessorEdit.cpp

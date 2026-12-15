@@ -28,10 +28,12 @@ struct Asset
 
 juce::File getSoundsFolder();
 juce::String getSoundWildcard();
+std::vector<Asset> findSoundFiles (const juce::StringArray& paths);
 juce::Array<juce::File> loadUserFolders();
 void addUserFolder (const juce::File& folder);
 void removeUserFolder (const juce::File& folder);
 
+juce::int64 getSoundLength (UiContext& context, const juce::File& file);
 Channel addAssetChannel (UiContext& context, const Asset& asset, juce::UndoManager* undo);
 void replaceChannelAsset (UiContext& context, Channel channel, const Asset& asset, juce::UndoManager* undo);
 Clip addAssetClip (UiContext& context, const Asset& asset, int track, juce::int64 start, juce::UndoManager* undo);

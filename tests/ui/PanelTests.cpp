@@ -6,15 +6,20 @@
 #include "ui/Assets.h"
 #include "ui/ChannelActions.h"
 #include "ui/ChannelRack.h"
+#include "ui/ClipProperties.h"
 #include "ui/DemoProject.h"
 #include "ui/DockLayout.h"
 #include "ui/InstrumentPanel.h"
 #include "ui/MainComponent.h"
 #include "ui/PanGesture.h"
+#include "ui/PatternProperties.h"
 #include "ui/PianoRoll.h"
 #include "ui/PlaylistView.h"
 #include "ui/SettingsView.h"
+#include "ui/StretchSettings.h"
 #include "ui/SyntraLookAndFeel.h"
+#include "ui/TempoDetection.h"
+#include "ui/VelocityLfo.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -402,10 +407,13 @@ TEST_CASE ("Sounds can be added to the rack and the playlist", "[ui][assets]")
     const Clip first = addAssetClip (ui.context, *copy, 6, 0, undo);
     const Clip second = addAssetClip (ui.context, *copy, 6, kPpq * 4, undo);
     CHECK (first.getRefId() == second.getRefId());
-    CHECK (ui.project->getChannels().size() == channels + 1);
-    CHECK (ui.project->getPatterns().size() == patterns + 1);
-    CHECK (ui.project->getUndoManager().undo());
+    CHECK (first.getKind() == "audio");
+    CHECK (ui.project->getAudioFiles().size() == 1);
     CHECK (ui.project->getChannels().size() == channels);
+    CHECK (ui.project->getPatterns().size() == patterns);
+    CHECK (first.getLength() == secondsToTicks (getSoundSeconds (sound), ui.project->getBpm()));
+    CHECK (ui.project->getUndoManager().undo());
+    CHECK (ui.project->getAudioFiles().empty());
     folder.getFile().deleteRecursively();
 }
 
@@ -1742,38 +1750,6 @@ TEST_CASE ("A previewed sound can be stopped", "[ui][browser]")
     CHECK_FALSE (ui.context.isSoundStarted());
 }
 
-TEST_CASE ("A sound in the playlist stops with its clip, in the rack it plays to the end", "[ui][browser]")
-{
-    const juce::TemporaryFile file (".wav");
-    {
-        juce::WavAudioFormat format;
-        std::unique_ptr<juce::OutputStream> stream = file.getFile().createOutputStream();
-        const std::unique_ptr<juce::AudioFormatWriter> writer = format.createWriterFor (
-            stream, juce::AudioFormatWriterOptions{}.withSampleRate (44100.0).withNumChannels (1).withBitsPerSample (16));
-        REQUIRE (writer != nullptr);
-        juce::AudioBuffer<float> audio (1, 44100);
-        for (int i = 0; i < audio.getNumSamples(); ++i)
-        {
-            audio.setSample (0, i, 0.5f * std::sin (static_cast<float> (i) * 0.06f));
-        }
-        writer->writeFromAudioSampleBuffer (audio, 0, audio.getNumSamples());
-    }
-
-    UiFixture ui;
-    const Asset asset{Asset::Kind::Sound, file.getFile().getFullPathName(), "Long"};
-    const Clip clip = addAssetClip (ui.context, asset, 6, 0, nullptr);
-    REQUIRE (clip.isValid());
-    const Channel inPlaylist = ui.project->getChannels().back();
-    const Channel inRack = addAssetChannel (ui.context, asset, nullptr);
-    CHECK (inPlaylist.getProcessorState() == Sampler::createState (file.getFile(), false));
-    CHECK (inRack.getProcessorState() == Sampler::createState (file.getFile(), true));
-    CHECK (inPlaylist.getProcessorState() != inRack.getProcessorState());
-
-    const size_t channels = ui.project->getChannels().size();
-    addAssetClip (ui.context, asset, 7, 0, nullptr);
-    CHECK (ui.project->getChannels().size() == channels);
-}
-
 TEST_CASE ("Shortening a sound and moving the playhead both stop it", "[ui][browser]")
 {
     const juce::TemporaryFile file (".wav");
@@ -1833,4 +1809,584 @@ TEST_CASE ("Shortening a sound and moving the playhead both stop it", "[ui][brow
         engine.renderOffline (after);
         CHECK (after.getMagnitude (0, 24000) < 0.0001f);
     }
+}
+
+namespace
+{
+struct ClipFixture : UiFixture
+{
+    ClipFixture() : playlist (context)
+    {
+        registerInstrumentBuiltins();
+        playlist.setSize (900, 500);
+        y = 36 + 22 + 48 * 6 + 24;
+        clip = project->addClip ("pattern", project->getPatterns().front().getId(), 6, kPpq * 4, kPpq * 8, nullptr);
+    }
+
+    int xOf (juce::int64 tick) const { return 128 + 112 + juce::roundToInt (static_cast<double> (tick) * 0.0125); }
+
+    PlaylistView playlist;
+    Clip clip;
+    int y = 0;
+};
+} // namespace
+
+TEST_CASE ("Shift or the stretch button make the edges of a clip change its speed", "[ui][playlist]")
+{
+    ClipFixture ui;
+    const juce::Point<int> right (ui.xOf (kPpq * 12) - 2, ui.y);
+    const juce::Point<int> left (ui.xOf (kPpq * 4) + 2, ui.y);
+
+    SECTION ("without them the right edge trims")
+    {
+        drag (ui.playlist, right, right.translated (-48, 0));
+        CHECK (ui.clip.getLength() == kPpq * 4);
+        CHECK (ui.clip.getSpeed() == 1.0);
+    }
+    SECTION ("holding Shift")
+    {
+        drag (ui.playlist, right, right.translated (-48, 0), kLeft.withFlags (juce::ModifierKeys::shiftModifier));
+        CHECK (ui.clip.getLength() == kPpq * 4);
+        CHECK (ui.clip.getSpeed() == 2.0);
+        CHECK (ui.project->getUndoManager().undo());
+        CHECK (ui.clip.getLength() == kPpq * 8);
+        CHECK (ui.clip.getSpeed() == 1.0);
+    }
+    SECTION ("with the button")
+    {
+        ui.playlist.toggleStretch();
+        drag (ui.playlist, right, right.translated (96, 0));
+        CHECK (ui.clip.getLength() == kPpq * 16);
+        CHECK (ui.clip.getSpeed() == 0.5);
+        drag (ui.playlist, left, left.translated (-48, 0));
+        CHECK (ui.clip.getStart() == 0);
+        CHECK (ui.clip.getLength() == kPpq * 20);
+        CHECK (std::abs (ui.clip.getSpeed() - 0.4) < 1.0e-9);
+    }
+    SECTION ("the left edge trims and cannot go past the start of the content")
+    {
+        drag (ui.playlist, left, left.translated (48, 0));
+        CHECK (ui.clip.getStart() == kPpq * 8);
+        CHECK (ui.clip.getOffset() == kPpq * 4);
+        CHECK (ui.clip.getLength() == kPpq * 4);
+        const juce::Point<int> moved = left.translated (48, 0);
+        drag (ui.playlist, moved, moved.translated (-96, 0));
+        CHECK (ui.clip.getStart() == kPpq * 4);
+        CHECK (ui.clip.getOffset() == 0);
+        CHECK (ui.clip.getLength() == kPpq * 8);
+    }
+}
+
+TEST_CASE ("The clip window changes mode, pitch, length and mixer track", "[ui][playlist]")
+{
+    ClipFixture ui;
+    const AudioFile file = ui.project->addAudioFile ("/missing/Loop.wav", nullptr);
+    Clip clip = ui.project->addClip ("audio", file.getId(), 7, 0, kPpq * 4, nullptr);
+    ClipProperties window (ui.context, clip);
+    CHECK (window.getModes().getSelectedItemIndex() == 0);
+
+    window.getLength().setValue (2.0, juce::sendNotificationSync);
+    CHECK (clip.getStretchMode() == "resample");
+    CHECK (std::abs (clip.getSpeed() - 0.5) < 1.0e-6);
+    CHECK (clip.getLength() == kPpq * 8);
+
+    window.getPitch().setValue (3.0, juce::sendNotificationSync);
+    CHECK (clip.getStretchMode() == "stretch");
+    CHECK (clip.getPitchSemis() == 3.0f);
+
+    window.getModes().setSelectedItemIndex (2, juce::sendNotificationSync);
+    CHECK (clip.getStretchMode() == "transient");
+    CHECK (clip.getPitchSemis() == 3.0f);
+    window.getModes().setSelectedItemIndex (0, juce::sendNotificationSync);
+    CHECK (clip.getStretchMode() == "resample");
+    CHECK (clip.getPitchSemis() == 0.0f);
+    CHECK (clip.getLength() == kPpq * 8);
+
+    window.getMixerTracks().setSelectedItemIndex (2, juce::sendNotificationSync);
+    CHECK (clip.getMixerInsert() == 2);
+}
+
+TEST_CASE ("Changing the speed back and forth restores the length exactly", "[ui][playlist]")
+{
+    ClipFixture ui;
+    ui.clip.setLength (101, nullptr);
+    ClipSpeed speed;
+    for (const double value : {10.0, 3.0, 0.1, 7.7, 1.0})
+    {
+        speed.set (ui.clip, value, nullptr);
+    }
+    CHECK (ui.clip.getLength() == 101);
+}
+
+TEST_CASE ("The tempo of a loop is guessed from its length and name", "[ui][playlist]")
+{
+    const std::vector<TempoGuess> loop = guessTempos (8.0, 0.0);
+    REQUIRE (loop.size() == 2);
+    CHECK (loop.front().bpm == 60.0);
+    CHECK (loop.back().bpm == 120.0);
+    CHECK (loop.back().beats == 16);
+    const std::vector<TempoGuess> named = guessTempos (8.0, findTempoInName ("Drums_90_BPM_dry"));
+    REQUIRE (named.size() == 3);
+    CHECK (named.front().bpm == 90.0);
+    CHECK (guessTempos (0.0, 90.0).empty());
+}
+
+TEST_CASE ("Double clicking the pattern name in the rack renames the pattern", "[ui][rack]")
+{
+    UiFixture ui;
+    ChannelRack rack (ui.context);
+    rack.setSize (670, 340);
+    Pattern pattern = ui.context.getSelectedPattern();
+    const juce::Point<float> position (40.0f, 15.0f);
+    rack.mouseDoubleClick (makeEvent (rack, position, position, kLeft));
+    NameEditor* editor = nullptr;
+    for (juce::Component* child : rack.getChildren())
+    {
+        NameEditor* candidate = dynamic_cast<NameEditor*> (child);
+        editor = candidate != nullptr ? candidate : editor;
+    }
+    REQUIRE (editor != nullptr);
+    CHECK (editor->isVisible());
+    CHECK (editor->getText() == pattern.getName());
+    editor->setText ("Verse", juce::dontSendNotification);
+    editor->onReturnKey();
+    CHECK (pattern.getName() == "Verse");
+    CHECK_FALSE (editor->isVisible());
+    CHECK (ui.project->getUndoManager().undo());
+    CHECK (pattern.getName() != "Verse");
+}
+
+namespace
+{
+juce::AudioBuffer<float> createBeat (double bpm, double seconds, bool hasDrums, bool hasTone)
+{
+    constexpr double rate = 44100.0;
+    juce::AudioBuffer<float> audio (1, static_cast<int> (rate * seconds));
+    audio.clear();
+    juce::Random random (7);
+    const double step = 60.0 / bpm / 4.0;
+    for (int hit = 0; hasDrums && hit * step < seconds; ++hit)
+    {
+        const int inBar = hit % 16;
+        const bool kick = inBar == 0 || inBar == 7 || inBar == 8 || inBar == 10;
+        const bool snare = inBar == 4 || inBar == 12;
+        const bool hat = inBar % 2 == 0;
+        const int start = static_cast<int> (hit * step * rate);
+        for (int i = 0; i < 6000 && start + i < audio.getNumSamples(); ++i)
+        {
+            const float t = static_cast<float> (i / rate);
+            const float noise = random.nextFloat() * 2.0f - 1.0f;
+            float value = kick ? 0.8f * std::sin (330.0f * t) * std::exp (-t * 20.0f) : 0.0f;
+            value += snare ? 0.5f * noise * std::exp (-t * 25.0f) : 0.0f;
+            value += hat ? 0.15f * noise * std::exp (-t * 80.0f) : 0.0f;
+            audio.addSample (0, start + i, value);
+        }
+    }
+    for (int i = 0; hasTone && i < audio.getNumSamples(); ++i)
+    {
+        const double t = i / rate;
+        audio.addSample (0, i, 0.15f * static_cast<float> (std::sin (t * 1382.0) + std::sin (t * 1741.0)));
+    }
+    return audio;
+}
+} // namespace
+
+TEST_CASE ("The tempo of drum loops and longer recordings is detected", "[ui][tempo]")
+{
+    for (const double bpm : {72.0, 87.0, 93.5, 100.0, 120.0, 128.0, 140.0, 174.0})
+    {
+        INFO ("tempo " << bpm);
+        for (const double bars : {1.0, 2.0, 4.0})
+        {
+            const double loop = detectTempo (createBeat (bpm, bars * 240.0 / bpm, true, true), 44100.0, true);
+            CHECK (std::abs (foldTempo (loop, bpm) - bpm) < 0.02);
+        }
+        const double song = detectTempo (createBeat (bpm, 45.3, true, true), 44100.0, false);
+        CHECK (std::abs (foldTempo (song, bpm) - bpm) < 0.05);
+    }
+}
+
+TEST_CASE ("Sounds without a beat have no tempo", "[ui][tempo]")
+{
+    CHECK (detectTempo (createBeat (120.0, 6.0, false, true), 44100.0, true) == 0.0);
+    CHECK (detectTempo (createBeat (120.0, 6.0, false, false), 44100.0, true) == 0.0);
+
+    juce::AudioBuffer<float> hit (1, 44100 * 3);
+    juce::AudioBuffer<float> noise (1, 44100 * 8);
+    juce::Random random (3);
+    for (int i = 0; i < hit.getNumSamples(); ++i)
+    {
+        hit.setSample (0, i, (random.nextFloat() - 0.5f) * std::exp (-static_cast<float> (i) / 12000.0f));
+    }
+    for (int i = 0; i < noise.getNumSamples(); ++i)
+    {
+        noise.setSample (0, i, random.nextFloat() - 0.5f);
+    }
+    CHECK (detectTempo (hit, 44100.0, true) == 0.0);
+    CHECK (detectTempo (noise, 44100.0, true) == 0.0);
+}
+
+TEST_CASE ("Half and double tempo count as the same beat", "[ui][tempo]")
+{
+    CHECK (foldTempo (70.0, 140.0) == 140.0);
+    CHECK (foldTempo (174.0, 90.0) == 87.0);
+    CHECK (foldTempo (100.0, 120.0) == 100.0);
+    CHECK (foldTempo (0.0, 120.0) == 0.0);
+}
+
+TEST_CASE ("Match BPM stretches dropped sounds to the song", "[ui][tempo]")
+{
+    ClipFixture ui;
+    ui.project->setBpm (130.0, nullptr);
+    const juce::TemporaryFile folder;
+    REQUIRE (folder.getFile().createDirectory().wasOk());
+    const juce::File sound = folder.getFile().getChildFile ("Loop.wav");
+    {
+        const juce::AudioBuffer<float> audio = createBeat (100.0, 4.8, true, false);
+        juce::WavAudioFormat format;
+        std::unique_ptr<juce::OutputStream> stream = sound.createOutputStream();
+        const std::unique_ptr<juce::AudioFormatWriter> writer = format.createWriterFor (
+            stream, juce::AudioFormatWriterOptions{}.withSampleRate (44100.0).withNumChannels (1).withBitsPerSample (16));
+        REQUIRE (writer != nullptr);
+        writer->writeFromAudioSampleBuffer (audio, 0, audio.getNumSamples());
+    }
+    const Asset asset{Asset::Kind::Sound, sound.getFullPathName(), "Loop"};
+
+    const Clip matched = addAssetClip (ui.context, asset, 7, 0, nullptr);
+    CHECK (std::abs (static_cast<double> (matched.getLength() - kPpq * 8)) <= 1.0);
+    CHECK (matched.getStretchMode() == "stretch");
+    CHECK (std::abs (matched.getSpeed() - 1.3) < 0.001);
+
+    ui.context.matchesTempo = false;
+    const Clip original = addAssetClip (ui.context, asset, 8, 0, nullptr);
+    CHECK (original.getSpeed() == 1.0);
+    CHECK (original.getLength() == secondsToTicks (4.8, 130.0));
+    folder.getFile().deleteRecursively();
+}
+
+namespace
+{
+void writeSound (const juce::File& file, const juce::AudioBuffer<float>& audio)
+{
+    juce::WavAudioFormat format;
+    std::unique_ptr<juce::OutputStream> stream = file.createOutputStream();
+    const std::unique_ptr<juce::AudioFormatWriter> writer = format.createWriterFor (
+        stream, juce::AudioFormatWriterOptions{}.withSampleRate (44100.0).withNumChannels (audio.getNumChannels()).withBitsPerSample (16));
+    REQUIRE (writer != nullptr);
+    writer->writeFromAudioSampleBuffer (audio, 0, audio.getNumSamples());
+}
+} // namespace
+
+TEST_CASE ("Handles on an audio clip change its volume and fades", "[ui][playlist]")
+{
+    ClipFixture ui;
+    const AudioFile file = ui.project->addAudioFile ("/missing/Loop.wav", nullptr);
+    Clip clip = ui.project->addClip ("audio", file.getId(), 7, kPpq * 4, kPpq * 8, nullptr);
+    const int top = 36 + 22 + 48 * 7;
+    const int left = ui.xOf (kPpq * 4);
+    const juce::Point<int> fadeIn (left + 5, top + 19);
+    const juce::Point<int> fadeOut (ui.xOf (kPpq * 12) - 5, top + 19);
+    const juce::Point<int> gain (left + 48, top + 43);
+
+    drag (ui.playlist, fadeIn, fadeIn.translated (24, 0));
+    CHECK (clip.getFadeIn() == kPpq * 2);
+    drag (ui.playlist, fadeOut, fadeOut.translated (-12, 0));
+    CHECK (clip.getFadeOut() == kPpq);
+    drag (ui.playlist, gain, gain.translated (0, 30));
+    CHECK (std::abs (clip.getGainDb() + 6.0f) < 0.1f);
+    CHECK (clip.getStart() == kPpq * 4);
+    CHECK (clip.getLength() == kPpq * 8);
+
+    click (ui.playlist, gain, juce::ModifierKeys (juce::ModifierKeys::rightButtonModifier));
+    CHECK (clip.getGainDb() == 0.0f);
+    click (ui.playlist, {left + 24 + 5, top + 19}, juce::ModifierKeys (juce::ModifierKeys::rightButtonModifier));
+    CHECK (clip.getFadeIn() == 0);
+    CHECK (clip.getTree().getParent().isValid());
+}
+
+TEST_CASE ("Tracks are selected and renamed at their name and muted at their light", "[ui][playlist]")
+{
+    ClipFixture ui;
+    const int y = 36 + 22 + 48 + 24;
+    const Track track = ui.project->getTracks()[1];
+    click (ui.playlist, {128 + 40, y});
+    CHECK_FALSE (track.isMuted());
+    click (ui.playlist, {128 + 100, y});
+    CHECK (track.isMuted());
+
+    click (ui.playlist, {128 + 40, y});
+    ui.playlist.renameSelectedPattern();
+    NameEditor* editor = nullptr;
+    for (juce::Component* child : ui.playlist.getComponentAt (128 + 300, 400)->getChildren())
+    {
+        NameEditor* candidate = dynamic_cast<NameEditor*> (child);
+        editor = candidate != nullptr ? candidate : editor;
+    }
+    REQUIRE (editor != nullptr);
+    CHECK (editor->getText() == track.getName());
+    editor->setText ("Vocals", juce::dontSendNotification);
+    editor->onReturnKey();
+    CHECK (track.getName() == "Vocals");
+}
+
+TEST_CASE ("Stretching at the edge uses the chosen modes", "[ui][playlist]")
+{
+    ClipFixture ui;
+    const juce::ModifierKeys shift = kLeft.withFlags (juce::ModifierKeys::shiftModifier);
+    int changes = 0;
+    ui.context.optionsChanged = [&changes] { ++changes; };
+    StretchSettings settings (ui.context);
+    CHECK (settings.getSoundModes().getNumItems() == 4);
+    CHECK (settings.getPatternModes().getNumItems() == 5);
+    settings.getSoundModes().setSelectedItemIndex (2, juce::sendNotificationSync);
+    settings.getPatternModes().setSelectedItemIndex (4, juce::sendNotificationSync);
+    CHECK (changes == 2);
+
+    const juce::Point<int> right (ui.xOf (kPpq * 12) - 2, ui.y);
+    drag (ui.playlist, right, right.translated (48, 0), shift);
+    CHECK (ui.clip.getStretchMode() == "notes");
+
+    const AudioFile file = ui.project->addAudioFile ("/missing/Loop.wav", nullptr);
+    const Clip sound = ui.project->addClip ("audio", file.getId(), 7, kPpq * 4, kPpq * 8, nullptr);
+    drag (ui.playlist, right.translated (0, 48), right.translated (48, 48), shift);
+    CHECK (sound.getStretchMode() == "transient");
+    CHECK (sound.getLength() == kPpq * 12);
+}
+
+TEST_CASE ("The window of a pattern clip changes its speed and pitch", "[ui][playlist]")
+{
+    ClipFixture ui;
+    ClipProperties window (ui.context, ui.clip);
+    CHECK (window.getModes().getNumItems() == 5);
+    window.getVolume().setValue (-6.0, juce::sendNotificationSync);
+    CHECK (std::abs (ui.clip.getGainDb() + 6.0f) < 0.01f);
+    window.getLength().setValue (2.0, juce::sendNotificationSync);
+    CHECK (std::abs (ui.clip.getSpeed() - 0.5) < 1.0e-6);
+    CHECK (ui.clip.getLength() == kPpq * 16);
+    window.getPitch().setValue (2.6, juce::sendNotificationSync);
+    CHECK (ui.clip.getPitchSemis() == 3.0f);
+    CHECK (ui.clip.getStretchMode() == "stretch");
+    CHECK (std::abs (ui.clip.getSpeed() - 0.5) < 1.0e-6);
+}
+
+TEST_CASE ("Silence around a dropped sound is cut off, loops stay whole", "[ui][assets]")
+{
+    ClipFixture ui;
+    ui.project->setBpm (120.0, nullptr);
+    const juce::TemporaryFile folder;
+    REQUIRE (folder.getFile().createDirectory().wasOk());
+    juce::AudioBuffer<float> audio (1, 44100 * 4);
+    audio.clear();
+    for (int i = 44100; i < 88200; ++i)
+    {
+        audio.setSample (0, i, 0.4f * std::sin (static_cast<float> (i) * 0.05f));
+    }
+    const juce::File tone = folder.getFile().getChildFile ("Tone.wav");
+    writeSound (tone, audio);
+    const Clip clip = addAssetClip (ui.context, {Asset::Kind::Sound, tone.getFullPathName(), "Tone"}, 7, 0, nullptr);
+    CHECK (std::abs (static_cast<double> (clip.getOffset()) - kPpq * 2.0) < kPpq * 0.01);
+    CHECK (std::abs (static_cast<double> (clip.getLength()) - kPpq * 2.0) < kPpq * 0.06);
+
+    const juce::File loop = folder.getFile().getChildFile ("Loop.wav");
+    writeSound (loop, createBeat (120.0, 4.0, true, false));
+    const Clip whole = addAssetClip (ui.context, {Asset::Kind::Sound, loop.getFullPathName(), "Loop"}, 8, 0, nullptr);
+    CHECK (whole.getOffset() == 0);
+    CHECK (whole.getLength() == kPpq * 8);
+    folder.getFile().deleteRecursively();
+}
+
+TEST_CASE ("Sounds can be dropped from the file manager", "[ui][assets]")
+{
+    registerInstrumentBuiltins();
+    ClipFixture ui;
+    const juce::TemporaryFile folder;
+    REQUIRE (createStarterKit (folder.getFile()));
+    const juce::StringArray files{folder.getFile().getChildFile ("Snare.wav").getFullPathName(),
+                                  folder.getFile().getChildFile ("Kick.wav").getFullPathName(), "/somewhere/notes.txt"};
+    CHECK (findSoundFiles (files).size() == 2);
+
+    ui.playlist.setVisible (true);
+    juce::FileDragAndDropTarget* timeline = dynamic_cast<juce::FileDragAndDropTarget*> (ui.playlist.getComponentAt (128 + 300, 400));
+    REQUIRE (timeline != nullptr);
+    CHECK (timeline->isInterestedInFileDrag (files));
+    CHECK_FALSE (timeline->isInterestedInFileDrag ({"/somewhere/song.snt"}));
+    const size_t clips = ui.project->getClips().size();
+    timeline->fileDragMove (files, 112 + 60, 22 + 48 * 7 + 10);
+    timeline->filesDropped (files, 112 + 60, 22 + 48 * 7 + 10);
+    REQUIRE (ui.project->getClips().size() == clips + 2);
+    CHECK (ui.project->getClips()[clips].getTrack() == 7);
+    CHECK (ui.project->getClips()[clips + 1].getTrack() == 8);
+    CHECK (ui.project->getClips()[clips].getStart() == kPpq * 4);
+
+    ChannelRack rack (ui.context);
+    rack.setSize (670, 340);
+    const size_t channels = ui.project->getChannels().size();
+    rack.filesDropped (files, 100, 300);
+    CHECK (ui.project->getChannels().size() == channels + 2);
+    CHECK (ui.project->getUndoManager().undo());
+    CHECK (ui.project->getChannels().size() == channels);
+    folder.getFile().deleteRecursively();
+}
+
+TEST_CASE ("The velocity wave previews, cancels and is one undo step", "[ui][pianoroll]")
+{
+    UiFixture ui;
+    const Channel channel = ui.project->getChannels().front();
+    Pattern pattern = ui.project->addPattern ("Wave", nullptr);
+    NoteList list = pattern.getNoteList (channel.getId(), true, nullptr);
+    for (int i = 0; i < 5; ++i)
+    {
+        list.addNote (i * kPpq, kPpq / 2, 60, 0.9f, nullptr);
+    }
+    const std::vector<Note> notes = list.getNotes();
+    const auto hasVelocities = [&notes] (std::array<float, 5> expected)
+    {
+        for (size_t i = 0; i < expected.size(); ++i)
+        {
+            if (std::abs (notes[i].getVelocity() - expected[i]) > 0.005f)
+                return false;
+        }
+        return true;
+    };
+    const std::array<float, 5> before{0.9f, 0.9f, 0.9f, 0.9f, 0.9f};
+    const std::array<float, 5> wave{0.7f, 0.95f, 0.7f, 0.45f, 0.7f};
+
+    LfoSettings settings;
+    {
+        VelocityLfo lfo (ui.context, notes, settings);
+        CHECK (hasVelocities (wave));
+    }
+    CHECK (hasVelocities (before));
+
+    {
+        VelocityLfo lfo (ui.context, notes, settings);
+        lfo.accept();
+    }
+    CHECK (hasVelocities (wave));
+    CHECK (ui.project->getUndoManager().undo());
+    CHECK (hasVelocities (before));
+
+    settings.usesEnd = true;
+    settings.start = {0.2, 0.0, 1.0};
+    settings.end = {1.0, 0.0, 1.0};
+    VelocityLfo lfo (ui.context, notes, settings);
+    CHECK (hasVelocities ({0.2f, 0.4f, 0.6f, 0.8f, 1.0f}));
+    lfo.getStartValue().setValue (0.6, juce::sendNotificationSync);
+    CHECK (hasVelocities ({0.6f, 0.7f, 0.8f, 0.9f, 1.0f}));
+    lfo.reset();
+    CHECK (hasVelocities (wave));
+    CHECK_FALSE (lfo.getEndButton().getToggleState());
+    lfo.getShapes().setSelectedItemIndex (2, juce::sendNotificationSync);
+    CHECK (hasVelocities ({0.95f, 0.95f, 0.45f, 0.45f, 0.95f}));
+}
+
+TEST_CASE ("The velocity area is resized at its upper edge", "[ui][pianoroll]")
+{
+    UiFixture ui;
+    int saves = 0;
+    ui.context.optionsChanged = [&saves] { ++saves; };
+    PianoRoll roll (ui.context);
+    roll.setSize (640, 460);
+    const juce::Point<int> edge (200, 460 - 12 - 72);
+    drag (roll, edge, edge.translated (0, -50));
+    CHECK (ui.context.velocityHeight == 122);
+    CHECK (saves == 1);
+    drag (roll, edge.translated (0, -50), {200, 440});
+    CHECK (ui.context.velocityHeight == 48);
+    drag (roll, {200, 460 - 12 - 48}, {200, 5});
+    CHECK (ui.context.velocityHeight == 460 - 36 - 12 - 22 - 60);
+}
+
+TEST_CASE ("Making a clip unique copies its pattern", "[ui][playlist]")
+{
+    ClipFixture ui;
+    const Pattern pattern = ui.project->findPattern (ui.clip.getRefId());
+    const size_t patterns = ui.project->getPatterns().size();
+    for (const Clip& clip : ui.project->getClips())
+    {
+        if (clip != ui.clip)
+        {
+            ui.project->removeClip (clip.getId(), nullptr);
+        }
+    }
+    CHECK_FALSE (canMakeUnique (ui.context, {ui.clip}));
+    const Clip other = ui.project->addClip ("pattern", pattern.getId(), 8, 0, kPpq * 4, nullptr);
+    const Clip third = ui.project->addClip ("pattern", pattern.getId(), 9, 0, kPpq * 4, nullptr);
+    REQUIRE (canMakeUnique (ui.context, {ui.clip}));
+    CHECK_FALSE (canMakeUnique (ui.context, {ui.clip, other, third}));
+
+    makeClipsUnique (ui.context, {ui.clip, other});
+    CHECK (ui.project->getPatterns().size() == patterns + 1);
+    CHECK (ui.clip.getRefId() != pattern.getId());
+    CHECK (other.getRefId() == ui.clip.getRefId());
+    CHECK (third.getRefId() == pattern.getId());
+    CHECK (ui.context.getSelectedPattern().getId() == ui.clip.getRefId());
+    CHECK (ui.context.getSelectedPattern().getName() == pattern.getName() + " #2");
+    makeClipsUnique (ui.context, {other});
+    CHECK (ui.project->findPattern (other.getRefId()).getName() == pattern.getName() + " #3");
+
+    CHECK (ui.project->getUndoManager().undo());
+    CHECK (ui.project->getUndoManager().undo());
+    CHECK (ui.clip.getRefId() == pattern.getId());
+    CHECK (ui.project->getPatterns().size() == patterns);
+}
+
+TEST_CASE ("The window of a pattern renames it and opens its panels", "[ui][playlist]")
+{
+    ClipFixture ui;
+    const Pattern pattern = ui.project->findPattern (ui.clip.getRefId());
+    std::vector<PanelId> opened;
+    int closed = 0;
+    ui.context.showPanel = [&opened] (PanelId id) { opened.push_back (id); };
+    PatternProperties window (ui.context, pattern);
+    window.onClose = [&closed] { ++closed; };
+    window.getHeader().getName().setText ("Intro", juce::sendNotificationSync);
+    CHECK (pattern.getName() == "Intro");
+    window.getHeader().getRackButton().onClick();
+    window.getHeader().getPianoButton().onClick();
+    CHECK (opened == std::vector<PanelId>{PanelId::ChannelRack, PanelId::PianoRoll});
+    CHECK (closed == 2);
+    const size_t patterns = ui.project->getPatterns().size();
+    window.getCloneButton().onClick();
+    CHECK (ui.project->getPatterns().size() == patterns + 1);
+}
+
+TEST_CASE ("Dragging across lights sets them all like the first one", "[ui]")
+{
+    juce::Component area;
+    area.setSize (100, 300);
+    area.setVisible (true);
+    std::array<bool, 6> states{false, true, false, false, false, false};
+    std::vector<std::unique_ptr<LedButton>> lights;
+    for (size_t i = 0; i < states.size(); ++i)
+    {
+        lights.push_back (std::make_unique<LedButton> ("Light", themeMeter));
+        lights[i]->setBounds (10, static_cast<int> (i) * 40, 20, 20);
+        ToggleSweep::add (
+            *lights[i], i == 3 ? "other" : "lights", [&states, i] { return states[i]; }, [&states, i] { states[i] = !states[i]; });
+        area.addAndMakeVisible (*lights[i]);
+    }
+
+    ToggleSweep sweep (area, ToggleSweep::Direction::Vertical);
+    states[0] = true;
+    sweep.mouseDown (makeEvent (*lights[0], {10, 10}, {10, 10}, kLeft));
+    sweep.mouseDrag (makeEvent (*lights[0], {70, 175}, {10, 10}, kLeft));
+    CHECK (states == std::array<bool, 6>{true, true, true, false, true, false});
+    sweep.mouseUp (makeEvent (*lights[0], {70, 175}, {10, 10}, kLeft));
+    sweep.mouseDrag (makeEvent (*lights[0], {10, 210}, {10, 10}, kLeft));
+    CHECK_FALSE (states[5]);
+}
+
+TEST_CASE ("Dragging down the playlist mutes every track on the way in one step", "[ui][playlist]")
+{
+    ClipFixture ui;
+    const int y = 36 + 22 + 24;
+    drag (ui.playlist, {128 + 100, y}, {128 + 60, y + 48 * 3});
+    const std::vector<Track> tracks = ui.project->getTracks();
+    CHECK (tracks[0].isMuted());
+    CHECK (tracks[3].isMuted());
+    CHECK_FALSE (tracks[4].isMuted());
+    CHECK (ui.project->getUndoManager().undo());
+    CHECK_FALSE (tracks[0].isMuted());
+    CHECK_FALSE (tracks[2].isMuted());
 }

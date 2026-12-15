@@ -3,6 +3,8 @@
 #include "ui/KeyboardCursor.h"
 #include "ui/PanGesture.h"
 
+#include "ui/ToggleSweep.h"
+
 namespace syntra
 {
 class MixerStrip;
@@ -39,6 +41,7 @@ private:
     std::vector<std::unique_ptr<MixerStrip>> strips;
     std::unique_ptr<SlotRack> slots;
     std::unique_ptr<PanGesture> pan;
+    ToggleSweep sweep{*this, ToggleSweep::Direction::Horizontal};
     KeyboardCursor controls{*this, [this] { return getKeyTargets(); }};
 };
 } // namespace syntra

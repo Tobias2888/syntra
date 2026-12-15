@@ -5,6 +5,7 @@
 #include "ui/Recording.h"
 #include "ui/Scale.h"
 #include "ui/ScrollOptions.h"
+#include "ui/StretchOptions.h"
 #include "ui/TimeGrid.h"
 
 #include <juce_audio_devices/juce_audio_devices.h>
@@ -105,6 +106,11 @@ public:
     FollowMode followMode = FollowMode::Centre;
     bool playsSelectedPanel = true;
     ScrollOptions scrolling;
+    bool matchesTempo = true;
+    StretchOptions stretching;
+    int velocityHeight = 72;
+    std::function<void()> optionsChanged;
+    std::map<juce::String, SoundInfo> sounds;
     Recording recording;
 
     Scale getScale() const { return Scale::load (project.getUiState()); }

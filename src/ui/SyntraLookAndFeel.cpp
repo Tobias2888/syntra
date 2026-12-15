@@ -195,6 +195,15 @@ void SyntraLookAndFeel::drawTreeviewPlusMinusBox (juce::Graphics& g, const juce:
 
 juce::Font SyntraLookAndFeel::getMenuBarFont (juce::MenuBarComponent&, int, const juce::String&) { return juce::FontOptions (14.0f); }
 
+void SyntraLookAndFeel::drawCallOutBoxBackground (juce::CallOutBox& box, juce::Graphics& g, const juce::Path& path, juce::Image&)
+{
+    juce::DropShadow (juce::Colours::black.withAlpha (0.6f), 10, {0, 3}).drawForPath (g, path);
+    g.setColour (box.findColour (themePanel));
+    g.fillPath (path);
+    g.setColour (box.findColour (themeAccent).withAlpha (0.6f));
+    g.strokePath (path, juce::PathStrokeType (1.2f));
+}
+
 juce::Font SyntraLookAndFeel::getPopupMenuFont() { return juce::FontOptions (14.0f); }
 
 juce::Font SyntraLookAndFeel::getComboBoxFont (juce::ComboBox&) { return juce::FontOptions (13.0f); }

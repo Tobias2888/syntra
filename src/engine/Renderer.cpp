@@ -18,7 +18,9 @@ Renderer::~Renderer()
 
 void Renderer::publish (std::unique_ptr<RenderSnapshot> snapshot)
 {
-    auto* old = pending.exchange (snapshot.release(), std::memory_order_acq_rel);
+    auto* old = pending.exchange (nullptr, std::memory_order_acq_rel);
+    snapshot->resumesNotes = snapshot->resumesNotes || (old != nullptr && old->resumesNotes);
+    pending.store (snapshot.release(), std::memory_order_release);
     delete old; // never seen by the audio thread
 }
 
@@ -173,10 +175,12 @@ void Renderer::handleCommand (const EngineCommand& c) noexcept
         sendAllNotesOff();
         break;
     case EngineCommand::Type::Play:
-        playing.store (true);
+        if (!playing.exchange (true) && current != nullptr)
+            startNotesInside (nullptr, *current, true);
         break;
     case EngineCommand::Type::Stop:
         playing.store (false);
+        nextPieceTick = -1.0;
         sendAllNotesOff();
         playPos = loopEnd.load() > loopStart.load() ? (double) loopStart.load() : 0.0;
         tick.store ((juce::int64) playPos);
@@ -187,6 +191,8 @@ void Renderer::handleCommand (const EngineCommand& c) noexcept
             releaseActiveNotes (*current);
         playPos = (double) juce::jmax ((juce::int64) 0, c.a);
         tick.store ((juce::int64) playPos);
+        if (playing.load() && current != nullptr)
+            startNotesInside (nullptr, *current, true);
         break;
     case EngineCommand::Type::SetLoop:
         loopStart.store (c.a);
@@ -222,13 +228,14 @@ void Renderer::emitEvents (const CompiledSequence& seq, juce::int64 fromTick, ju
 
         const int sample = juce::jlimit (0, numSamples - 1, sampleBase + (int) std::floor (((double) e.tick - startTick) / ticksPerSample));
         const juce::uint8 data[] = {e.status, e.key, e.velocity};
+        sendNoteStretch (ch, e, sample);
         ch.midi.addEvent (data, 3, sample);
 
         const auto ch0 = (juce::uint8) (e.status & 0x0f);
         if (e.isNoteOn())
         {
             if (numActiveNotes < kMaxActiveNotes)
-                activeNotes[(size_t) numActiveNotes++] = {ch.idHash, e.key, ch0, e.tick, e.length};
+                activeNotes[(size_t) numActiveNotes++] = {ch.idHash, e.key, ch0, e.tick, e.length, e.stretch};
         }
         else if (e.isNoteOff())
         {
@@ -329,6 +336,72 @@ void Renderer::renderClicks (float* const* output, int numOutputChannels, int of
     numClicks = 0;
 }
 
+void Renderer::addSongPiece (double startTick, int sample, int numSamples) noexcept
+{
+    if (mode.load() == 0 || numSamples <= 0 || numSongPieces >= (int) songPieces.size())
+        return;
+
+    const double ticksPerSample = current->bpm / 60.0 * kPpq / current->sampleRate;
+    const bool jumped = std::abs (startTick - nextPieceTick) > ticksPerSample * 2.0;
+    nextPieceTick = startTick + ticksPerSample * numSamples;
+    songPieces[(size_t) numSongPieces++] = {startTick, sample, numSamples, jumped};
+}
+
+void Renderer::renderAudioClips (double ticksPerSample) noexcept
+{
+    for (int i = 0; i < numSongPieces; ++i)
+    {
+        const SongPiece& piece = songPieces[(size_t) i];
+        for (AudioClipRender& clip : current->audioClips)
+        {
+            clip.addTo (current->inserts[(size_t) clip.insertPos].buffer, current->songTime, current->sampleRate, piece.startTick,
+                        ticksPerSample, piece.sample, piece.numSamples, piece.jumped);
+        }
+    }
+    numSongPieces = 0;
+}
+
+void Renderer::applyClipLevels (RenderSnapshot::ChannelRender& channel, juce::AudioBuffer<float>& audio, bool startsNotes) noexcept
+{
+    const double ticksPerSample = current->bpm / 60.0 * kPpq / current->sampleRate;
+    const int numSamples = audio.getNumSamples();
+    for (int position = 0; position < numSamples; position += kClipLevelBlockSize)
+    {
+        const int size = juce::jmin (kClipLevelBlockSize, numSamples - position);
+        const ClipLevel* loudest = nullptr;
+        double from = 0.0;
+        double to = 0.0;
+        for (int i = 0; i < numSongPieces; ++i)
+        {
+            const SongPiece& piece = songPieces[(size_t) i];
+            const int last = position + size - 1;
+            if (last < piece.sample || last >= piece.sample + piece.numSamples)
+                continue;
+
+            from = piece.startTick + (position - piece.sample) * ticksPerSample;
+            to = from + size * ticksPerSample;
+            for (const ClipLevel& clip : channel.clipLevels)
+            {
+                if (clip.isActive (to) && (loudest == nullptr || clip.levelAt (to) > loudest->levelAt (to)))
+                {
+                    loudest = &clip;
+                }
+            }
+        }
+
+        const bool isNeutral = channel.clipLevels.empty() || (loudest == nullptr && startsNotes);
+        const float target = loudest != nullptr ? loudest->levelAt (to) : (isNeutral ? 1.0f : channel.clipLevel);
+        const bool startsFade = loudest != nullptr && loudest->fadeIn > 0 && loudest->start != channel.clipStart;
+        const float start = startsFade ? loudest->levelAt (from) : channel.clipLevel;
+        for (int c = 0; c < audio.getNumChannels(); ++c)
+        {
+            audio.applyGainRamp (c, position, size, start, target);
+        }
+        channel.clipLevel = target;
+        channel.clipStart = loudest != nullptr ? loudest->start : -1;
+    }
+}
+
 void Renderer::scheduleSequence (int numSamples) noexcept
 {
     const auto& seq = mode.load() == 0 ? current->patternSequence : current->songSequence;
@@ -359,6 +432,7 @@ void Renderer::scheduleSequence (int numSamples) noexcept
     {
         if (end < (double) regionEnd)
         {
+            addSongPiece (start, sampleBase, numSamples - sampleBase);
             if (metronome.load())
                 scheduleClicks (start, end, ticksPerSample, sampleBase, numSamples);
             emitEvents (seq, (juce::int64) std::ceil (start), (juce::int64) std::ceil (end), false, start, ticksPerSample, sampleBase,
@@ -372,7 +446,9 @@ void Renderer::scheduleSequence (int numSamples) noexcept
         if (metronome.load())
             scheduleClicks (start, (double) regionEnd, ticksPerSample, sampleBase, numSamples);
         emitEvents (seq, (juce::int64) std::ceil (start), regionEnd, true, start, ticksPerSample, sampleBase, numSamples);
+        const int pieceStart = sampleBase;
         sampleBase = juce::jlimit (0, numSamples - 1, sampleBase + (int) std::floor (((double) regionEnd - start) / ticksPerSample));
+        addSongPiece (start, pieceStart, sampleBase - pieceStart);
         for (int i = 0; i < numActiveNotes; ++i)
         {
             for (auto& ch : current->channels)
@@ -434,8 +510,21 @@ void Renderer::carryOverState (const RenderSnapshot& from, RenderSnapshot& to) n
             {
                 ch.rampL = old.rampL;
                 ch.rampR = old.rampR;
+                ch.clipLevel = old.clipLevel;
+                ch.clipStart = old.clipStart;
                 break;
             }
+    for (AudioClipRender& clip : to.audioClips)
+    {
+        for (const AudioClipRender& old : from.audioClips)
+        {
+            if (old.idHash == clip.idHash)
+            {
+                clip.ramp = old.ramp;
+                break;
+            }
+        }
+    }
     for (auto& ins : to.inserts)
         for (auto& old : from.inserts)
             if (old.index == ins.index)
@@ -458,6 +547,94 @@ bool Renderer::isSequenceNoteDown (juce::int64 channelHash, int key, int midiCha
     return false;
 }
 
+void Renderer::sendNoteValue (RenderSnapshot::ChannelRender& channel, const SeqEvent& event, int controller, int value, int sample) noexcept
+{
+    for (int part = 0; part < 3; ++part)
+    {
+        const juce::uint8 data[] = {(juce::uint8) (0xb0 | (event.status & 0x0f)), (juce::uint8) (controller + part),
+                                    (juce::uint8) ((value >> (7 * part)) & 0x7f)};
+        channel.midi.addEvent (data, 3, sample);
+    }
+}
+
+void Renderer::sendNoteStretch (RenderSnapshot::ChannelRender& channel, const SeqEvent& event, int sample) noexcept
+{
+    if (!channel.startsInsideNotes || !event.isNoteOn() || !event.stretch.isChanged())
+        return;
+
+    sendNoteValue (channel, event, kNoteSpeedController, event.stretch.getSpeedCode(), sample);
+    const juce::uint8 status = (juce::uint8) (0xb0 | (event.status & 0x0f));
+    const juce::uint8 stretchMode[] = {status, (juce::uint8) kNoteStretchModeController, event.stretch.mode};
+    const juce::uint8 pitch[] = {status, (juce::uint8) kNoteStretchPitchController, (juce::uint8) (64 + event.stretch.pitch)};
+    channel.midi.addEvent (stretchMode, 3, sample);
+    channel.midi.addEvent (pitch, 3, sample);
+}
+
+void Renderer::continueAt (RenderSnapshot& snapshot, const SeqEvent& event) noexcept
+{
+    const bool isPattern = mode.load() == 0;
+    RenderSnapshot::ChannelRender& channel = snapshot.channels[(size_t) event.channel];
+    if (channel.startsInsideNotes)
+    {
+        const double seconds = isPattern ? (playPos - (double) event.tick) * 60.0 / (snapshot.bpm * kPpq)
+                                         : snapshot.songTime.secondsAt (playPos) - snapshot.songTime.secondsAt ((double) event.tick);
+        const int elapsed = (int) juce::jlimit (0.0, (double) (1 << 21) - 1.0, seconds * 1000.0);
+        sendNoteValue (channel, event, kNoteElapsedController, elapsed, 0);
+        sendNoteStretch (channel, event, 0);
+    }
+
+    const CompiledSequence& sequence = isPattern ? snapshot.patternSequence : snapshot.songSequence;
+    const int midiChannel0 = event.status & 0x0f;
+    for (size_t i = sequence.lowerBound (event.tick); midiChannel0 > 0 && i < sequence.events.size(); ++i)
+    {
+        const SeqEvent& expression = sequence.events[i];
+        if ((double) expression.tick > playPos)
+            break;
+        if (expression.isNoteOn() || expression.isNoteOff() || expression.channel != event.channel ||
+            (expression.status & 0x0f) != midiChannel0)
+            continue;
+
+        const juce::uint8 data[] = {expression.status, expression.key, expression.velocity};
+        channel.midi.addEvent (data, 3, 0);
+    }
+
+    const juce::uint8 on[] = {event.status, event.key, event.velocity};
+    channel.midi.addEvent (on, 3, 0);
+}
+
+void Renderer::startNotesInside (const RenderSnapshot* from, RenderSnapshot& to, bool onlyRecordings) noexcept
+{
+    const bool isPattern = mode.load() == 0;
+    const CompiledSequence& sequence = isPattern ? to.patternSequence : to.songSequence;
+    for (const SeqEvent& event : sequence.events)
+    {
+        if ((double) event.tick >= playPos)
+            return;
+        if (!event.isNoteOn() || (double) (event.tick + event.length) <= playPos || numActiveNotes >= kMaxActiveNotes ||
+            !juce::isPositiveAndBelow (event.channel, (int) to.channels.size()))
+            continue;
+
+        const RenderSnapshot::ChannelRender& channel = to.channels[(size_t) event.channel];
+        const juce::uint8 midiChannel0 = (juce::uint8) (event.status & 0x0f);
+        if ((onlyRecordings && !channel.startsInsideNotes) || isSequenceNoteDown (channel.idHash, event.key, midiChannel0))
+            continue;
+
+        bool isNew = true;
+        const CompiledSequence* before = from == nullptr ? nullptr : (isPattern ? &from->patternSequence : &from->songSequence);
+        for (size_t i = before == nullptr ? 0 : before->lowerBound (event.tick);
+             before != nullptr && i < before->events.size() && before->events[i].tick == event.tick && isNew; ++i)
+        {
+            const SeqEvent& old = before->events[i];
+            isNew = !(old.status == event.status && old.key == event.key && old.channel == event.channel);
+        }
+        if (isNew)
+        {
+            continueAt (to, event);
+            activeNotes[(size_t) numActiveNotes++] = {channel.idHash, event.key, midiChannel0, event.tick, event.length, event.stretch};
+        }
+    }
+}
+
 const SeqEvent* Renderer::findReplacement (const RenderSnapshot& from, const RenderSnapshot& to, int oldChannel, int newChannel,
                                            int replaced) const noexcept
 {
@@ -475,7 +652,8 @@ const SeqEvent* Renderer::findReplacement (const RenderSnapshot& from, const Ren
         for (size_t e = before.lowerBound (event.tick); e < before.events.size() && before.events[e].tick == event.tick && isNew; ++e)
         {
             const SeqEvent& old = before.events[e];
-            isNew = !(old.isNoteOn() && old.channel == oldChannel && old.key == event.key && old.status == event.status);
+            isNew = !(old.isNoteOn() && old.channel == oldChannel && old.key == event.key && old.status == event.status &&
+                      old.stretch == event.stretch);
         }
         if (isNew && !isSequenceNoteDown (to.channels[(size_t) newChannel].idHash, event.key, event.status & 0x0f, replaced))
             return &event;
@@ -514,9 +692,12 @@ void Renderer::releaseChangedNotes (const RenderSnapshot& from, RenderSnapshot& 
             {
                 const auto& ev = seq.events[e];
                 keep = ev.isNoteOn() && ev.channel == newIndex && ev.key == a.key && (ev.status & 0x0f) == a.midiChannel0 &&
-                       (ev.length == a.length || (double) (ev.tick + ev.length) > playPos);
+                       ev.stretch == a.stretch && (ev.length == a.length || (double) (ev.tick + ev.length) > playPos);
                 if (keep)
+                {
                     a.length = ev.length;
+                    a.stretch = ev.stretch;
+                }
             }
         }
 
@@ -529,7 +710,21 @@ void Renderer::releaseChangedNotes (const RenderSnapshot& from, RenderSnapshot& 
         {
             const juce::uint8 off[] = {(juce::uint8) (0x80 | a.midiChannel0), a.key, 0};
             const SeqEvent* moved = playing.load() ? findReplacement (from, to, oldIndex, newIndex, i) : nullptr;
-            if (moved != nullptr && moved->key == a.key && (moved->status & 0x0f) == a.midiChannel0)
+            const bool samePlace =
+                moved != nullptr && moved->tick == a.onTick && (moved->status & 0x0f) == a.midiChannel0 && moved->stretch == a.stretch;
+            if (samePlace && to.channels[(size_t) newIndex].startsInsideNotes)
+            {
+                const juce::uint8 continues[] = {(juce::uint8) (0xb0 | a.midiChannel0), (juce::uint8) kNoteContinuesController, a.key};
+                const juce::uint8 on[] = {moved->status, moved->key, moved->velocity};
+                to.channels[(size_t) newIndex].midi.addEvent (continues, 3, 0);
+                sendNoteStretch (to.channels[(size_t) newIndex], *moved, 0);
+                to.channels[(size_t) newIndex].midi.addEvent (on, 3, 0);
+                a = {a.channelHash, moved->key, a.midiChannel0, moved->tick, moved->length, moved->stretch};
+                ++i;
+                continue;
+            }
+            if (moved != nullptr && moved->key == a.key && (moved->status & 0x0f) == a.midiChannel0 &&
+                !to.channels[(size_t) newIndex].startsInsideNotes)
             {
                 a.onTick = moved->tick;
                 a.length = moved->length;
@@ -539,9 +734,8 @@ void Renderer::releaseChangedNotes (const RenderSnapshot& from, RenderSnapshot& 
             if (moved != nullptr)
             {
                 to.channels[(size_t) newIndex].midi.addEvent (off, 3, 0);
-                const juce::uint8 on[] = {moved->status, moved->key, moved->velocity};
-                to.channels[(size_t) newIndex].midi.addEvent (on, 3, 0);
-                a = {a.channelHash, moved->key, (juce::uint8) (moved->status & 0x0f), moved->tick, moved->length};
+                continueAt (to, *moved);
+                a = {a.channelHash, moved->key, (juce::uint8) (moved->status & 0x0f), moved->tick, moved->length, moved->stretch};
                 ++i;
                 continue;
             }
@@ -570,6 +764,8 @@ void Renderer::swapInPendingSnapshot() noexcept
         carryOverState (*current, *next);
         if (numActiveNotes > 0)
             releaseChangedNotes (*current, *next);
+        if (next->resumesNotes && playing.load())
+            startNotesInside (current, *next, false);
         retired.push (current); // after this the message thread may delete it
     }
 
@@ -711,7 +907,7 @@ void Renderer::applyAutomation() noexcept
             current->mainGain = faderToGain (v);
             break;
         case Kind::Tempo:
-            current->bpm = kAutomationMinBpm + (double) v * (kAutomationMaxBpm - kAutomationMinBpm);
+            current->bpm = automationToBpm (v);
             bpm.store (current->bpm);
             break;
         case Kind::Param:
@@ -746,6 +942,15 @@ void Renderer::processChunk (float* const* output, int numOutputChannels, int of
 
         juce::AudioBuffer<float> view (ch.scratch.getArrayOfWritePointers(), procChannels, numSamples);
         view.clear();
+        const bool hasClipLevels = !ch.clipLevels.empty() || ch.clipLevel != 1.0f;
+        bool startsNotes = false;
+        if (hasClipLevels)
+        {
+            for (const juce::MidiMessageMetadata message : ch.midi)
+            {
+                startsNotes = startsNotes || (message.numBytes == 3 && (message.data[0] & 0xf0) == 0x90 && message.data[2] > 0);
+            }
+        }
         if (ch.thirdParty)
         {
             SYNTRA_RTSAN_UNCHECKED_SCOPE;
@@ -754,6 +959,10 @@ void Renderer::processChunk (float* const* output, int numOutputChannels, int of
         else
             proc->processBlock (view, ch.midi);
         ch.midi.clear();
+        if (hasClipLevels)
+        {
+            applyClipLevels (ch, view, startsNotes);
+        }
 
         const float toL = ch.muted ? 0.0f : ch.gainL, toR = ch.muted ? 0.0f : ch.gainR;
         const float fromL = ch.rampL < 0.0f ? toL : ch.rampL, fromR = ch.rampR < 0.0f ? toR : ch.rampR;
@@ -766,6 +975,8 @@ void Renderer::processChunk (float* const* output, int numOutputChannels, int of
         target.addFromWithRamp (0, 0, view.getReadPointer (0), numSamples, fromL, toL);
         target.addFromWithRamp (1, 0, view.getReadPointer (procChannels > 1 ? 1 : 0), numSamples, fromR, toR);
     }
+
+    renderAudioClips (current->bpm / 60.0 * kPpq / current->sampleRate);
 
     // Inserts in dependency order; the master comes last and goes to the output
     for (int pos : current->insertOrder)

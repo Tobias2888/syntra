@@ -18,6 +18,7 @@ public:
     ~BrowserPanel() override;
 
     void setTab (Tab newTab);
+    void showTempoMatching();
 
     bool arrowPressed (juce::Point<int> direction, const juce::ModifierKeys& mods) override;
     bool enterPressed() override;
@@ -45,6 +46,7 @@ private:
     std::unique_ptr<TabBar> tabBar;
     juce::TextEditor search;
     IconButton addFolderButton;
+    juce::ToggleButton tempoButton;
     juce::TreeView tree;
     std::unique_ptr<juce::TreeViewItem> root;
     std::array<std::unique_ptr<juce::XmlElement>, 2> openness;

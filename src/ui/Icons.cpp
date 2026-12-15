@@ -147,6 +147,9 @@ juce::Path createIcon (Icon icon)
         addLine (path, 9.5f, 6.0f, 15.0f, 12.0f);
         path.lineTo (9.5f, 18.0f);
         return stroked (path);
+    case Icon::Expand:
+        path.addTriangle (5.0f, 9.0f, 19.0f, 9.0f, 12.0f, 17.0f);
+        return path;
     case Icon::Slide:
         path.addTriangle (4.0f, 18.5f, 20.0f, 18.5f, 20.0f, 5.5f);
         return path;

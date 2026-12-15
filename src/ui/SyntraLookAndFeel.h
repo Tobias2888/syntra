@@ -28,6 +28,7 @@ public:
     void drawTreeviewPlusMinusBox (juce::Graphics& g, const juce::Rectangle<float>& area, juce::Colour background, bool open,
                                    bool over) override;
     juce::Font getPopupMenuFont() override;
+    void drawCallOutBoxBackground (juce::CallOutBox& box, juce::Graphics& g, const juce::Path& path, juce::Image& cache) override;
     juce::Font getComboBoxFont (juce::ComboBox& box) override;
     juce::Font getTextButtonFont (juce::TextButton& button, int height) override;
     int getDefaultScrollbarWidth() override;
