@@ -73,10 +73,16 @@ inline double automationToBpm (float value) noexcept
 /** One piece of an automation curve on the song timeline. */
 struct AutomationSegment
 {
-    juce::int64 start = 0, end = 0; // [start, end)
-    float from = 0.0f, to = 0.0f;   // normalized values
+    juce::int64 start = 0, end = 0; // [start, end): where this segment is active
+    float from = 0.0f, to = 0.0f;   // normalized values at curveStart and curveEnd
     float tension = 0.0f;           // -1..1, bends the curve
     int shape = 0;                  // 0 linear, 1 hold (stay at `from`), 2 smooth (S-curve)
+    // The whole curve between two automation points. A clip edge can cut it: then [start, end) is only part of
+    // [curveStart, curveEnd), and the bend is still computed over the whole curve. curveEnd <= curveStart = same as start/end.
+    juce::int64 curveStart = 0, curveEnd = 0;
+
+    /** Value of the curve at `tick` (clamped to the curve's span). */
+    float valueAt (double tick) const noexcept;
 };
 
 /** A compiled automation clip set for one target. Values are normalized 0..1. */

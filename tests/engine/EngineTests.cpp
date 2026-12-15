@@ -781,3 +781,36 @@ TEST_CASE ("MIDI learn maps a controller, which then moves its target", "[engine
     project->getUndoManager().undo();
     CHECK (project->getControllerMappings().size() == 1);
 }
+
+TEST_CASE ("Clip edges inside a bent automation curve play the drawn curve (issue #53)", "[automation]")
+{
+    auto project = Project::createDefault();
+    auto automation = project->addAutomation ("master/volume", "Volume", nullptr);
+    automation.addPoint (0, 0.1f, nullptr).setTension (0.6f, nullptr);
+    automation.addPoint (1920, 0.9f, nullptr);
+
+    // the uncut curve: one clip over all of it
+    auto full = project->addClip ("automation", automation.getId(), 0, 0, 1920, nullptr);
+    const auto reference = compileAutomation (automation, project->getClips());
+
+    for (auto [offset, length] : {std::pair<juce::int64, juce::int64>{480, 1440}, {0, 1000}, {300, 900}})
+    {
+        INFO ("offset " << offset << ", length " << length);
+        full.setOffset (offset, nullptr);
+        full.setLength (length, nullptr);
+        full.setStart (5000, nullptr); // anywhere on the timeline
+        const auto cut = compileAutomation (automation, project->getClips());
+        for (juce::int64 t = 0; t < length; t += 37)
+        {
+            float expected = 0.0f, actual = 0.0f;
+            REQUIRE (reference.valueAt ((double) (offset + t), expected));
+            REQUIRE (cut.valueAt ((double) (5000 + t), actual));
+            CHECK (std::abs (actual - expected) < 1.0e-5f);
+        }
+        // after the clip the value holds where the clip ended
+        float end = 0.0f, after = 0.0f;
+        REQUIRE (reference.valueAt ((double) (offset + length), end));
+        REQUIRE (cut.valueAt ((double) (5000 + length + 100), after));
+        CHECK (std::abs (after - end) < 1.0e-5f);
+    }
+}

@@ -345,6 +345,24 @@ std::map<int, std::vector<ClipLevel>> compileClipLevels (const Project& project,
     return levels;
 }
 
+float AutomationSegment::valueAt (double tick) const noexcept
+{
+    if (shape == 1)
+        return from;
+    const bool cut = curveEnd > curveStart;
+    const double a = (double) (cut ? curveStart : start), b = (double) (cut ? curveEnd : end);
+    if (b <= a)
+        return to;
+    double x = juce::jlimit (0.0, 1.0, (tick - a) / (b - a));
+    if (shape == 2)
+        x = x * x * (3.0 - 2.0 * x);
+    else if (tension > 0.001f)
+        x = std::pow (x, 1.0 + 4.0 * tension);
+    else if (tension < -0.001f)
+        x = 1.0 - std::pow (1.0 - x, 1.0 - 4.0 * tension);
+    return from + (to - from) * (float) x;
+}
+
 bool AutomationLane::valueAt (double tick, float& value) const noexcept
 {
     if (segments.empty() || tick < (double) segments.front().start)
@@ -353,24 +371,8 @@ bool AutomationLane::valueAt (double tick, float& value) const noexcept
     auto it = std::upper_bound (segments.begin(), segments.end(), tick,
                                 [] (double t, const AutomationSegment& s) { return t < (double) s.start; });
     const auto& seg = *std::prev (it);
-    if (tick >= (double) seg.end || seg.end <= seg.start)
-    {
-        value = seg.shape == 1 ? seg.from : seg.to;
-        return true;
-    }
-    double x = (tick - (double) seg.start) / (double) (seg.end - seg.start);
-    if (seg.shape == 1)
-    {
-        value = seg.from;
-        return true;
-    }
-    if (seg.shape == 2)
-        x = x * x * (3.0 - 2.0 * x);
-    else if (seg.tension > 0.001f)
-        x = std::pow (x, 1.0 + 4.0 * seg.tension);
-    else if (seg.tension < -0.001f)
-        x = 1.0 - std::pow (1.0 - x, 1.0 - 4.0 * seg.tension);
-    value = seg.from + (seg.to - seg.from) * (float) x;
+    // after the segment the value holds where it ended
+    value = seg.valueAt (juce::jmin (tick, (double) seg.end));
     return true;
 }
 
@@ -416,20 +418,22 @@ AutomationLane compileAutomation (const Automation& automation, const std::vecto
         for (size_t i = 0; i + 1 < ticks.size(); ++i)
         {
             const auto a = ticks[i], b = ticks[i + 1];
-            AutomationSegment seg{a + shift, b + shift, valueAt (a), valueAt (b - 1 > a ? b : b), 0.0f, 0};
-            // keep the shape/tension of the point that starts this piece of the curve
-            for (size_t k = 0; k < points.size(); ++k)
-                if (points[k].getTick() <= a && (k + 1 == points.size() || points[k + 1].getTick() > a))
+            AutomationSegment seg;
+            seg.start = a + shift;
+            seg.end = b + shift;
+            seg.shape = 1; // before the first / after the last point: constant
+            seg.from = seg.to = valueAt (a);
+            // the curve between the two points around this piece: keep its full span, the clip only cuts it
+            for (size_t k = 0; k + 1 < points.size(); ++k)
+                if (points[k].getTick() <= a && points[k + 1].getTick() > a)
                 {
                     seg.shape = shapeOf (points[k]);
                     seg.tension = points[k].getTension();
-                    if (k + 1 == points.size() || a < points.front().getTick())
-                        seg.shape = 1; // before the first / after the last point: constant
+                    seg.from = points[k].getValue();
+                    seg.to = seg.shape == 1 ? seg.from : points[k + 1].getValue();
+                    seg.curveStart = points[k].getTick() + shift;
+                    seg.curveEnd = points[k + 1].getTick() + shift;
                 }
-            if (a < points.front().getTick())
-                seg.shape = 1;
-            if (seg.shape == 1)
-                seg.to = seg.from;
             lane.segments.push_back (seg);
         }
     }
