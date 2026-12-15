@@ -77,6 +77,8 @@ private:
 
 inline constexpr int kNoteElapsedController = 102;
 inline constexpr int kNoteContinuesController = 105;
+inline constexpr int kNoteSpeedController = 106;
+inline constexpr double kNoteSpeedSteps = 262144.0;
 
 class BuiltinProcessor : public juce::AudioProcessor
 {

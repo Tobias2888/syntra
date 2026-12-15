@@ -1,5 +1,7 @@
 #include "ui/ClipActions.h"
 
+#include "ui/TempoDetection.h"
+
 #include <juce_audio_formats/juce_audio_formats.h>
 
 #include <cmath>
@@ -11,20 +13,6 @@ namespace
     constexpr double kSlowestGuess = 60.0;
     constexpr double kFastestGuess = 200.0;
     constexpr double kSameTempo = 0.05;
-
-    double findTempoInName (const juce::String& name)
-    {
-        const juce::String lower = name.toLowerCase();
-        const int position = lower.indexOf ("bpm");
-        if (position < 0)
-            return 0.0;
-
-        const juce::String before = lower.substring (0, position).trimCharactersAtEnd (" _-");
-        const double leading = before.getTrailingIntValue();
-        const double trailing = lower.substring (position + 3).trimCharactersAtStart (" _-").getDoubleValue();
-        const double bpm = leading > 0.0 ? leading : trailing;
-        return bpm >= 40.0 && bpm <= 300.0 ? bpm : 0.0;
-    }
 } // namespace
 
 const std::array<StretchMode, 4>& getStretchModes()
@@ -97,21 +85,37 @@ double getSoundSeconds (const juce::File& file)
 
 juce::int64 secondsToTicks (double seconds, double bpm) { return std::llround (seconds * bpm / 60.0 * kPpq); }
 
-std::vector<TempoGuess> guessTempos (double seconds, const juce::String& name)
+double getSoundTempo (UiContext& context, const juce::File& file)
+{
+    const juce::String path = file.getFullPathName();
+    const std::map<juce::String, double>::const_iterator known = context.soundTempos.find (path);
+    if (known != context.soundTempos.end())
+        return known->second;
+
+    return context.soundTempos[path] = detectTempo (file);
+}
+
+double getMatchingSpeed (UiContext& context, const juce::File& file)
+{
+    const double target = context.project.getBpm();
+    const double tempo = context.matchesTempo ? foldTempo (getSoundTempo (context, file), target) : 0.0;
+    return tempo > 0.0 ? target / tempo : 1.0;
+}
+
+std::vector<TempoGuess> guessTempos (double seconds, double known)
 {
     std::vector<TempoGuess> guesses;
     if (seconds <= 0.0)
         return guesses;
 
-    const double named = findTempoInName (name);
-    if (named > 0.0)
+    if (known > 0.0)
     {
-        guesses.push_back ({named, juce::roundToInt (seconds * named / 60.0)});
+        guesses.push_back ({known, juce::roundToInt (seconds * known / 60.0)});
     }
     for (int beats = 1; beats <= 1024; beats *= 2)
     {
         const double bpm = beats * 60.0 / seconds;
-        if (bpm >= kSlowestGuess && bpm <= kFastestGuess && std::abs (bpm - named) > kSameTempo)
+        if (bpm >= kSlowestGuess && bpm <= kFastestGuess && std::abs (bpm - known) > kSameTempo)
         {
             guesses.push_back ({bpm, beats});
         }
@@ -122,7 +126,7 @@ std::vector<TempoGuess> guessTempos (double seconds, const juce::String& name)
 void addTempoItems (juce::PopupMenu& menu, UiContext& context, const Clip& clip, double seconds)
 {
     const AudioFile file = context.project.findAudioFile (clip.getRefId());
-    for (const TempoGuess& guess : guessTempos (seconds, file.getName()))
+    for (const TempoGuess& guess : guessTempos (seconds, getSoundTempo (context, juce::File (file.getPath()))))
     {
         const juce::String text = juce::String (guess.bpm, 1) + " BPM  (" + juce::String (guess.beats) + " " + TRANS ("beats") + ")";
         menu.addItem (text,

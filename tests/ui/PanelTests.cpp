@@ -16,6 +16,7 @@
 #include "ui/PlaylistView.h"
 #include "ui/SettingsView.h"
 #include "ui/SyntraLookAndFeel.h"
+#include "ui/TempoDetection.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -1916,15 +1917,15 @@ TEST_CASE ("Changing the speed back and forth restores the length exactly", "[ui
 
 TEST_CASE ("The tempo of a loop is guessed from its length and name", "[ui][playlist]")
 {
-    const std::vector<TempoGuess> loop = guessTempos (8.0, "Loop");
+    const std::vector<TempoGuess> loop = guessTempos (8.0, 0.0);
     REQUIRE (loop.size() == 2);
     CHECK (loop.front().bpm == 60.0);
     CHECK (loop.back().bpm == 120.0);
     CHECK (loop.back().beats == 16);
-    const std::vector<TempoGuess> named = guessTempos (8.0, "Drums_90_BPM_dry");
+    const std::vector<TempoGuess> named = guessTempos (8.0, findTempoInName ("Drums_90_BPM_dry"));
     REQUIRE (named.size() == 3);
     CHECK (named.front().bpm == 90.0);
-    CHECK (guessTempos (0.0, "Loop 90bpm").empty());
+    CHECK (guessTempos (0.0, 90.0).empty());
 }
 
 TEST_CASE ("Double clicking the pattern name in the rack renames the pattern", "[ui][rack]")
@@ -1950,4 +1951,112 @@ TEST_CASE ("Double clicking the pattern name in the rack renames the pattern", "
     CHECK_FALSE (editor->isVisible());
     CHECK (ui.project->getUndoManager().undo());
     CHECK (pattern.getName() != "Verse");
+}
+
+namespace
+{
+juce::AudioBuffer<float> createBeat (double bpm, double seconds, bool hasDrums, bool hasTone)
+{
+    constexpr double rate = 44100.0;
+    juce::AudioBuffer<float> audio (1, static_cast<int> (rate * seconds));
+    audio.clear();
+    juce::Random random (7);
+    const double step = 60.0 / bpm / 4.0;
+    for (int hit = 0; hasDrums && hit * step < seconds; ++hit)
+    {
+        const int inBar = hit % 16;
+        const bool kick = inBar == 0 || inBar == 7 || inBar == 8 || inBar == 10;
+        const bool snare = inBar == 4 || inBar == 12;
+        const bool hat = inBar % 2 == 0;
+        const int start = static_cast<int> (hit * step * rate);
+        for (int i = 0; i < 6000 && start + i < audio.getNumSamples(); ++i)
+        {
+            const float t = static_cast<float> (i / rate);
+            const float noise = random.nextFloat() * 2.0f - 1.0f;
+            float value = kick ? 0.8f * std::sin (330.0f * t) * std::exp (-t * 20.0f) : 0.0f;
+            value += snare ? 0.5f * noise * std::exp (-t * 25.0f) : 0.0f;
+            value += hat ? 0.15f * noise * std::exp (-t * 80.0f) : 0.0f;
+            audio.addSample (0, start + i, value);
+        }
+    }
+    for (int i = 0; hasTone && i < audio.getNumSamples(); ++i)
+    {
+        const double t = i / rate;
+        audio.addSample (0, i, 0.15f * static_cast<float> (std::sin (t * 1382.0) + std::sin (t * 1741.0)));
+    }
+    return audio;
+}
+} // namespace
+
+TEST_CASE ("The tempo of drum loops and longer recordings is detected", "[ui][tempo]")
+{
+    for (const double bpm : {72.0, 87.0, 93.5, 100.0, 120.0, 128.0, 140.0, 174.0})
+    {
+        INFO ("tempo " << bpm);
+        for (const double bars : {1.0, 2.0, 4.0})
+        {
+            const double loop = detectTempo (createBeat (bpm, bars * 240.0 / bpm, true, true), 44100.0, true);
+            CHECK (std::abs (foldTempo (loop, bpm) - bpm) < 0.02);
+        }
+        const double song = detectTempo (createBeat (bpm, 45.3, true, true), 44100.0, false);
+        CHECK (std::abs (foldTempo (song, bpm) - bpm) < 0.05);
+    }
+}
+
+TEST_CASE ("Sounds without a beat have no tempo", "[ui][tempo]")
+{
+    CHECK (detectTempo (createBeat (120.0, 6.0, false, true), 44100.0, true) == 0.0);
+    CHECK (detectTempo (createBeat (120.0, 6.0, false, false), 44100.0, true) == 0.0);
+
+    juce::AudioBuffer<float> hit (1, 44100 * 3);
+    juce::AudioBuffer<float> noise (1, 44100 * 8);
+    juce::Random random (3);
+    for (int i = 0; i < hit.getNumSamples(); ++i)
+    {
+        hit.setSample (0, i, (random.nextFloat() - 0.5f) * std::exp (-static_cast<float> (i) / 12000.0f));
+    }
+    for (int i = 0; i < noise.getNumSamples(); ++i)
+    {
+        noise.setSample (0, i, random.nextFloat() - 0.5f);
+    }
+    CHECK (detectTempo (hit, 44100.0, true) == 0.0);
+    CHECK (detectTempo (noise, 44100.0, true) == 0.0);
+}
+
+TEST_CASE ("Half and double tempo count as the same beat", "[ui][tempo]")
+{
+    CHECK (foldTempo (70.0, 140.0) == 140.0);
+    CHECK (foldTempo (174.0, 90.0) == 87.0);
+    CHECK (foldTempo (100.0, 120.0) == 100.0);
+    CHECK (foldTempo (0.0, 120.0) == 0.0);
+}
+
+TEST_CASE ("Match BPM stretches dropped sounds to the song", "[ui][tempo]")
+{
+    ClipFixture ui;
+    ui.project->setBpm (130.0, nullptr);
+    const juce::TemporaryFile folder;
+    REQUIRE (folder.getFile().createDirectory().wasOk());
+    const juce::File sound = folder.getFile().getChildFile ("Loop.wav");
+    {
+        const juce::AudioBuffer<float> audio = createBeat (100.0, 4.8, true, false);
+        juce::WavAudioFormat format;
+        std::unique_ptr<juce::OutputStream> stream = sound.createOutputStream();
+        const std::unique_ptr<juce::AudioFormatWriter> writer = format.createWriterFor (
+            stream, juce::AudioFormatWriterOptions{}.withSampleRate (44100.0).withNumChannels (1).withBitsPerSample (16));
+        REQUIRE (writer != nullptr);
+        writer->writeFromAudioSampleBuffer (audio, 0, audio.getNumSamples());
+    }
+    const Asset asset{Asset::Kind::Sound, sound.getFullPathName(), "Loop"};
+
+    const Clip matched = addAssetClip (ui.context, asset, 7, 0, nullptr);
+    CHECK (std::abs (static_cast<double> (matched.getLength() - kPpq * 8)) <= 1.0);
+    CHECK (matched.getStretchMode() == "stretch");
+    CHECK (std::abs (matched.getSpeed() - 1.3) < 0.001);
+
+    ui.context.matchesTempo = false;
+    const Clip original = addAssetClip (ui.context, asset, 8, 0, nullptr);
+    CHECK (original.getSpeed() == 1.0);
+    CHECK (original.getLength() == secondsToTicks (4.8, 130.0));
+    folder.getFile().deleteRecursively();
 }

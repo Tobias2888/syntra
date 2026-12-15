@@ -204,6 +204,8 @@ private:
     void updateMeter (int insert, const float* l, const float* r, int numSamples) noexcept;
     void handleLiveMidi() noexcept;
     void carryOverState (const RenderSnapshot& from, RenderSnapshot& to) noexcept;
+    void sendNoteValue (RenderSnapshot::ChannelRender& channel, const SeqEvent& event, int controller, int value, int sample) noexcept;
+    void sendNoteSpeed (RenderSnapshot::ChannelRender& channel, const SeqEvent& event, int sample) noexcept;
     void continueAt (RenderSnapshot::ChannelRender& channel, const SeqEvent& event, double bpm) noexcept;
     const SeqEvent* findReplacement (const RenderSnapshot& from, const RenderSnapshot& to, int oldChannel, int newChannel,
                                      int replaced) const noexcept;
@@ -284,6 +286,7 @@ private:
         juce::uint8 key;
         juce::uint8 midiChannel0; // 0..15
         juce::int64 onTick, length;
+        float speed = 1.0f;
     };
     std::array<ActiveNote, kMaxActiveNotes> activeNotes{};
     int numActiveNotes = 0;

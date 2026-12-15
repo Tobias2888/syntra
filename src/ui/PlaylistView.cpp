@@ -1001,7 +1001,7 @@ private:
                 dropSound = asset->value;
                 dropSoundLength = getSoundLength (context, juce::File (dropSound));
             }
-            return dropSoundLength;
+            return std::llround (static_cast<double> (dropSoundLength) / getMatchingSpeed (context, juce::File (dropSound)));
         }
         return pattern.isValid() ? pattern.getLengthTicks() : grid.barTicks;
     }

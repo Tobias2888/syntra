@@ -223,13 +223,14 @@ void Renderer::emitEvents (const CompiledSequence& seq, juce::int64 fromTick, ju
 
         const int sample = juce::jlimit (0, numSamples - 1, sampleBase + (int) std::floor (((double) e.tick - startTick) / ticksPerSample));
         const juce::uint8 data[] = {e.status, e.key, e.velocity};
+        sendNoteSpeed (ch, e, sample);
         ch.midi.addEvent (data, 3, sample);
 
         const auto ch0 = (juce::uint8) (e.status & 0x0f);
         if (e.isNoteOn())
         {
             if (numActiveNotes < kMaxActiveNotes)
-                activeNotes[(size_t) numActiveNotes++] = {ch.idHash, e.key, ch0, e.tick, e.length};
+                activeNotes[(size_t) numActiveNotes++] = {ch.idHash, e.key, ch0, e.tick, e.length, e.speed};
         }
         else if (e.isNoteOff())
         {
@@ -498,18 +499,33 @@ bool Renderer::isSequenceNoteDown (juce::int64 channelHash, int key, int midiCha
     return false;
 }
 
+void Renderer::sendNoteValue (RenderSnapshot::ChannelRender& channel, const SeqEvent& event, int controller, int value, int sample) noexcept
+{
+    for (int part = 0; part < 3; ++part)
+    {
+        const juce::uint8 data[] = {(juce::uint8) (0xb0 | (event.status & 0x0f)), (juce::uint8) (controller + part),
+                                    (juce::uint8) ((value >> (7 * part)) & 0x7f)};
+        channel.midi.addEvent (data, 3, sample);
+    }
+}
+
+void Renderer::sendNoteSpeed (RenderSnapshot::ChannelRender& channel, const SeqEvent& event, int sample) noexcept
+{
+    if (!channel.startsInsideNotes || !event.isNoteOn() || juce::exactlyEqual (event.speed, 1.0f))
+        return;
+
+    const double value = (std::log2 ((double) event.speed) + 4.0) * kNoteSpeedSteps;
+    sendNoteValue (channel, event, kNoteSpeedController, (int) juce::jlimit (0.0, (double) ((1 << 21) - 1), value + 0.5), sample);
+}
+
 void Renderer::continueAt (RenderSnapshot::ChannelRender& channel, const SeqEvent& event, double tempo) noexcept
 {
     if (channel.startsInsideNotes)
     {
         const double milliseconds = (playPos - (double) event.tick) * 60000.0 / (tempo * kPpq);
         const int elapsed = (int) juce::jlimit (0.0, (double) (1 << 21) - 1.0, milliseconds);
-        for (int part = 0; part < 3; ++part)
-        {
-            const juce::uint8 controller[] = {(juce::uint8) (0xb0 | (event.status & 0x0f)), (juce::uint8) (kNoteElapsedController + part),
-                                              (juce::uint8) ((elapsed >> (7 * part)) & 0x7f)};
-            channel.midi.addEvent (controller, 3, 0);
-        }
+        sendNoteValue (channel, event, kNoteElapsedController, elapsed, 0);
+        sendNoteSpeed (channel, event, 0);
     }
 
     const juce::uint8 on[] = {event.status, event.key, event.velocity};
@@ -533,7 +549,8 @@ const SeqEvent* Renderer::findReplacement (const RenderSnapshot& from, const Ren
         for (size_t e = before.lowerBound (event.tick); e < before.events.size() && before.events[e].tick == event.tick && isNew; ++e)
         {
             const SeqEvent& old = before.events[e];
-            isNew = !(old.isNoteOn() && old.channel == oldChannel && old.key == event.key && old.status == event.status);
+            isNew = !(old.isNoteOn() && old.channel == oldChannel && old.key == event.key && old.status == event.status &&
+                      (!to.channels[(size_t) newChannel].startsInsideNotes || juce::exactlyEqual (old.speed, event.speed)));
         }
         if (isNew && !isSequenceNoteDown (to.channels[(size_t) newChannel].idHash, event.key, event.status & 0x0f, replaced))
             return &event;
@@ -572,9 +589,13 @@ void Renderer::releaseChangedNotes (const RenderSnapshot& from, RenderSnapshot& 
             {
                 const auto& ev = seq.events[e];
                 keep = ev.isNoteOn() && ev.channel == newIndex && ev.key == a.key && (ev.status & 0x0f) == a.midiChannel0 &&
+                       (!to.channels[(size_t) newIndex].startsInsideNotes || juce::exactlyEqual (ev.speed, a.speed)) &&
                        (ev.length == a.length || (double) (ev.tick + ev.length) > playPos);
                 if (keep)
+                {
                     a.length = ev.length;
+                    a.speed = ev.speed;
+                }
             }
         }
 
@@ -587,14 +608,16 @@ void Renderer::releaseChangedNotes (const RenderSnapshot& from, RenderSnapshot& 
         {
             const juce::uint8 off[] = {(juce::uint8) (0x80 | a.midiChannel0), a.key, 0};
             const SeqEvent* moved = playing.load() ? findReplacement (from, to, oldIndex, newIndex, i) : nullptr;
-            const bool samePlace = moved != nullptr && moved->tick == a.onTick && (moved->status & 0x0f) == a.midiChannel0;
+            const bool samePlace = moved != nullptr && moved->tick == a.onTick && (moved->status & 0x0f) == a.midiChannel0 &&
+                                   juce::exactlyEqual (moved->speed, a.speed);
             if (samePlace && to.channels[(size_t) newIndex].startsInsideNotes)
             {
                 const juce::uint8 continues[] = {(juce::uint8) (0xb0 | a.midiChannel0), (juce::uint8) kNoteContinuesController, a.key};
                 const juce::uint8 on[] = {moved->status, moved->key, moved->velocity};
                 to.channels[(size_t) newIndex].midi.addEvent (continues, 3, 0);
+                sendNoteSpeed (to.channels[(size_t) newIndex], *moved, 0);
                 to.channels[(size_t) newIndex].midi.addEvent (on, 3, 0);
-                a = {a.channelHash, moved->key, a.midiChannel0, moved->tick, moved->length};
+                a = {a.channelHash, moved->key, a.midiChannel0, moved->tick, moved->length, moved->speed};
                 ++i;
                 continue;
             }
@@ -610,7 +633,7 @@ void Renderer::releaseChangedNotes (const RenderSnapshot& from, RenderSnapshot& 
             {
                 to.channels[(size_t) newIndex].midi.addEvent (off, 3, 0);
                 continueAt (to.channels[(size_t) newIndex], *moved, to.bpm);
-                a = {a.channelHash, moved->key, (juce::uint8) (moved->status & 0x0f), moved->tick, moved->length};
+                a = {a.channelHash, moved->key, (juce::uint8) (moved->status & 0x0f), moved->tick, moved->length, moved->speed};
                 ++i;
                 continue;
             }

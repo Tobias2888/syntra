@@ -86,6 +86,7 @@ private:
     void handleMidi (const juce::MidiMessage& message, const Sample& sample, const Settings& settings) noexcept;
     void handleExpression (const juce::MidiMessage& message) noexcept;
     void startVoice (int key, int channel, float velocity, const Sample& sample, const Settings& settings) noexcept;
+    double takeSpeed() noexcept;
     double getIncrement (int key, const Sample& sample, const Settings& settings) const noexcept;
     void continueVoice (int key, int channel, const Sample& sample, const Settings& settings) noexcept;
     void skipAhead (Voice& voice, double seconds, const Settings& settings) const noexcept;
@@ -103,6 +104,7 @@ private:
     std::array<double, kNumChannels> channelBend{};
     std::array<float, kNumChannels> channelPan{};
     std::array<int, 3> elapsedParts{};
+    std::array<int, 3> speedParts{};
     int continuedKey = -1;
     double sampleRate = 48000.0;
     juce::uint32 voiceCounter = 0;

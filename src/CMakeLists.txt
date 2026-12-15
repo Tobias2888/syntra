@@ -53,6 +53,7 @@ add_library(syntra-ui STATIC
     ui/Assets.cpp
     ui/ClipActions.cpp
     ui/ClipProperties.cpp
+    ui/TempoDetection.cpp
     ui/Waveforms.cpp
     ui/BrowserPanel.cpp
     ui/ChangeTracker.cpp

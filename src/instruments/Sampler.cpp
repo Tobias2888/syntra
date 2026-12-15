@@ -219,6 +219,12 @@ void Sampler::handleMidi (const juce::MidiMessage& message, const Sample& sample
         elapsedParts[static_cast<size_t> (elapsedPart)] = message.getControllerValue();
         return;
     }
+    const int speedPart = message.isController() ? message.getControllerNumber() - kNoteSpeedController : -1;
+    if (juce::isPositiveAndBelow (speedPart, static_cast<int> (speedParts.size())))
+    {
+        speedParts[static_cast<size_t> (speedPart)] = message.getControllerValue();
+        return;
+    }
     if (message.isControllerOfType (kNoteContinuesController))
     {
         continuedKey = message.getControllerValue();
@@ -290,7 +296,7 @@ void Sampler::startVoice (int key, int channel, float velocity, const Sample& sa
     target->bend = channelBend[static_cast<size_t> (channel)];
     target->pan = channelPan[static_cast<size_t> (channel)];
     target->position = settings.reverse ? settings.end - 1.0 : settings.start;
-    target->increment = getIncrement (key, sample, settings);
+    target->increment = getIncrement (key, sample, settings) * takeSpeed();
     target->velocity = velocity;
     target->age = ++voiceCounter;
 
@@ -300,6 +306,13 @@ void Sampler::startVoice (int key, int channel, float velocity, const Sample& sa
     {
         skipAhead (*target, elapsedMs * 0.001, settings);
     }
+}
+
+double Sampler::takeSpeed() noexcept
+{
+    const std::array<int, 3> parts = std::exchange (speedParts, {});
+    const int value = parts[0] + (parts[1] << 7) + (parts[2] << 14);
+    return value > 0 ? std::exp2 (value / kNoteSpeedSteps - 4.0) : 1.0;
 }
 
 double Sampler::getIncrement (int key, const Sample& sample, const Settings& settings) const noexcept
@@ -312,12 +325,13 @@ double Sampler::getIncrement (int key, const Sample& sample, const Settings& set
 void Sampler::continueVoice (int key, int channel, const Sample& sample, const Settings& settings) noexcept
 {
     const int oldKey = std::exchange (continuedKey, -1);
+    const double speed = takeSpeed();
     for (Voice& voice : voices)
     {
         if (voice.stage != Stage::Off && voice.held && voice.key == oldKey && voice.channel == channel)
         {
             voice.key = key;
-            voice.increment = getIncrement (key, sample, settings);
+            voice.increment = getIncrement (key, sample, settings) * speed;
         }
     }
 }

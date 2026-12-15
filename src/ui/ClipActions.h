@@ -46,6 +46,8 @@ void setClipSpeed (Clip clip, double speed, juce::UndoManager* undo);
 
 double getSoundSeconds (const juce::File& file);
 juce::int64 secondsToTicks (double seconds, double bpm);
-std::vector<TempoGuess> guessTempos (double seconds, const juce::String& name);
+std::vector<TempoGuess> guessTempos (double seconds, double known);
+double getSoundTempo (UiContext& context, const juce::File& file);
+double getMatchingSpeed (UiContext& context, const juce::File& file);
 void addTempoItems (juce::PopupMenu& menu, UiContext& context, const Clip& clip, double seconds);
 } // namespace syntra

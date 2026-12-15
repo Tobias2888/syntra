@@ -105,6 +105,9 @@ public:
     FollowMode followMode = FollowMode::Centre;
     bool playsSelectedPanel = true;
     ScrollOptions scrolling;
+    bool matchesTempo = true;
+    std::function<void (bool)> changeTempoMatching;
+    std::map<juce::String, double> soundTempos;
     Recording recording;
 
     Scale getScale() const { return Scale::load (project.getUiState()); }

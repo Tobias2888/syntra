@@ -10,6 +10,7 @@ namespace syntra
 namespace
 {
     constexpr int kTabHeight = 30;
+    constexpr int kTempoHeight = 28;
     constexpr int kItemHeight = 22;
     constexpr int kMaximumMatches = 300;
     const juce::Colour kInstrumentColour (0xffb388eb);
@@ -177,13 +178,23 @@ BrowserPanel::BrowserPanel (UiContext& c)
     search.onReturnKey = [this] { leaveSearch(); };
     search.addKeyListener (this);
     addFolderButton.onClick = [this] { chooseFolder(); };
+    tempoButton.setButtonText (TRANS ("Match BPM"));
+    tempoButton.setTooltip (TRANS ("Sounds you drag into the playlist are stretched to the tempo of the song. Their pitch stays the same. "
+                                   "Sounds without a clear beat are not changed."));
+    tempoButton.setWantsKeyboardFocus (false);
+    tempoButton.onClick = [this]
+    {
+        context.matchesTempo = tempoButton.getToggleState();
+        juce::NullCheckedInvocation::invoke (context.changeTempoMatching, context.matchesTempo);
+    };
+    showTempoMatching();
     tree.setRootItemVisible (false);
     tree.setIndentSize (14);
     tree.setWantsKeyboardFocus (false);
     tree.getViewport()->setWantsKeyboardFocus (false);
     setWantsKeyboardFocus (true);
     tree.setDefaultOpenness (false);
-    for (juce::Component* child : std::initializer_list<juce::Component*>{tabBar.get(), &search, &addFolderButton, &tree})
+    for (juce::Component* child : std::initializer_list<juce::Component*>{tabBar.get(), &search, &addFolderButton, &tempoButton, &tree})
     {
         addAndMakeVisible (child);
     }
@@ -315,10 +326,13 @@ void BrowserPanel::setTab (Tab newTab)
     tab = newTab;
     tree.setRootItem (nullptr);
     addFolderButton.setVisible (tab == Tab::Assets);
+    tempoButton.setVisible (tab == Tab::Assets);
     resized();
     rebuild();
     tabBar->repaint();
 }
+
+void BrowserPanel::showTempoMatching() { tempoButton.setToggleState (context.matchesTempo, juce::dontSendNotification); }
 
 void BrowserPanel::paint (juce::Graphics& g) { g.fillAll (findColour (themePanel)); }
 
@@ -335,6 +349,11 @@ void BrowserPanel::resized()
     }
     search.setBounds (header);
     area.removeFromTop (6);
+    if (tempoButton.isVisible())
+    {
+        tempoButton.changeWidthToFitText();
+        tempoButton.setBounds (area.removeFromBottom (kTempoHeight).reduced (6, 2).removeFromRight (tempoButton.getWidth()));
+    }
     tree.setBounds (area.withTrimmedLeft (2));
 }
 

@@ -22,6 +22,7 @@ struct SeqEvent
     juce::uint8 key = 60;       // data byte 1 (key, controller number, pitch bend LSB)
     juce::uint8 velocity = 100; // data byte 2 (velocity, release velocity, controller value, pitch bend MSB)
     juce::int64 length = 0;     // note-ons only: ticks until the matching note-off (identifies the note across edits)
+    float speed = 1.0f;
 
     bool isNoteOn() const noexcept { return (status & 0xf0) == 0x90; }
     bool isNoteOff() const noexcept { return (status & 0xf0) == 0x80; }

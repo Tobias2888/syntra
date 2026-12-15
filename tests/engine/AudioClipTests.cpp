@@ -354,3 +354,52 @@ TEST_CASE ("A sample continues where it should be when its note is moved", "[eng
         CHECK (play (0.1) == 0.0f);
     }
 }
+
+TEST_CASE ("Changing the speed of a pattern clip also changes the speed of its samples", "[engine][sampler][audioclips]")
+{
+    const SoundFile file (kRate, 8.0, ramp);
+    registerCoreBuiltins();
+    registerInstrumentBuiltins();
+    const std::unique_ptr<Project> project = Project::createDefault();
+    project->setBpm (120.0, nullptr);
+    Channel channel = project->addChannel ("Sound", makeBuiltinProcessorType (Sampler::kTypeId), nullptr);
+    channel.setProcessorState (Sampler::createState (juce::File (file.getPath()), false), nullptr);
+    Pattern pattern = project->getCurrentPattern();
+    pattern.setLengthTicks (kPpq * 8, nullptr);
+    NoteList list = pattern.getNoteList (channel.getId(), true, nullptr);
+    list.addNote (0, kPpq * 8, 60, 1.0f, nullptr);
+    Clip clip = project->addClip ("pattern", pattern.getId(), 0, 0, kPpq * 8, nullptr);
+
+    Engine engine (project->getState(), project->getUndoManager(), EngineOptions{false, (double) kRate, 512});
+    engine.setPlayMode (PlayMode::Song);
+    engine.play();
+    const auto play = [&] (double seconds)
+    {
+        juce::AudioBuffer<float> audio (2, (int) (kRate * seconds));
+        engine.renderOffline (audio);
+        return (double) audio.getSample (0, audio.getNumSamples() - 1);
+    };
+    const double perSecond = play (1.0);
+    REQUIRE (perSecond > 0.01);
+
+    SECTION ("from the start")
+    {
+        clip.setSpeed (0.5, nullptr);
+        clip.setLength (kPpq * 16, nullptr);
+        engine.rebuildNow();
+        engine.setPositionTicks (0);
+        CHECK (isNear (play (2.0), perSecond, perSecond * 0.02));
+        CHECK (isNear (play (4.0), perSecond * 3.0, perSecond * 0.02));
+    }
+    SECTION ("while it plays")
+    {
+        clip.setSpeed (2.0, nullptr);
+        clip.setLength (kPpq * 4, nullptr);
+        engine.rebuildNow();
+        CHECK (isNear (play (0.5), perSecond * 3.0, perSecond * 0.02));
+        clip.setSpeed (1.0, nullptr);
+        clip.setLength (kPpq * 8, nullptr);
+        engine.rebuildNow();
+        CHECK (isNear (play (0.5), perSecond * 2.0, perSecond * 0.02));
+    }
+}

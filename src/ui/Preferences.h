@@ -25,6 +25,7 @@ struct Preferences
     ScrollOptions scrolling;
     int scalePercent = 100;
     bool spacePauses = false;
+    bool matchesTempo = true;
     juce::File projectFolder = getDefaultProjectFolder();
     RecordingOptions recording;
 

@@ -573,6 +573,15 @@ void MainComponent::setPreferences (const Preferences& newPreferences)
     preferences = newPreferences;
     context.followMode = preferences.followMode;
     context.scrolling = preferences.scrolling;
+    context.matchesTempo = preferences.matchesTempo;
+    context.changeTempoMatching = [this] (bool matches)
+    {
+        Preferences changed = preferences;
+        changed.matchesTempo = matches;
+        setPreferences (changed);
+        juce::NullCheckedInvocation::invoke (onPreferencesChanged, changed);
+    };
+    static_cast<BrowserPanel*> (workspace.getContent (PanelId::Browser))->showTempoMatching();
     context.recording.setOptions (preferences.recording);
     toolbar.setSpacePauses (preferences.spacePauses);
     if (std::exchange (context.playsSelectedPanel, preferences.playsSelectedPanel) != preferences.playsSelectedPanel)
@@ -590,8 +599,9 @@ void MainComponent::showSettings()
     }
 
     std::unique_ptr<SettingsView> view = std::make_unique<SettingsView> (context.engine.getDeviceManager(), preferences);
-    view->onChanged = [this] (const Preferences& changed)
+    view->onChanged = [this] (Preferences changed)
     {
+        changed.matchesTempo = preferences.matchesTempo;
         setPreferences (changed);
         juce::NullCheckedInvocation::invoke (onPreferencesChanged, changed);
     };

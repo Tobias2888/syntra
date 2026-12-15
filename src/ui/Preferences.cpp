@@ -14,6 +14,7 @@ namespace
     constexpr const char* kScrollSlidersKey = "scrollSliders";
     constexpr const char* kScaleKey = "interfaceScale";
     constexpr const char* kSpacePausesKey = "spacePauses";
+    constexpr const char* kMatchesTempoKey = "matchesTempo";
     constexpr const char* kProjectFolderKey = "projectFolder";
     constexpr const char* kRecordMetronomeKey = "recordMetronome";
     constexpr const char* kRecordOthersKey = "recordPlaysOthers";
@@ -42,6 +43,7 @@ Preferences Preferences::load (const juce::PropertiesFile& file)
     scrolling.sliders = file.getBoolValue (kScrollSlidersKey, scrolling.sliders);
     result.scalePercent = juce::jlimit (kSmallestScale, kLargestScale, file.getIntValue (kScaleKey, result.scalePercent));
     result.spacePauses = file.getBoolValue (kSpacePausesKey, result.spacePauses);
+    result.matchesTempo = file.getBoolValue (kMatchesTempoKey, result.matchesTempo);
     const juce::String folder = file.getValue (kProjectFolderKey);
     if (juce::File::isAbsolutePath (folder))
     {
@@ -75,6 +77,7 @@ void Preferences::store (juce::PropertiesFile& file) const
     file.setValue (kScrollSlidersKey, scrolling.sliders);
     file.setValue (kScaleKey, scalePercent);
     file.setValue (kSpacePausesKey, spacePauses);
+    file.setValue (kMatchesTempoKey, matchesTempo);
     file.setValue (kProjectFolderKey, projectFolder == getDefaultProjectFolder() ? juce::String() : projectFolder.getFullPathName());
     file.setValue (kRecordMetronomeKey, recording.metronome);
     file.setValue (kRecordOthersKey, recording.playsOtherChannels);

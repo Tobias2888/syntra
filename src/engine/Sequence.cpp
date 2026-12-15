@@ -197,6 +197,7 @@ namespace
         for (SeqEvent event : events)
         {
             const juce::int64 tick = event.tick;
+            event.speed = (float) speed;
             event.tick = clip.getStart() + juce::jmin (scale (tick), clip.getLength());
             event.length = event.length > 0 ? juce::jmax ((juce::int64) 1, scale (tick + event.length) - scale (tick)) : 0;
             out.push_back (event);

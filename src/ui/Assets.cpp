@@ -161,7 +161,15 @@ Clip addAssetClip (UiContext& context, const Asset& asset, int track, juce::int6
     if (asset.kind == Asset::Kind::Sound)
     {
         const AudioFile file = context.project.addAudioFile (asset.value, undo);
-        return context.project.addClip ("audio", file.getId(), track, start, getSoundLength (context, juce::File (asset.value)), undo);
+        const juce::File sound (asset.value);
+        const Clip clip = context.project.addClip ("audio", file.getId(), track, start, getSoundLength (context, sound), undo);
+        const double speed = getMatchingSpeed (context, sound);
+        if (std::abs (speed - 1.0) > 1.0e-6)
+        {
+            setClipStretchMode (clip, "stretch", undo);
+            setClipSpeed (clip, speed, undo);
+        }
+        return clip;
     }
 
     Pattern pattern = asset.kind == Asset::Kind::Pattern ? context.project.findPattern (asset.value) : Pattern();
