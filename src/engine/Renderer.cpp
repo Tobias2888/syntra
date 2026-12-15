@@ -537,6 +537,11 @@ void Renderer::carryOverState (RenderSnapshot& from, RenderSnapshot& to) noexcep
                 // delays in flight: same route (by model index of the other end) and same delay
                 for (size_t i = 0; i < ins.sends.size(); ++i)
                     for (size_t j = 0; j < old.sends.size(); ++j)
+                        if (to.inserts[(size_t) ins.sends[i].first].index == from.inserts[(size_t) old.sends[j].first].index &&
+                            i < ins.sendRamps.size() && j < old.sendRamps.size())
+                            ins.sendRamps[i] = old.sendRamps[j];
+                for (size_t i = 0; i < ins.sends.size(); ++i)
+                    for (size_t j = 0; j < old.sends.size(); ++j)
                         if (to.inserts[(size_t) ins.sends[i].first].index == from.inserts[(size_t) old.sends[j].first].index)
                             if (i < ins.sendPdc.size() && j < old.sendPdc.size())
                                 ins.sendPdc[i].takeOver (old.sendPdc[j]);
@@ -1117,8 +1122,16 @@ void Renderer::processChunk (float* const* output, int numOutputChannels, int of
                 ins.sendPdc[i].processInto (ins.buffer, ins.delayed, numSamples);
                 from = &ins.delayed;
             }
+            // glide to a changed send level within the block (no zipper noise)
+            float fromGain = gain;
+            if (i < ins.sendRamps.size())
+            {
+                fromGain = ins.sendRamps[i] < 0.0f ? gain : ins.sendRamps[i];
+                ins.sendRamps[i] = gain;
+            }
             for (int chn = 0; chn < 2; ++chn)
-                current->inserts[(size_t) targetPos].buffer.addFrom (chn, 0, *from, chn, 0, numSamples, gain);
+                current->inserts[(size_t) targetPos].buffer.addFromWithRamp (chn, 0, from->getReadPointer (chn), numSamples, fromGain,
+                                                                             gain);
         }
     }
 

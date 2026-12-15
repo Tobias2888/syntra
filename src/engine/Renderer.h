@@ -12,6 +12,7 @@
 
 #include <atomic>
 #include <memory>
+#include <set>
 #include <vector>
 
 namespace syntra
@@ -98,6 +99,7 @@ struct RenderSnapshot
         int latency = 0;                    // sum of the slots' latencies
         int inputLatency = 0;               // latency of the slowest path into this insert
         std::vector<PdcDelay> sendPdc;      // parallel to `sends`
+        std::vector<float> sendRamps;       // parallel to `sends`: gain applied last (audio thread), < 0 = none yet
         std::vector<PdcDelay> sidechainPdc; // parallel to `sidechainSources`
         PdcDelay clipPdc;                   // audio clips have no latency: delayed by inputLatency
         juce::AudioBuffer<float> clipInput; // audio clips render here when clipPdc is active; preallocated
@@ -147,6 +149,11 @@ struct RenderSnapshot
 /** Plugin delay compensation: reads the latencies already stored in the snapshot (channels, slots) and
     sets up the delays so every path reaches the master at the same time. Message thread, before publishing. */
 void computeDelayCompensation (RenderSnapshot& snapshot);
+
+/** Solo with routing (issue #56): the soloed inserts (positions) and everything they feed stay audible; inserts that
+    feed a soloed one play only along the way to it; sidechain sources of audible inserts only feed the sidechain;
+    all others are muted. Call after the sends and sidechain sources are set, before computeDelayCompensation. */
+void applySolo (RenderSnapshot& snapshot, const std::set<int>& soloedPositions);
 
 /** The play head the engine gives every processor: tempo, time signature and position of the transport. */
 class EnginePlayHead final : public juce::AudioPlayHead

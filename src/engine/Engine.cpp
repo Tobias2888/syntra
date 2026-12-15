@@ -690,6 +690,70 @@ void Engine::buildAutomations (const Project& view, const ChannelPlayMap& channe
     }
 }
 
+void applySolo (RenderSnapshot& snap, const std::set<int>& soloed)
+{
+    // Soloed inserts and everything they feed stay audible. Inserts that feed a soloed insert play only along the way
+    // to it (their other sends are dropped). Sidechain sources of audible inserts keep running for the sidechain only.
+    // Everything else is muted.
+    if (soloed.empty())
+        return;
+    const int n = (int) snap.inserts.size();
+    std::vector<char> down ((size_t) n, 0), up ((size_t) n, 0), side ((size_t) n, 0);
+    std::vector<std::vector<int>> feeders ((size_t) n);
+    for (int v = 0; v < n; ++v)
+        for (auto& [target, gain] : snap.inserts[(size_t) v].sends)
+            feeders[(size_t) target].push_back (v);
+
+    std::function<void (int)> goDown = [&] (int v)
+    {
+        for (auto& [target, gain] : snap.inserts[(size_t) v].sends)
+            if (!down[(size_t) target])
+            {
+                down[(size_t) target] = 1;
+                goDown (target);
+            }
+    };
+    std::function<void (int)> goUp = [&] (int v)
+    {
+        for (int source : feeders[(size_t) v])
+            if (!up[(size_t) source])
+            {
+                up[(size_t) source] = 1;
+                goUp (source);
+            }
+    };
+    for (int v : soloed)
+    {
+        down[(size_t) v] = 1;
+        goDown (v);
+        goUp (v);
+    }
+    for (int v = 0; v < n; ++v)
+        if (down[(size_t) v])
+            for (auto& [source, gain] : snap.inserts[(size_t) v].sidechainSources)
+                side[(size_t) source] = 1;
+
+    for (int v = 1; v < n; ++v)
+    {
+        auto& ins = snap.inserts[(size_t) v];
+        if (down[(size_t) v])
+            continue;
+        if (up[(size_t) v])
+        {
+            ins.sends.erase (std::remove_if (ins.sends.begin(), ins.sends.end(), [&] (const std::pair<int, float>& s)
+                                             { return !up[(size_t) s.first] && soloed.count (s.first) == 0; }),
+                             ins.sends.end());
+            continue;
+        }
+        if (side[(size_t) v])
+        {
+            ins.sends.clear(); // heard only through the sidechain of an audible insert
+            continue;
+        }
+        ins.muted = true;
+    }
+}
+
 void Engine::buildMixer (const Project& view, RenderSnapshot& snap)
 {
     auto inserts = view.getInserts();
@@ -718,13 +782,15 @@ void Engine::buildMixer (const Project& view, RenderSnapshot& snap)
         snap.inserts.push_back (makeRender (0, 0.8f, 0.0f, false));
 
     std::map<int, int> posForIndex;
+    std::set<int> soloedPositions; // solo is resolved after the routing is known
     for (auto& ins : inserts)
     {
         const bool isMaster = ins.getIndex() == 0;
-        const bool muted = ins.isMuted() || (!isMaster && anySolo && !ins.isSolo());
         posForIndex[ins.getIndex()] = (int) snap.inserts.size();
-        auto render = makeRender (ins.getIndex(), ins.getVolume(), ins.getPan(), muted);
-        if (ins.isArmed() && !isMaster)
+        if (!isMaster && anySolo && ins.isSolo())
+            soloedPositions.insert ((int) snap.inserts.size());
+        auto render = makeRender (ins.getIndex(), ins.getVolume(), ins.getPan(), ins.isMuted());
+        if (ins.isArmed() && ins.isMonitoringInput() && !isMaster)
         {
             const auto input = InputChannels::parse (ins.getInputDevice());
             render.inputLeft = input.left;
@@ -810,9 +876,13 @@ void Engine::buildMixer (const Project& view, RenderSnapshot& snap)
         for (auto& [target, gain] : sidechainEdges[(size_t) v])
             snap.inserts[(size_t) target].sidechainSources.push_back ({v, gain});
     }
+    applySolo (snap, soloedPositions);
     for (auto& ins : snap.inserts)
+    {
         if (!ins.sidechainSources.empty())
             ins.sidechain.setSize (2, kInternalBlockSize);
+        ins.sendRamps.assign (ins.sends.size(), -1.0f);
+    }
 
     std::reverse (order.begin(), order.end()); // sources before targets
     order.erase (std::remove (order.begin(), order.end(), 0), order.end());
