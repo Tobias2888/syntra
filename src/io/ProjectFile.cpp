@@ -1,5 +1,7 @@
 #include "io/ProjectFile.h"
 
+#include "io/Flp.h"
+
 #include "engine/BuiltinProcessor.h"
 
 namespace syntra::io
@@ -26,6 +28,8 @@ void storeProcessorStates (Project& project, EngineFacade& engine)
 
 juce::Result saveProject (Project& project, const juce::File& file, EngineFacade* engine)
 {
+    if (file.hasFileExtension ("flp"))
+        return juce::Result::fail ("SYNTRA does not write FL Studio projects; save as .snt instead");
     if (engine != nullptr)
         storeProcessorStates (project, *engine);
 
@@ -63,6 +67,17 @@ std::unique_ptr<Project> loadProject (const juce::File& file, juce::String& erro
     {
         error = "File not found: " + file.getFullPathName();
         return nullptr;
+    }
+
+    if (file.hasFileExtension ("flp"))
+    {
+        // FL Studio projects are imported (best effort); the result is a new, unsaved SYNTRA project
+        FlpImportResult imported;
+        auto project = importFlp (file, error, &imported);
+        if (project != nullptr)
+            for (auto& line : imported.log)
+                DBG ("FLP import: " << line);
+        return project;
     }
 
     juce::String xml;

@@ -63,6 +63,16 @@
   (.musicxml/.xml/.mxl; divisions, backup/forward/voices, chords, ties, unpitched percussion, tempo, key/clef into the
   NOTELIST; grace notes skipped with a warning). CLI `export-musicxml`/`import-musicxml`, MCP `export_musicxml`/`import_musicxml`.
 
+## M5 part 3 (PR a/m5-flp-import)
+- `src/io/Flp.*`: FL Studio .flp import (best effort, event layout from PyFLP's research): tempo, time signature, title,
+  channels (name, sampler sample, insert, volume, pan; plugins become the default instrument), patterns with notes
+  (velocity, pan, release, fine pitch, slides; PPQ converted), first arrangement's playlist (pattern + audio clips, track
+  names, disabled tracks muted), mixer insert names/volumes/pans. Samples with FL placeholders/Windows paths are found by
+  file name next to the .flp. An import log lists what was skipped. Checked against PyFLP's FL 20.8.4 test project
+  (not committed); CI tests use synthetic FLP data.
+- `io::loadProject` imports .flp files (so the app's Open and MCP `open_project` work); `saveProject` refuses .flp.
+  CLI `import-flp`.
+
 ## M5 part 1 (PR a/m5-export)
 - `src/io/Export.*`: export to WAV (16 dithered/24/32 float), FLAC (16/24), OGG (quality 0-10) via JUCE, MP3 and M4A (AAC)
   via ffmpeg (`$SYNTRA_FFMPEG`, next to the program, or PATH), normalize to a peak level, stems (one file per insert that

@@ -460,8 +460,8 @@ namespace
              });
 
         add ("open_project",
-             "Open a .snt project file (must be inside the allowed folders, e.g. the user's SYNTRA folder). In the app it opens in a new "
-             "tab.",
+             "Open a .snt project file, or import an FL Studio .flp (best effort: notes, patterns, playlist, mixer levels; no "
+             "plugins or effects). The file must be inside the allowed folders. In the app it opens in a new tab.",
              schemaObject ({{"path", schemaString ("Absolute path of the .snt file")}}, {"path"}), false,
              [] (const juce::var& args)
              {
@@ -474,7 +474,8 @@ namespace
                  auto p = io::loadProject (file, error);
                  if (p == nullptr)
                      fail (error);
-                 error = host().replaceProject (std::move (p), file);
+                 // an imported FL project is saved as .snt next to it, never over the .flp
+                 error = host().replaceProject (std::move (p), file.hasFileExtension ("flp") ? file.withFileExtension ("snt") : file);
                  if (error.isNotEmpty())
                      fail (error);
                  return ToolResult::text ("Opened " + file.getFullPathName());

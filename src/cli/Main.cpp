@@ -6,6 +6,7 @@
 #include "instruments/Instruments.h"
 #include "io/AppSettings.h"
 #include "io/Export.h"
+#include "io/Flp.h"
 #include "io/Json.h"
 #include "io/MidiFile.h"
 #include "io/MusicXml.h"
@@ -40,6 +41,7 @@ void printHelp()
               << "  syntra-cli import-midi <in.mid> <out.snt> [--processor <type>]        New project from a MIDI file\n"
               << "  syntra-cli export-musicxml <project.snt> <out.musicxml> [--pattern [name|id]]   Export as sheet music\n"
               << "  syntra-cli import-musicxml <in.musicxml|mxl> <out.snt> [--processor <type>]   New project from MusicXML\n"
+              << "  syntra-cli import-flp <in.flp> <out.snt>   New project from an FL Studio project (best effort)\n"
               << "  syntra-cli serve-mcp [options]    Run the MCP server without a window (for AI clients and tests)\n"
               << "      --port <n>            Port (default: from settings, 47800)\n"
               << "      --token <t>           Bearer token (default: from settings)\n"
@@ -255,6 +257,31 @@ int midiCommand (const juce::StringArray& args)
     return 0;
 }
 
+int importFlpCommand (const juce::StringArray& args)
+{
+    if (args.size() < 3)
+    {
+        std::cerr << "import-flp needs <in.flp> and <out.snt>\n";
+        return 1;
+    }
+    const auto cwd = juce::File::getCurrentWorkingDirectory();
+    const auto input = cwd.getChildFile (args[1]), output = cwd.getChildFile (args[2]);
+    juce::String error;
+    syntra::io::FlpImportResult r;
+    auto project = syntra::io::importFlp (input, error, &r);
+    auto result = project != nullptr ? syntra::io::saveProject (*project, output) : juce::Result::fail (error);
+    if (result.failed())
+    {
+        std::cerr << result.getErrorMessage() << "\n";
+        return 3;
+    }
+    std::cout << "FL Studio " << r.flVersion << ": " << r.numChannels << " channels, " << r.numPatterns << " patterns, " << r.numNotes
+              << " notes, " << r.numClips << " playlist clips -> " << output.getFullPathName() << "\n";
+    for (auto& line : r.log)
+        std::cout << "  " << line << "\n";
+    return 0;
+}
+
 int render (const juce::StringArray& args)
 {
     if (args.size() < 3)
@@ -373,6 +400,8 @@ int main (int argc, char* argv[])
 
     if (args[0] == "render")
         return render (args);
+    if (args[0] == "import-flp")
+        return importFlpCommand (args);
     if (args[0] == "serve-mcp")
         return serveMcp (args);
     if (args[0] == "export-midi" || args[0] == "import-midi" || args[0] == "export-musicxml" || args[0] == "import-musicxml")
