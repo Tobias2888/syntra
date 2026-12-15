@@ -1644,3 +1644,98 @@ TEST_CASE ("Small scroll movements below the channels move the steps equally in 
     scroll (-0.3f);
     CHECK (std::abs (bar->getCurrentRangeStart() - 20.0) <= 1.0);
 }
+
+TEST_CASE ("Notes played with the on-screen keys are recorded", "[ui][recording]")
+{
+    UiFixture ui;
+    RecordingOptions options;
+    options.countInBars = 0;
+    ui.context.recording.setOptions (options);
+    const Channel channel = ui.project->getChannels().front();
+    Pattern pattern = ui.context.getSelectedPattern();
+    pattern.getNoteList (channel.getId(), true, nullptr).clear (nullptr);
+    const auto getNotes = [&] { return pattern.getNoteList (channel.getId(), true, nullptr).getNotes(); };
+
+    ui.context.performNote (channel.getId(), 62, 0.8f, true);
+    ui.context.performNote (channel.getId(), 62, 0.0f, false);
+    CHECK (getNotes().empty());
+
+    ui.context.toggleRecording();
+    ui.context.togglePlay();
+    ui.context.playNote (channel.getId(), 50, 0.8f, true);
+    ui.context.playNote (channel.getId(), 50, 0.0f, false);
+    ui.context.performNote (channel.getId(), 64, 0.8f, true);
+    juce::Thread::sleep (30);
+    ui.context.performNote (channel.getId(), 64, 0.0f, false);
+    REQUIRE (getNotes().size() == 1);
+    CHECK (getNotes().front().getKey() == 64);
+
+    ui.context.performNote (channel.getId(), 67, 0.8f, true);
+    juce::Thread::sleep (30);
+    ui.context.togglePlay();
+    CHECK (getNotes().size() == 2);
+    CHECK (ui.project->getUndoManager().undo());
+    CHECK (getNotes().empty());
+}
+
+TEST_CASE ("Notes played just before the count-in ends are kept", "[ui][recording]")
+{
+    UiFixture ui;
+    const Channel channel = ui.project->getChannels().front();
+    Pattern pattern = ui.context.getSelectedPattern();
+    pattern.getNoteList (channel.getId(), true, nullptr).clear (nullptr);
+    const auto getNotes = [&] { return pattern.getNoteList (channel.getId(), true, nullptr).getNotes(); };
+    ui.project->setBpm (240.0, nullptr);
+    ui.context.toggleRecording();
+    ui.context.togglePlay();
+    REQUIRE (ui.context.recording.isCountingIn());
+
+    SECTION ("half a beat before the start")
+    {
+        ui.context.recording.keyboardNote (channel.getId(), 60, 0.5f, true, juce::Time::getMillisecondCounter());
+        juce::Thread::sleep (20);
+        ui.context.recording.finishCountIn();
+        REQUIRE (ui.engine->getTransportState().playing);
+        juce::Thread::sleep (20);
+        ui.context.recording.keyboardNote (channel.getId(), 60, 0.0f, false, juce::Time::getMillisecondCounter());
+        REQUIRE (getNotes().size() == 1);
+        CHECK (getNotes().front().getStart() == 0);
+    }
+    SECTION ("pressed and released before the start")
+    {
+        ui.context.performNote (channel.getId(), 60, 0.5f, true);
+        juce::Thread::sleep (20);
+        ui.context.performNote (channel.getId(), 60, 0.0f, false);
+        CHECK (getNotes().empty());
+        ui.context.recording.finishCountIn();
+        REQUIRE (getNotes().size() == 1);
+        CHECK (getNotes().front().getStart() == 0);
+    }
+    SECTION ("much too early")
+    {
+        ui.context.recording.keyboardNote (channel.getId(), 60, 0.5f, true, juce::Time::getMillisecondCounter());
+        juce::Thread::sleep (200);
+        ui.context.recording.finishCountIn();
+        ui.context.recording.keyboardNote (channel.getId(), 60, 0.0f, false, juce::Time::getMillisecondCounter());
+        CHECK (getNotes().empty());
+    }
+    SECTION ("the engine records keyboard notes after the start itself")
+    {
+        ui.context.recording.finishCountIn();
+        juce::Thread::sleep (5);
+        ui.context.recording.keyboardNote (channel.getId(), 60, 0.5f, true, juce::Time::getMillisecondCounter());
+        ui.context.recording.keyboardNote (channel.getId(), 60, 0.0f, false, juce::Time::getMillisecondCounter());
+        CHECK (getNotes().empty());
+    }
+}
+
+TEST_CASE ("A previewed sound can be stopped", "[ui][browser]")
+{
+    UiFixture ui;
+    ui.context.stopSound();
+    CHECK_FALSE (ui.context.isSoundStarted());
+    ui.context.playSound (juce::File());
+    CHECK (ui.context.isSoundStarted());
+    ui.context.stopSound();
+    CHECK_FALSE (ui.context.isSoundStarted());
+}

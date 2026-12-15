@@ -835,14 +835,14 @@ void InstrumentPanel::handleNoteOn (juce::MidiKeyboardState*, int, int key, floa
 
     playingChannel = channelId;
     playingKeys.insert (key);
-    context.playNote (playingChannel, key, juce::jmax (0.3f, velocity), true);
+    context.performNote (playingChannel, key, juce::jmax (0.3f, velocity), true);
 }
 
 void InstrumentPanel::handleNoteOff (juce::MidiKeyboardState*, int, int key, float)
 {
     if (playingKeys.erase (key) > 0)
     {
-        context.playNote (playingChannel, key, 0.0f, false);
+        context.performNote (playingChannel, key, 0.0f, false);
     }
 }
 

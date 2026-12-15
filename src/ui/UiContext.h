@@ -39,7 +39,7 @@ enum class EditCommand
     Delete
 };
 
-class UiContext final : private juce::Timer, private juce::MidiInputCallback
+class UiContext final : private juce::Timer, private juce::MidiInputCallback, private juce::MouseListener
 {
 public:
     UiContext (Project& project, EngineFacade& engine);
@@ -66,11 +66,16 @@ public:
     };
 
     void playNote (const juce::String& channelId, int key, float velocity, bool isDown);
+    void performNote (const juce::String& channelId, int key, float velocity, bool isDown);
     bool isNoteDown (const juce::String& channelId, int key) const;
     void handleIncomingMidiMessage (juce::MidiInput* source, const juce::MidiMessage& message) override;
     void showKeyboardNotes();
     void addNoteListener (NoteListener* listener) { noteListeners.add (listener); }
     void removeNoteListener (NoteListener* listener) { noteListeners.remove (listener); }
+
+    void playSound (const juce::File& file);
+    void stopSound();
+    bool isSoundStarted() const { return soundStarted.has_value(); }
 
     void togglePlay();
     void togglePause();
@@ -126,7 +131,9 @@ private:
     void sendLoop();
     void adoptEngineLoop();
     void timerCallback() override;
+    void mouseDown (const juce::MouseEvent& event) override;
 
+    std::optional<juce::Time> soundStarted;
     std::optional<PlayMode> selectedMode;
     std::optional<PlayMode> requestedMode;
     juce::Range<juce::int64> sentLoop;

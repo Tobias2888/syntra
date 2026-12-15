@@ -88,7 +88,7 @@ namespace
                 return;
 
             asset = Asset{Asset::Kind::Sound, file.getFullPathName(), file.getFileNameWithoutExtension()};
-            onSelect = [this] { context.engine.previewFile (file); };
+            onSelect = [this] { context.playSound (file); };
             onOpen = [this] { addToRack (context, *asset); };
         }
 

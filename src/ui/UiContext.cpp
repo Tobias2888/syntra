@@ -31,6 +31,7 @@ UiContext::UiContext (Project& p, EngineFacade& e) : project (p), engine (e), re
 UiContext::~UiContext()
 {
     engine.getDeviceManager().removeMidiInputDeviceCallback ({}, this);
+    stopSound();
     stopTimer();
 }
 
@@ -249,6 +250,38 @@ void UiContext::playNote (const juce::String& channelId, int key, float velocity
     markNote (channelId, key, isDown);
 }
 
+void UiContext::playSound (const juce::File& file)
+{
+    stopSound();
+    soundStarted = juce::Time::getCurrentTime();
+    juce::Desktop::getInstance().addGlobalMouseListener (this);
+    engine.previewFile (file);
+}
+
+void UiContext::stopSound()
+{
+    if (!soundStarted.has_value())
+        return;
+
+    soundStarted.reset();
+    juce::Desktop::getInstance().removeGlobalMouseListener (this);
+    engine.stopPreview();
+}
+
+void UiContext::mouseDown (const juce::MouseEvent& event)
+{
+    if (soundStarted.has_value() && event.eventTime > *soundStarted)
+    {
+        stopSound();
+    }
+}
+
+void UiContext::performNote (const juce::String& channelId, int key, float velocity, bool isDown)
+{
+    playNote (channelId, key, velocity, isDown);
+    recording.notePlayed (channelId, key, velocity, isDown);
+}
+
 void UiContext::handleIncomingMidiMessage (juce::MidiInput*, const juce::MidiMessage& message)
 {
     if (!message.isNoteOnOrOff() && !message.isAllNotesOff() && !message.isAllSoundOff())
@@ -278,10 +311,12 @@ void UiContext::showKeyboardNotes()
         }
 
         const int key = message.getNoteNumber();
+        const juce::uint32 time = static_cast<juce::uint32> (message.getTimeStamp() * 1000.0);
         const std::map<int, juce::String>::iterator held = keyboardNotes.find (key);
         if (held != keyboardNotes.end())
         {
             markNote (held->second, key, false);
+            recording.keyboardNote (held->second, key, 0.0f, false, time);
             keyboardNotes.erase (held);
         }
         if (message.isNoteOn())
@@ -289,6 +324,7 @@ void UiContext::showKeyboardNotes()
             const juce::String channelId = getSelectedChannel().getId();
             keyboardNotes[key] = channelId;
             markNote (channelId, key, true);
+            recording.keyboardNote (channelId, key, message.getFloatVelocity(), true, time);
         }
     }
 }

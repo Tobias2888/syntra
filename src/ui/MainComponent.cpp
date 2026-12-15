@@ -178,9 +178,10 @@ void MainComponent::suspend()
     settingsWindow.deleteAndZero();
     for (const std::pair<const int, juce::String>& held : heldKeys)
     {
-        context.playNote (held.second, getNoteForKey (held.first), 0.0f, false);
+        context.performNote (held.second, getNoteForKey (held.first), 0.0f, false);
     }
     heldKeys.clear();
+    context.stopSound();
     if (context.recording.isArmed())
     {
         context.toggleRecording();
@@ -204,7 +205,7 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
 
     if (heldKeys.emplace (key.getKeyCode(), channel.getId()).second)
     {
-        context.playNote (channel.getId(), note, 0.8f, true);
+        context.performNote (channel.getId(), note, 0.8f, true);
     }
 
     return true;
@@ -220,7 +221,7 @@ bool MainComponent::keyStateChanged (bool)
             continue;
         }
 
-        context.playNote (held->second, getNoteForKey (held->first), 0.0f, false);
+        context.performNote (held->second, getNoteForKey (held->first), 0.0f, false);
         held = heldKeys.erase (held);
     }
 
@@ -249,6 +250,12 @@ bool MainComponent::handleNavigation (const juce::KeyPress& key)
     if (workspace.isChoosing())
     {
         workspace.finishChoosing (enter);
+        return true;
+    }
+
+    if (escape && context.isSoundStarted())
+    {
+        context.stopSound();
         return true;
     }
 

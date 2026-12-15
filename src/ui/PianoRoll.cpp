@@ -181,7 +181,7 @@ public:
 
         if (event.x < kKeyboardWidth)
         {
-            startPreview (yToKey (event.position.y));
+            startPreview (yToKey (event.position.y), true);
             drag = Drag::Keys;
             return;
         }
@@ -239,7 +239,7 @@ public:
         case Drag::None:
             return;
         case Drag::Keys:
-            startPreview (yToKey (event.position.y));
+            startPreview (yToKey (event.position.y), true);
             return;
         case Drag::Loop:
             loopBar.drag (event, getRulerArea());
@@ -1046,7 +1046,7 @@ private:
 
     void noteChanged (const juce::String&, int, bool) override { repaint (0, 0, kKeyboardWidth, getHeight()); }
 
-    void startPreview (int key)
+    void startPreview (int key, bool isPerforming = false)
     {
         const Channel channel = context.getSelectedChannel();
         if (key == previewKey || !channel.isValid())
@@ -1055,7 +1055,14 @@ private:
         stopPreview();
         previewKey = key;
         previewChannel = channel.getId();
-        context.playNote (previewChannel, key, 0.8f, true);
+        if (isPerforming)
+        {
+            context.performNote (previewChannel, key, 0.8f, true);
+        }
+        else
+        {
+            context.playNote (previewChannel, key, 0.8f, true);
+        }
     }
 
     void stopPreview()
@@ -1063,7 +1070,7 @@ private:
         if (previewKey < 0)
             return;
 
-        context.playNote (previewChannel, std::exchange (previewKey, -1), 0.0f, false);
+        context.performNote (previewChannel, std::exchange (previewKey, -1), 0.0f, false);
     }
 
     void zoomKeys (float factor, float anchorY)

@@ -7,6 +7,8 @@ namespace
     const juce::Identifier kSilencedChannels ("recordingSilenced");
     constexpr juce::uint32 kCountInGraceMs = 600;
     constexpr juce::uint32 kStartGraceMs = 600;
+    constexpr double kEarlyBeats = 0.5;
+    constexpr juce::int64 kShortestNote = kPpq / 32;
 } // namespace
 
 Recording::Recording (Project& p, EngineFacade& e) : project (p), engine (e), metronome (e) { restoreOthers(); }
@@ -61,6 +63,7 @@ void Recording::start()
         return;
     }
 
+    resetTake();
     active = true;
     starting = true;
     startDeadline = juce::Time::getMillisecondCounter() + kStartGraceMs;
@@ -84,6 +87,7 @@ void Recording::start()
 
 void Recording::cancel()
 {
+    finishTake();
     stopTimer();
     countingIn = false;
     starting = false;
@@ -105,9 +109,159 @@ void Recording::finishCountIn()
 {
     stopTimer();
     countingIn = false;
-    startDeadline = juce::Time::getMillisecondCounter() + kStartGraceMs;
+    startTime = juce::Time::getMillisecondCounter();
+    startTick = engine.getTransportState().tick;
+    startDeadline = startTime + kStartGraceMs;
     engine.play();
     updateMetronome();
+    writeEarlyNotes();
+}
+
+void Recording::notePlayed (const juce::String& channelId, int key, float velocity, bool isDown)
+{
+    const juce::uint32 now = juce::Time::getMillisecondCounter();
+    if (!isDown)
+    {
+        releaseNote (channelId, key, now);
+        return;
+    }
+
+    const bool playing = engine.getTransportState().playing;
+    if (armed && (countingIn || playing))
+    {
+        pressNote (channelId, key, velocity, now, countingIn);
+    }
+}
+
+void Recording::keyboardNote (const juce::String& channelId, int key, float velocity, bool isDown, juce::uint32 time)
+{
+    if (!isDown)
+    {
+        releaseNote (channelId, key, time);
+        return;
+    }
+
+    if (armed && active && (countingIn || time < startTime))
+    {
+        pressNote (channelId, key, velocity, time, true);
+    }
+}
+
+void Recording::pressNote (const juce::String& channelId, int key, float velocity, juce::uint32 time, bool early)
+{
+    releaseNote (channelId, key, time);
+
+    PlayedNote note;
+    note.channelId = channelId;
+    note.key = key;
+    note.velocity = velocity;
+    note.start = engine.getTransportState().tick;
+    note.pressedAt = time;
+    note.early = early;
+    playedNotes.push_back (note);
+}
+
+void Recording::releaseNote (const juce::String& channelId, int key, juce::uint32 time)
+{
+    const std::vector<PlayedNote>::iterator found =
+        std::find_if (playedNotes.begin(), playedNotes.end(), [&] (const PlayedNote& note)
+                      { return note.channelId == channelId && note.key == key && !note.releasedAt.has_value(); });
+    if (found == playedNotes.end())
+        return;
+
+    found->releasedAt = time;
+    if (countingIn)
+        return;
+
+    const PlayedNote note = *found;
+    playedNotes.erase (found);
+    writeNote (note);
+}
+
+void Recording::writeEarlyNotes()
+{
+    const std::vector<PlayedNote> notes = playedNotes;
+    playedNotes.clear();
+    for (const PlayedNote& note : notes)
+    {
+        if (note.releasedAt.has_value())
+        {
+            writeNote (note);
+        }
+        else
+        {
+            playedNotes.push_back (note);
+        }
+    }
+}
+
+bool Recording::isCloseToStart (const PlayedNote& note) const
+{
+    const double beatMs = 60000.0 / project.getBpm() * 4.0 / project.getTimeSigDenominator();
+    return note.pressedAt >= startTime || startTime - note.pressedAt <= beatMs * kEarlyBeats;
+}
+
+void Recording::writeNote (const PlayedNote& note)
+{
+    Pattern pattern = project.getCurrentPattern();
+    if (!pattern.isValid() || !project.findChannel (note.channelId).isValid() || (note.early && !isCloseToStart (note)))
+        return;
+
+    const TransportState transport = engine.getTransportState();
+    const juce::int64 patternLength = juce::jmax ((juce::int64) 1, pattern.getLengthTicks());
+    const juce::int64 pressedTick = note.early ? startTick : note.start;
+    juce::int64 length = transport.playing ? transport.tick - pressedTick : kPpq / 4;
+    if (note.early && note.releasedAt.has_value() && *note.releasedAt <= startTime)
+    {
+        length = static_cast<juce::int64> ((*note.releasedAt - note.pressedAt) * project.getBpm() / 60000.0 * kPpq);
+    }
+    else if (length < 0)
+    {
+        length += patternLength;
+    }
+
+    juce::UndoManager& undo = project.getUndoManager();
+    if (!std::exchange (hasWritten, true))
+    {
+        undo.beginNewTransaction (TRANS ("Record"));
+    }
+
+    NoteList list = pattern.getNoteList (note.channelId, true, &undo);
+    if (options.replacesNotes && !replacedChannels.contains (note.channelId))
+    {
+        list.clear (&undo);
+        replacedChannels.add (note.channelId);
+    }
+
+    juce::int64 start = ((pressedTick % patternLength) + patternLength) % patternLength;
+    const juce::int64 grid = options.quantizeTicks;
+    if (grid > 0)
+    {
+        start = (((start + grid / 2) / grid) * grid) % patternLength;
+    }
+    list.addNote (start, juce::jlimit (kShortestNote, patternLength, length), note.key, note.velocity, &undo);
+}
+
+void Recording::finishTake()
+{
+    const std::vector<PlayedNote> notes = std::exchange (playedNotes, {});
+    if (!countingIn)
+    {
+        for (const PlayedNote& note : notes)
+        {
+            writeNote (note);
+        }
+    }
+    resetTake();
+}
+
+void Recording::resetTake()
+{
+    playedNotes.clear();
+    replacedChannels.clear();
+    hasWritten = false;
+    startTime = 0;
+    startTick = 0;
 }
 
 void Recording::toggleMetronome()
@@ -144,6 +298,7 @@ void Recording::update()
     }
     if (!shouldBeActive && active)
     {
+        finishTake();
         restoreOthers();
         metronomeSuppressed = false;
     }
