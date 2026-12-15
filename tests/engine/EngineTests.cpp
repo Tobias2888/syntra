@@ -609,3 +609,55 @@ TEST_CASE ("Live note-off goes to the note's channel after the selection changed
     CHECK (engine.getInsertMeter (1).peakL == 0.0f); // A is silent: no hanging note
     CHECK (engine.getInsertMeter (2).peakL == 0.0f); // B never played
 }
+
+TEST_CASE ("Changing the length of a sounding note moves its end instead of cutting it", "[engine][sequencer]")
+{
+    registerCoreBuiltins();
+    auto project = Project::createDefault();
+    project->setBpm (120.0, nullptr);
+    auto ch = project->addChannel ("Tone", "builtin:testtone", nullptr);
+    auto pattern = project->getCurrentPattern();
+    pattern.setLengthTicks (1920 * 8, nullptr);
+    pattern.getNoteList (ch.getId(), true, nullptr).addNote (0, 1920 * 4, 69, 1.0f, nullptr);
+    auto clip = project->addClip ("pattern", pattern.getId(), 0, 0, 1920 * 8, nullptr);
+
+    project->addClip ("pattern", project->addPattern ("Empty", nullptr).getId(), 1, 0, 1920 * 8, nullptr);
+
+    Engine engine (project->getState(), project->getUndoManager(), offline());
+    engine.setPlayMode (PlayMode::Song);
+    engine.play();
+    auto renderSecond = [&]
+    {
+        juce::AudioBuffer<float> second (2, 48000);
+        engine.renderOffline (second);
+        return second;
+    };
+    CHECK (renderSecond().getMagnitude (0, 24000, 24000) > 0.05f);
+
+    SECTION ("shorter, but still ahead of the playhead")
+    {
+        clip.setLength (1920 * 2, nullptr);
+        engine.rebuildNow();
+        CHECK (renderSecond().getMagnitude (0, 24000, 20000) > 0.05f);
+        CHECK (renderSecond().getMagnitude (0, 24000, 24000) == 0.0f);
+    }
+    SECTION ("shorter than what has been played")
+    {
+        clip.setLength (960, nullptr);
+        engine.rebuildNow();
+        CHECK (renderSecond().getMagnitude (0, 24000, 24000) == 0.0f);
+    }
+    SECTION ("several changes in a row")
+    {
+        for (const juce::int64 length : {1920 * 5, 1920 * 3, 1920 * 2})
+        {
+            clip.setLength (length, nullptr);
+            engine.rebuildNow();
+            juce::AudioBuffer<float> block (2, 4800);
+            engine.renderOffline (block);
+            CHECK (block.getMagnitude (0, 2400, 2400) > 0.05f);
+        }
+        renderSecond();
+        CHECK (renderSecond().getMagnitude (0, 24000, 24000) == 0.0f);
+    }
+}

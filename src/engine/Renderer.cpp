@@ -446,12 +446,12 @@ void Renderer::carryOverState (const RenderSnapshot& from, RenderSnapshot& to) n
 
 void Renderer::releaseChangedNotes (const RenderSnapshot& from, RenderSnapshot& to) noexcept
 {
-    // A sounding note keeps playing if the same note (same start, key, MIDI channel and length) still exists on the
-    // same processor in the new sequence; its note-off then comes from the new sequence. Everything else is released.
+    // A sounding note keeps playing if the same note (same start, key and MIDI channel) still exists on the same processor
+    // in the new sequence and has not ended there yet; its note-off then comes from the new sequence. Everything else is released.
     const auto& seq = mode.load() == 0 ? to.patternSequence : to.songSequence;
     for (int i = 0; i < numActiveNotes;)
     {
-        const auto& a = activeNotes[(size_t) i];
+        auto& a = activeNotes[(size_t) i];
         const juce::AudioProcessor* oldProcessor = nullptr;
         for (auto& ch : from.channels)
             if (ch.idHash == a.channelHash)
@@ -469,7 +469,9 @@ void Renderer::releaseChangedNotes (const RenderSnapshot& from, RenderSnapshot& 
             {
                 const auto& ev = seq.events[e];
                 keep = ev.isNoteOn() && ev.channel == newIndex && ev.key == a.key && (ev.status & 0x0f) == a.midiChannel0 &&
-                       ev.length == a.length;
+                       (ev.length == a.length || (double) (ev.tick + ev.length) > playPos);
+                if (keep)
+                    a.length = ev.length;
             }
         }
 
