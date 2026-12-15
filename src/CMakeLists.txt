@@ -11,6 +11,8 @@ add_library(syntra-core STATIC
     engine/AudioSources.cpp
     engine/AudioClips.cpp
     engine/Controllers.cpp
+    engine/AudioRecorder.cpp
+    engine/AudioRecording.cpp
     engine/Engine.cpp
     engine/FakeEngine.cpp
     hosting/PluginManager.cpp

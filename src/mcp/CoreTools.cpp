@@ -361,10 +361,38 @@ namespace
                                    .set ("volume", round3 (ins.getVolume()))
                                    .set ("pan", round3 (ins.getPan()))
                                    .set ("mute", ins.isMuted())
+                                   .set ("armed", ins.isArmed())
+                                   .set ("input", ins.getInputDevice())
                                    .set ("routes", routes)
                                    .set ("slots", slots));
                  }
                  return ToolResult::json (O().set ("inserts", list));
+             });
+
+        add ("arm_insert",
+             "Arm a mixer insert (1..) for audio recording and choose its input. While recording is armed (set_recording) and the "
+             "song plays, each armed insert records its input into a WAV file; when the transport stops it becomes an audio "
+             "clip on the playlist. Armed inserts also let you hear the input.",
+             schemaObject ({{"insert", schemaInteger ("Insert index (not 0, the master)")},
+                            {"armed", schemaBoolean ("Armed for recording")},
+                            {"input", schemaString ("Device inputs: \"1-2\" stereo (default), \"3\" mono input 3, \"3-4\"")}},
+                           {"insert", "armed"}),
+             true,
+             [] (const juce::var& args)
+             {
+                 const int index = (int) number (args, "insert", -1);
+                 if (index < 1)
+                     fail ("insert must be 1 or higher (the master cannot record)");
+                 auto ins = project().getInsert (index);
+                 if (!ins.isValid())
+                     fail ("No mixer insert " + juce::String (index));
+                 ins.setArmed ((bool) args["armed"], um());
+                 if (args.hasProperty ("input"))
+                 {
+                     const auto input = text (args, "input").trim();
+                     ins.setInputDevice (input == "1-2" ? juce::String() : input, um());
+                 }
+                 return ToolResult::json (O().set ("insert", index).set ("armed", ins.isArmed()).set ("input", ins.getInputDevice()));
              });
 
         add ("list_processors", "Instruments and effects that can be used as processorType (add_channel) or in mixer slots.",

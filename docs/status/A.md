@@ -50,8 +50,16 @@
 - MCP `list_mixer`: `latencySamples` per slot.
 - CI: docs-only PRs get the required check names (they could never merge before), PR #33.
 
+## M4 part 4 (PR a/m4-audio-recording)
+- Audio recording: with recording armed, every armed insert (not the master) records its device input (`inputDevice`:
+  "" = 1-2, "3" mono, "3-4") while the song plays; on stop each take becomes an AUDIO_FILE + audio clip on a free track,
+  routed to that insert, one undo step "Record audio". Takes are shifted by the device round-trip latency plus the plugin
+  delay compensation. Files go to `Music/SYNTRA/Recordings` (`Engine::setRecordingFolder`). Armed inserts monitor the input.
+- The audio thread copies the input into lock-free FIFOs; a background thread writes 24-bit WAV.
+- The engine opens 2 inputs on the default device. MCP: `arm_insert`; `list_mixer` shows `armed`/`input`.
+
 ## Next
-- Audio recording into clips, MIDI learn, CLAP GUI embedding (audio clip playback is Session B's, issue #27).
+- MIDI learn (PR #39), CLAP GUI embedding.
 - Later: automation in pattern mode, time-signature changes in the song.
 
 ## Notes for Session B

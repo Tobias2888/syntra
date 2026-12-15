@@ -160,7 +160,28 @@ public:
     /** Records one value change (normalized 0..1) for a target at the playhead. Message thread. */
     void recordAutomationValue (const juce::String& target, float normalized);
 
+    // ---- audio recording (AudioRecording.cpp) ------------------------------------------------------
+    /** Where recorded takes are written (default: Music/SYNTRA/Recordings). */
+    void setRecordingFolder (const juce::File& folder) { recordingFolder = folder; }
+    juce::File getRecordingFolder() const { return recordingFolder; }
+    /** Renders offline with `input` as the device input (tests). */
+    void renderOffline (juce::AudioBuffer<float>& buffer, const juce::AudioBuffer<float>& input);
+    /** Prepares a take while recording is armed and inserts are armed; turns a finished take into audio clips.
+        Normally called by the engine timer. Message thread. */
+    void updateAudioRecording();
+    /** Latency between output and input (samples) that recorded takes are shifted by. */
+    void setRecordingLatency (int samples) { recordingLatency = samples; }
+
 private:
+    void finishAudioTake();
+    juce::TimeSliceThread recorderThread{"SYNTRA recorder"};
+    std::unique_ptr<AudioRecorder> audioRecorder;
+    std::vector<std::pair<int, juce::String>> recorderInserts; // (insert index, inputDevice) the prepared take records
+    juce::File recordingFolder =
+        juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("SYNTRA").getChildFile ("Recordings");
+    std::atomic<int> recordingLatency{0};
+    int outputLatency = 0; // plugin delay compensation of the last snapshot (message thread)
+
     std::map<juce::String, PoolEntry> channelPool;     // message thread only
     std::map<std::pair<int, int>, PoolEntry> slotPool; // (insert index, slot index) -> effect; message thread only
     juce::String deviceError;

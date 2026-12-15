@@ -16,7 +16,7 @@ Engine::Engine (juce::ValueTree p, juce::UndoManager& um, EngineOptions opts) : 
 
     if (options.openAudioDevice)
     {
-        deviceError = deviceManager.initialiseWithDefaultDevices (0, 2);
+        deviceError = deviceManager.initialiseWithDefaultDevices (2, 2); // inputs for audio recording
         if (deviceError.isNotEmpty())
             DBG ("Audio device error: " << deviceError);
         deviceManager.addAudioCallback (this);
@@ -34,6 +34,7 @@ Engine::Engine (juce::ValueTree p, juce::UndoManager& um, EngineOptions opts) : 
         renderer.setDeviceConfig (options.offlineSampleRate, options.offlineBlockSize);
     }
 
+    recorderThread.startThread();
     rebuildNow();
     startTimerHz (30);
 }
@@ -41,6 +42,13 @@ Engine::Engine (juce::ValueTree p, juce::UndoManager& um, EngineOptions opts) : 
 Engine::~Engine()
 {
     stopTimer();
+    if (audioRecorder != nullptr)
+    {
+        renderer.detachRecorder();
+        if (audioRecorder->hasStarted())
+            finishAudioTake();
+        audioRecorder.reset();
+    }
     audioSources->removeChangeListener (this);
     cancelPendingUpdate();
     project.removeListener (this);
@@ -115,6 +123,7 @@ void Engine::timerCallback()
     renderer.collectGarbage();
     consumeRecordedNotes();
     consumeControllers();
+    updateAudioRecording();
     if (!isRecordingAutomation())
         recordingLanes.clear(); // the take ended
 }
@@ -669,6 +678,12 @@ void Engine::buildMixer (const Project& view, RenderSnapshot& snap)
         const bool muted = ins.isMuted() || (!isMaster && anySolo && !ins.isSolo());
         posForIndex[ins.getIndex()] = (int) snap.inserts.size();
         auto render = makeRender (ins.getIndex(), ins.getVolume(), ins.getPan(), muted);
+        if (ins.isArmed() && !isMaster)
+        {
+            const auto input = InputChannels::parse (ins.getInputDevice());
+            render.inputLeft = input.left;
+            render.inputRight = input.right;
+        }
 
         auto slots = ins.getSlots();
         std::sort (slots.begin(), slots.end(), [] (const Slot& a, const Slot& b) { return a.getIndex() < b.getIndex(); });
@@ -763,6 +778,9 @@ void Engine::rebuildNow()
     cancelPendingUpdate();
     updateMappedControllers();
     renderer.publish (buildSnapshot());
+    auto snapshot = buildSnapshot();
+    outputLatency = snapshot->outputLatency;
+    renderer.publish (std::move (snapshot));
 }
 
 void Engine::renderOffline (juce::AudioBuffer<float>& buffer)
@@ -775,13 +793,14 @@ void Engine::renderOffline (juce::AudioBuffer<float>& buffer)
 void Engine::audioDeviceAboutToStart (juce::AudioIODevice* device)
 {
     renderer.setDeviceConfig (device->getCurrentSampleRate(), device->getCurrentBufferSizeSamples());
+    recordingLatency = device->getInputLatencyInSamples() + device->getOutputLatencyInSamples();
     triggerAsyncUpdate(); // processors get re-prepared on the message thread; output is silent until then
 }
 
-void Engine::audioDeviceIOCallbackWithContext (const float* const*, int, float* const* outputChannelData, int numOutputChannels,
-                                               int numSamples, const juce::AudioIODeviceCallbackContext&)
+void Engine::audioDeviceIOCallbackWithContext (const float* const* inputChannelData, int numInputChannels, float* const* outputChannelData,
+                                               int numOutputChannels, int numSamples, const juce::AudioIODeviceCallbackContext&)
 {
-    renderer.process (outputChannelData, numOutputChannels, numSamples);
+    renderer.process (inputChannelData, numInputChannels, outputChannelData, numOutputChannels, numSamples);
 }
 
 // ---- model listener ----------------------------------------------------------------------------

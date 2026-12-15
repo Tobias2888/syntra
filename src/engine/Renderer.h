@@ -3,6 +3,7 @@
 // so it can be driven by a device callback, the CLI renderer or tests.
 
 #include "engine/AudioClips.h"
+#include "engine/AudioRecorder.h"
 #include "engine/BuiltinProcessor.h"
 #include "engine/EngineFacade.h"
 #include "engine/Pdc.h"
@@ -73,6 +74,9 @@ struct RenderSnapshot
         PdcDelay clipPdc;                   // audio clips have no latency: delayed by inputLatency
         juce::AudioBuffer<float> clipInput; // audio clips render here when clipPdc is active; preallocated
         juce::AudioBuffer<float> delayed;   // scratch for delayed sends/sidechain; preallocated when needed
+
+        // armed for recording: the device input is heard through this insert (zero-based device channels, -1 = none)
+        int inputLeft = -1, inputRight = -1;
     };
 
     double sampleRate = 48000.0;
@@ -208,6 +212,16 @@ public:
     // ---- audio thread --------------------------------------------------------------------------
     /** Renders numSamples into `output` (2 channels). Real-time safe. */
     void process (float* const* output, int numOutputChannels, int numSamples) noexcept SYNTRA_NONBLOCKING;
+    /** Same, with device input: armed inserts monitor it and an attached recorder writes it. The input
+        pointers may alias the output pointers (some devices do that). */
+    void process (const float* const* input, int numInputChannels, float* const* output, int numOutputChannels,
+                  int numSamples) noexcept SYNTRA_NONBLOCKING;
+
+    // ---- audio recording (message thread) ----------------------------------------------------------
+    /** The recorder gets the input of every block while the transport plays in song mode with recording armed. */
+    void attachRecorder (AudioRecorder*) noexcept;
+    /** Detaches the recorder and waits until the audio thread no longer uses it (at most one block). */
+    void detachRecorder() noexcept;
 
     // ---- any thread ----------------------------------------------------------------------------
     TransportState getTransportState() const noexcept;
@@ -243,6 +257,15 @@ private:
     std::atomic<RenderSnapshot*> pending{nullptr};
     RenderSnapshot* current = nullptr; // audio thread only
     SpscQueue<RenderSnapshot*, 64> retired;
+
+    void processBlock (float* const* output, int numOutputChannels, int numSamples) noexcept;
+    static constexpr int kMaxInputChannels = 16;
+    static constexpr int kInputBlock = 512;
+    juce::AudioBuffer<float> inputCopy{kMaxInputChannels, kInputBlock}; // audio thread only
+    int numInputs = 0;                                                  // valid channels in inputCopy (audio thread)
+    double blockStartTick = 0.0;                                        // transport position at the start of the block
+    std::atomic<AudioRecorder*> recorder{nullptr};
+    std::atomic<bool> inProcess{false};
 
     std::atomic<PreviewBuffer*> pendingPreview{nullptr};
     PreviewBuffer* preview = nullptr; // audio thread only

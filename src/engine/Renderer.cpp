@@ -794,12 +794,63 @@ void Renderer::swapInPendingSnapshot() noexcept
 
 void Renderer::process (float* const* output, int numOutputChannels, int numSamples) noexcept
 {
+    process (nullptr, 0, output, numOutputChannels, numSamples);
+}
+
+void Renderer::process (const float* const* input, int numInputChannels, float* const* output, int numOutputChannels,
+                        int numSamples) noexcept
+{
+    inProcess.store (true);
+    for (int c = kMaxInputChannels; c < numOutputChannels; ++c) // more outputs than we drive: keep them silent
+        if (output[c] != nullptr)
+            juce::FloatVectorOperations::clear (output[c], numSamples);
+    numInputChannels = input != nullptr ? juce::jmin (numInputChannels, kMaxInputChannels) : 0;
+    for (int done = 0; done < numSamples;)
+    {
+        const int n = juce::jmin (numSamples - done, kInputBlock);
+        // copy first: the device may hand us the same memory for input and output
+        numInputs = numInputChannels;
+        for (int c = 0; c < numInputChannels; ++c)
+        {
+            if (input[c] != nullptr)
+                inputCopy.copyFrom (c, 0, input[c] + done, n);
+            else
+                inputCopy.clear (c, 0, n);
+        }
+        float* out[kMaxInputChannels]{};
+        const int outs = juce::jmin (numOutputChannels, kMaxInputChannels);
+        for (int c = 0; c < outs; ++c)
+            out[c] = output[c] != nullptr ? output[c] + done : nullptr;
+
+        processBlock (out, outs, n);
+
+        auto* rec = recorder.load();
+        if (rec != nullptr && numInputs > 0 && playing.load() && recordArmed.load() && mode.load() == 1)
+            rec->write (inputCopy.getArrayOfReadPointers(), numInputs, n, blockStartTick);
+        done += n;
+    }
+    inProcess.store (false);
+}
+
+void Renderer::attachRecorder (AudioRecorder* r) noexcept { recorder.store (r); }
+
+void Renderer::detachRecorder() noexcept
+{
+    recorder.store (nullptr);
+    // the audio thread may be inside a block that loaded the old pointer; such a block is short
+    for (int i = 0; i < 2000 && inProcess.load(); ++i)
+        juce::Thread::sleep (1);
+}
+
+void Renderer::processBlock (float* const* output, int numOutputChannels, int numSamples) noexcept
+{
     swapInPendingSnapshot();
 
     EngineCommand c;
     while (commands.pop (c))
         handleCommand (c);
     handleLiveMidi();
+    blockStartTick = playPos; // after transport commands: where this block starts
 
     for (int ch = 0; ch < numOutputChannels; ++ch)
         if (output[ch] != nullptr)
@@ -998,6 +1049,15 @@ void Renderer::processChunk (float* const* output, int numOutputChannels, int of
         target.addFromWithRamp (0, 0, view.getReadPointer (0), numSamples, fromL, toL);
         target.addFromWithRamp (1, 0, view.getReadPointer (procChannels > 1 ? 1 : 0), numSamples, fromR, toR);
     }
+
+    // armed inserts hear the device input
+    for (auto& ins : current->inserts)
+        if (ins.inputLeft >= 0 && ins.inputLeft < numInputs)
+        {
+            const int right = ins.inputRight >= 0 && ins.inputRight < numInputs ? ins.inputRight : ins.inputLeft;
+            ins.buffer.addFrom (0, 0, inputCopy, ins.inputLeft, offset, numSamples);
+            ins.buffer.addFrom (1, 0, inputCopy, right, offset, numSamples);
+        }
 
     for (auto& ins : current->inserts)
         if (ins.clipPdc.isActive())
