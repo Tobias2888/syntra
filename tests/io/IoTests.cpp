@@ -124,10 +124,11 @@ TEST_CASE ("App settings: MCP token, port and recent files", "[io]")
     settings.setMcpPort (5);
     CHECK (settings.getMcpPort() == 1024);
 
-    settings.addRecentProject (juce::File ("/a.snt"));
-    settings.addRecentProject (juce::File ("/b.snt"));
-    settings.addRecentProject (juce::File ("/a.snt"));
-    CHECK (settings.getRecentProjects() == juce::StringArray ({"/a.snt", "/b.snt"}));
+    const auto a = tmp.dir.getChildFile ("a.snt"), b = tmp.dir.getChildFile ("b.snt");
+    settings.addRecentProject (a);
+    settings.addRecentProject (b);
+    settings.addRecentProject (a);
+    CHECK (settings.getRecentProjects() == juce::StringArray ({a.getFullPathName(), b.getFullPathName()}));
 }
 
 TEST_CASE ("Rendering a pattern produces sound of the right length", "[io][render]")
