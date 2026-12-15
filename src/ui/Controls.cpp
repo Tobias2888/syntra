@@ -10,6 +10,8 @@ namespace
     constexpr float kMeterCeilingDb = 6.0f;
     constexpr float kMeterHighDb = -9.0f;
     constexpr float kThumbGrabDistance = 12.0f;
+    constexpr float kSmoothWheelStep = 0.12f;
+    constexpr juce::uint32 kWheelEditMs = 800;
 
     float levelToProportion (float gain)
     {
@@ -70,8 +72,19 @@ void ParameterSlider::mouseDrag (const juce::MouseEvent& event)
     {
         event.source.enableUnboundedMouseMovement (true, false);
     }
-    scaledPosition += getScaledDrag (event, lastPosition);
-    Slider::mouseDrag (event.withNewPosition (scaledPosition));
+    const juce::Point<float> delta = getScaledDrag (event, lastPosition, fineFactor);
+    if (getSliderStyle() == LinearVertical)
+    {
+        scaledPosition += delta;
+        Slider::mouseDrag (event.withNewPosition (scaledPosition));
+        return;
+    }
+    if (!dragging)
+        return;
+
+    const float distance = getSliderStyle() == RotaryHorizontalVerticalDrag ? delta.x - delta.y : -delta.y;
+    exactProportion = juce::jlimit (0.0, 1.0, exactProportion + static_cast<double> (distance) / getMouseDragSensitivity());
+    setValue (getDraggedValue (proportionOfLengthToValue (exactProportion), event.mods), juce::sendNotificationSync);
 }
 
 void ParameterSlider::mouseUp (const juce::MouseEvent& event)
@@ -92,6 +105,7 @@ void ParameterSlider::startedDragging()
 {
     context.beginEdit (editName);
     dragging = true;
+    exactProportion = valueToProportionOfLength (getValue());
     if (getSliderStyle() == LinearVertical)
     {
         setMouseCursor (getClosedHandCursor());
@@ -112,7 +126,13 @@ void ParameterSlider::valueChanged()
     if (onEdit == nullptr)
         return;
 
-    onEdit (static_cast<float> (getValue()), dragging ? context.continueEdit() : context.beginEdit (editName));
+    onEdit (static_cast<float> (getValue()), dragging || continuing ? context.continueEdit() : context.beginEdit (editName));
+}
+
+void ParameterSlider::changeValue (double value, bool continuesEdit)
+{
+    const juce::ScopedValueSetter<bool> scope (continuing, continuesEdit);
+    setValue (value, juce::sendNotificationSync);
 }
 
 Knob::Knob (UiContext& c, const juce::String& name, juce::Range<double> range, double defaultValue)
@@ -129,6 +149,53 @@ ValueBox::ValueBox (UiContext& c, const juce::String& name, juce::Range<double> 
     setValue (defaultValue, juce::dontSendNotification);
     setSliderSnapsToMousePosition (false);
     setMouseDragSensitivity (juce::roundToInt (range.getLength() / step * pixelsPerStep));
+    fineFactor = kFineNumberFactor;
+    editor.setJustification (juce::Justification::centred);
+    editor.setInputRestrictions (8, "0123456789.,");
+    addChildComponent (editor);
+}
+
+double ValueBox::getDraggedValue (double exactValue, const juce::ModifierKeys& mods) const
+{
+    return mods.isShiftDown() ? std::round (exactValue) : exactValue;
+}
+
+void ValueBox::mouseWheelMove (const juce::MouseEvent& event, const juce::MouseWheelDetails& wheel)
+{
+    if (!directEntry || isTyping() || event.mods.isAnyMouseButtonDown())
+    {
+        Slider::mouseWheelMove (event, wheel);
+        return;
+    }
+
+    const float moved = (std::abs (wheel.deltaY) > 0.0f ? wheel.deltaY : wheel.deltaX) * (wheel.isReversed ? -1.0f : 1.0f);
+    const float previous = wheelDistance * moved < 0.0f ? 0.0f : wheelDistance;
+    wheelDistance = previous + moved;
+    if (juce::approximatelyEqual (moved, 0.0f) || (wheel.isSmooth && std::abs (wheelDistance) < kSmoothWheelStep))
+        return;
+
+    wheelDistance = 0.0f;
+    const juce::uint32 now = juce::Time::getMillisecondCounter();
+    const bool continuesEdit = now - std::exchange (lastWheelTime, now) < kWheelEditMs;
+    changeValue (moved > 0.0f ? std::floor (getValue() + 1.0) : std::ceil (getValue() - 1.0), continuesEdit);
+}
+
+void ValueBox::mouseDoubleClick (const juce::MouseEvent& event)
+{
+    if (!directEntry || !event.mods.isLeftButtonDown())
+        return;
+
+    editor.applyFontToAllText (juce::FontOptions (juce::jmin (15.0f, static_cast<float> (getHeight()) * 0.55f)));
+    editor.open (getLocalBounds(), getTextFromValue (getValue()), [this] (const juce::String& text) { enterText (text); });
+}
+
+void ValueBox::enterText (const juce::String& text)
+{
+    const juce::String number = text.replaceCharacter (',', '.');
+    if (number.containsAnyOf ("0123456789"))
+    {
+        changeValue (number.getDoubleValue(), false);
+    }
 }
 
 void ValueBox::paint (juce::Graphics& g)
@@ -277,11 +344,11 @@ void Playhead::timerCallback()
     }
 }
 
-juce::Point<float> getScaledDrag (const juce::MouseEvent& event, juce::Point<float>& lastPosition)
+juce::Point<float> getScaledDrag (const juce::MouseEvent& event, juce::Point<float>& lastPosition, float fineFactor)
 {
     const juce::Point<float> delta = event.position - lastPosition;
     lastPosition = event.position;
-    return event.mods.isShiftDown() ? delta * kFineFactor : delta;
+    return event.mods.isShiftDown() ? delta * fineFactor : delta;
 }
 
 juce::String formatFader (double value)

@@ -8,6 +8,7 @@
 namespace syntra
 {
 constexpr float kFineFactor = 0.1f;
+constexpr float kFineNumberFactor = 0.25f;
 constexpr juce::uint32 kFollowPauseMs = 1500;
 
 class ParameterSlider : public juce::Slider
@@ -25,6 +26,12 @@ public:
     void mouseUp (const juce::MouseEvent& event) override;
     void modifierKeysChanged (const juce::ModifierKeys&) override {}
 
+protected:
+    virtual double getDraggedValue (double exactValue, const juce::ModifierKeys&) const { return exactValue; }
+    void changeValue (double value, bool continuesEdit);
+
+    float fineFactor = kFineFactor;
+
 private:
     void startedDragging() override;
     void stoppedDragging() override;
@@ -35,7 +42,9 @@ private:
     double initialValue;
     juce::Point<float> lastPosition;
     juce::Point<float> scaledPosition;
+    double exactProportion = 0.0;
     bool dragging = false;
+    bool continuing = false;
 };
 
 class Knob final : public ParameterSlider
@@ -44,13 +53,40 @@ public:
     Knob (UiContext& context, const juce::String& editName, juce::Range<double> range, double defaultValue);
 };
 
+class NameEditor final : public juce::TextEditor
+{
+public:
+    NameEditor();
+
+    void open (juce::Rectangle<int> area, const juce::String& name, std::function<void (const juce::String&)> newOnRename);
+
+private:
+    void finish (bool accept);
+
+    std::function<void (const juce::String&)> onRename;
+};
+
 class ValueBox final : public ParameterSlider
 {
 public:
     ValueBox (UiContext& context, const juce::String& editName, juce::Range<double> range, double step, double defaultValue,
               double pixelsPerStep);
 
+    void setDirectEntry (bool shouldAllow) { directEntry = shouldAllow; }
+    bool isTyping() const { return editor.isVisible(); }
+
     void paint (juce::Graphics& g) override;
+    void mouseWheelMove (const juce::MouseEvent& event, const juce::MouseWheelDetails& wheel) override;
+    void mouseDoubleClick (const juce::MouseEvent& event) override;
+
+private:
+    double getDraggedValue (double exactValue, const juce::ModifierKeys& mods) const override;
+    void enterText (const juce::String& text);
+
+    NameEditor editor;
+    bool directEntry = false;
+    float wheelDistance = 0.0f;
+    juce::uint32 lastWheelTime = 0;
 };
 
 class LedButton final : public juce::Button
@@ -65,19 +101,6 @@ private:
     void paintButton (juce::Graphics& g, bool highlighted, bool down) override;
 
     ThemeColour litColour;
-};
-
-class NameEditor final : public juce::TextEditor
-{
-public:
-    NameEditor();
-
-    void open (juce::Rectangle<int> area, const juce::String& name, std::function<void (const juce::String&)> newOnRename);
-
-private:
-    void finish (bool accept);
-
-    std::function<void (const juce::String&)> onRename;
 };
 
 class LevelMeter final : public juce::Component, private juce::Timer
@@ -111,7 +134,7 @@ private:
     std::function<std::optional<float>()> getPosition;
 };
 
-juce::Point<float> getScaledDrag (const juce::MouseEvent& event, juce::Point<float>& lastPosition);
+juce::Point<float> getScaledDrag (const juce::MouseEvent& event, juce::Point<float>& lastPosition, float fineFactor = kFineFactor);
 juce::String formatFader (double value);
 juce::String formatPan (double value);
 juce::String formatPosition (juce::int64 tick, juce::int64 barTicks, juce::int64 beatTicks);

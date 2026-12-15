@@ -497,13 +497,13 @@ TEST_CASE ("Shift makes value changes much finer", "[ui][controls]")
 {
     UiFixture ui;
     const juce::ModifierKeys shift (juce::ModifierKeys::leftButtonModifier | juce::ModifierKeys::shiftModifier);
-    ValueBox tempo (ui.context, "Tempo", {10.0, 999.0}, 0.1, 130.0, 0.25);
+    ValueBox tempo (ui.context, "Tempo", {10.0, 999.0}, 0.1, 130.0, 1.0);
     tempo.setSize (62, 28);
     drag (tempo, {30, 20}, {30, -20});
-    CHECK (std::abs (tempo.getValue() - 146.0) < 0.2);
-    tempo.setValue (130.0, juce::dontSendNotification);
+    CHECK (std::abs (tempo.getValue() - 134.0) < 0.01);
+    tempo.setValue (130.4, juce::dontSendNotification);
     drag (tempo, {30, 20}, {30, -20}, shift);
-    CHECK (std::abs (tempo.getValue() - 131.6) < 0.2);
+    CHECK (std::abs (tempo.getValue() - 131.0) < 0.01);
 
     ParameterSlider fader (ui.context, "Volume", juce::Slider::LinearVertical, {0.0, 1.0}, 0.8);
     fader.setSize (24, 220);
@@ -511,6 +511,49 @@ TEST_CASE ("Shift makes value changes much finer", "[ui][controls]")
     CHECK (std::abs (fader.getValue() - 0.8) < 0.01);
     click (fader, {12, 200});
     CHECK (fader.getValue() < 0.2);
+}
+
+TEST_CASE ("The tempo can be dragged, scrolled and typed", "[ui][controls]")
+{
+    UiFixture ui;
+    ValueBox tempo (ui.context, "Tempo", {10.0, 999.0}, 0.1, 130.0, 1.0);
+    tempo.setNumDecimalPlacesToDisplay (1);
+    tempo.setSize (62, 28);
+    tempo.setDirectEntry (true);
+
+    tempo.setValue (12.0, juce::dontSendNotification);
+    const juce::Point<float> start (30.0f, 10.0f);
+    tempo.mouseDown (makeEvent (tempo, start, start, kLeft));
+    tempo.mouseDrag (makeEvent (tempo, start.translated (0.0f, 500.0f), start, kLeft));
+    CHECK (std::abs (tempo.getValue() - 10.0) < 0.01);
+    tempo.mouseDrag (makeEvent (tempo, start.translated (0.0f, 480.0f), start, kLeft));
+    CHECK (std::abs (tempo.getValue() - 12.0) < 0.01);
+    tempo.mouseUp (makeEvent (tempo, start.translated (0.0f, 480.0f), start, kLeft));
+
+    const juce::ModifierKeys none;
+    juce::MouseWheelDetails wheel{0.0f, 0.2f, false, false, false};
+    tempo.setValue (130.4, juce::dontSendNotification);
+    tempo.mouseWheelMove (makeEvent (tempo, start, start, none), wheel);
+    CHECK (std::abs (tempo.getValue() - 131.0) < 0.01);
+    tempo.mouseWheelMove (makeEvent (tempo, start, start, none), wheel);
+    CHECK (std::abs (tempo.getValue() - 132.0) < 0.01);
+    wheel.deltaY = -0.2f;
+    tempo.setValue (130.4, juce::dontSendNotification);
+    tempo.mouseWheelMove (makeEvent (tempo, start, start, none), wheel);
+    CHECK (std::abs (tempo.getValue() - 130.0) < 0.01);
+
+    for (const std::pair<const char*, double>& entry :
+         {std::pair<const char*, double> ("95,5", 95.5), {"5000", 999.0}, {"", 999.0}, {".", 999.0}, {"1", 10.0}})
+    {
+        tempo.mouseDoubleClick (makeEvent (tempo, start, start, kLeft));
+        REQUIRE (tempo.isTyping());
+        juce::TextEditor* editor = dynamic_cast<juce::TextEditor*> (tempo.getChildComponent (tempo.getNumChildComponents() - 1));
+        REQUIRE (editor != nullptr);
+        editor->setText (entry.first);
+        editor->onReturnKey();
+        CHECK_FALSE (tempo.isTyping());
+        CHECK (std::abs (tempo.getValue() - entry.second) < 0.01);
+    }
 }
 
 TEST_CASE ("Fullscreen is temporary and gives way to other panels", "[ui][workspace]")

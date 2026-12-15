@@ -64,7 +64,7 @@ Toolbar::Toolbar (UiContext& c)
     , stopButton (Icon::Stop, TRANS ("Stop and return to the start"))
     , recordButton (Icon::Record, TRANS ("Record") + " (Ctrl+R)")
     , metronomeButton (Icon::Metronome, TRANS ("Metronome") + " (Ctrl+M)")
-    , tempo (c, TRANS ("Tempo"), {10.0, 999.0}, 0.1, 130.0, 0.25)
+    , tempo (c, TRANS ("Tempo"), {10.0, 999.0}, 0.1, 130.0, 1.0)
     , previousPattern (Icon::Previous, TRANS ("Previous pattern") + " (-)")
     , nextPattern (Icon::Next, TRANS ("Next pattern") + " (+)")
     , browserButton (Icon::Browser, TRANS ("Browser (Alt+F8)"))
@@ -85,6 +85,7 @@ Toolbar::Toolbar (UiContext& c)
     setSpacePauses (false);
 
     tempo.setNumDecimalPlacesToDisplay (1);
+    tempo.setDirectEntry (true);
     tempo.onEdit = [this] (float value, juce::UndoManager* undo) { context.project.setBpm (static_cast<double> (value), undo); };
     masterVolume.textFromValueFunction = formatFader;
     masterVolume.onEdit = [this] (float value, juce::UndoManager* undo) { context.project.setMasterVolume (value, undo); };
