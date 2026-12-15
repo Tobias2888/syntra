@@ -44,7 +44,11 @@ void ParameterSlider::showValue (double value)
     }
 }
 
-juce::String ParameterSlider::getTooltip() { return editName + " (" + getTextFromValue (getValue()) + ")"; }
+juce::String ParameterSlider::getTooltip()
+{
+    const juce::String value = editName + " (" + getTextFromValue (getValue()) + ")";
+    return hint.isEmpty() ? value : value + "\n" + hint;
+}
 
 void ParameterSlider::mouseDown (const juce::MouseEvent& event)
 {

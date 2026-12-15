@@ -8,6 +8,7 @@
 #include "ui/DockLayout.h"
 #include "ui/InstrumentPanel.h"
 #include "ui/MainComponent.h"
+#include "ui/PanGesture.h"
 #include "ui/PianoRoll.h"
 #include "ui/PlaylistView.h"
 #include "ui/SettingsView.h"
@@ -312,6 +313,8 @@ TEST_CASE ("Right-click resets a control and hovering shows its value", "[ui][co
     CHECK (knob.getValue() == 0.8);
     CHECK (edited == 0.8f);
     CHECK (knob.getTooltip() == "Volume (0.0 dB)");
+    knob.setHint ("How loud it is");
+    CHECK (knob.getTooltip() == "Volume (0.0 dB)\nHow loud it is");
 }
 
 TEST_CASE ("Soloing a channel restores the previous mutes", "[ui][rack]")
@@ -1576,4 +1579,68 @@ TEST_CASE ("Recording settings and the project folder are stored", "[ui][setting
     CHECK (loaded.recording.countInBars == 2);
     CHECK_FALSE (loaded.recording.metronome);
     CHECK (loaded.recording.quantizeTicks == 240);
+}
+
+TEST_CASE ("Panning follows the mouse exactly when it moves by fractions of a pixel", "[ui][pan]")
+{
+    const juce::ModifierKeys middle (juce::ModifierKeys::middleButtonModifier);
+    juce::Component area;
+    area.setSize (400, 200);
+    int position = 100;
+    PanGesture pan (area,
+                    [&position] (juce::Point<float> delta) { position = juce::roundToInt (static_cast<float> (position) + delta.x); });
+    pan.getArea = [&area] { return area.getLocalBounds().withTrimmedTop (50); };
+    const juce::Point<float> start (200.0f, 100.0f);
+    const auto move = [&] (float step)
+    {
+        pan.mouseDown (makeEvent (area, start, start, middle));
+        for (int i = 1; i <= 80; ++i)
+        {
+            pan.mouseDrag (makeEvent (area, start.translated (step * static_cast<float> (i), 0.0f), start, middle));
+        }
+        pan.mouseUp (makeEvent (area, start, start, middle));
+    };
+
+    move (0.5f);
+    CHECK (position == 140);
+    move (-0.5f);
+    CHECK (position == 100);
+
+    const juce::Point<float> outside (200.0f, 20.0f);
+    pan.mouseDown (makeEvent (area, outside, outside, middle));
+    pan.mouseDrag (makeEvent (area, outside.translated (30.0f, 0.0f), outside, middle));
+    CHECK (position == 100);
+}
+
+TEST_CASE ("Small scroll movements below the channels move the steps equally in both directions", "[ui][rack]")
+{
+    UiFixture ui;
+    Pattern pattern = ui.project->getPatterns().front();
+    pattern.setLengthTicks (kPpq * 64, nullptr);
+    ui.context.selectPattern (pattern.getId());
+    ChannelRack rack (ui.context);
+    rack.setSize (670, 400);
+    rack.setVisible (true);
+    const juce::ScrollBar* bar = nullptr;
+    for (const juce::Component* child : rack.getChildren())
+    {
+        const juce::ScrollBar* found = dynamic_cast<const juce::ScrollBar*> (child);
+        bar = found != nullptr ? found : bar;
+    }
+    REQUIRE (bar != nullptr);
+
+    const juce::Point<int> empty (400, 340);
+    REQUIRE (rack.getComponentAt (empty) == &rack);
+    const auto scroll = [&rack, empty] (float pixels)
+    {
+        const juce::MouseWheelDetails wheel{-pixels / 400.0f, 0.0f, false, true, false};
+        for (int i = 0; i < 100; ++i)
+        {
+            rack.mouseWheelMove (makeEvent (rack, empty.toFloat(), empty.toFloat(), {}), wheel);
+        }
+    };
+    scroll (0.5f);
+    CHECK (std::abs (bar->getCurrentRangeStart() - 50.0) <= 1.0);
+    scroll (-0.3f);
+    CHECK (std::abs (bar->getCurrentRangeStart() - 20.0) <= 1.0);
 }

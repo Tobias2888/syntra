@@ -6,17 +6,19 @@
 
 namespace syntra
 {
-class PanGesture final : private juce::MouseListener
+class PanGesture final : public juce::MouseListener
 {
 public:
     PanGesture (juce::Component& target, std::function<void (juce::Point<float>)> onPan);
     ~PanGesture() override;
 
-private:
+    std::function<juce::Rectangle<int>()> getArea;
+
     void mouseDown (const juce::MouseEvent& event) override;
     void mouseDrag (const juce::MouseEvent& event) override;
     void mouseUp (const juce::MouseEvent& event) override;
 
+private:
     juce::Component& target;
     std::function<void (juce::Point<float>)> onPan;
     juce::Component::SafePointer<juce::Component> grabbed;

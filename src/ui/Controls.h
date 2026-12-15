@@ -19,6 +19,7 @@ public:
     std::function<void (float, juce::UndoManager*)> onEdit;
 
     void showValue (double value);
+    void setHint (const juce::String& newHint) { hint = newHint; }
     void stepValue (float steps, const juce::ModifierKeys& mods);
 
     juce::String getTooltip() override;
@@ -47,6 +48,7 @@ private:
 
     UiContext& context;
     juce::String editName;
+    juce::String hint;
     double initialValue;
     juce::Point<float> lastPosition;
     juce::Point<float> scaledPosition;

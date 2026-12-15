@@ -16,10 +16,14 @@ void PanGesture::mouseDown (const juce::MouseEvent& event)
     if (!event.mods.isMiddleButtonDown() || grabbed != nullptr)
         return;
 
+    const juce::Point<float> position = event.getEventRelativeTo (&target).position;
+    if (getArea != nullptr && !getArea().toFloat().contains (position))
+        return;
+
     grabbed = event.eventComponent;
     previousCursor = grabbed->getMouseCursor();
     grabbed->setMouseCursor (getClosedHandCursor());
-    last = event.getEventRelativeTo (&target).position;
+    last = position.roundToInt().toFloat();
 }
 
 void PanGesture::mouseDrag (const juce::MouseEvent& event)
@@ -27,7 +31,7 @@ void PanGesture::mouseDrag (const juce::MouseEvent& event)
     if (grabbed == nullptr)
         return;
 
-    const juce::Point<float> position = event.getEventRelativeTo (&target).position;
+    const juce::Point<float> position = event.getEventRelativeTo (&target).position.roundToInt().toFloat();
     onPan (position - std::exchange (last, position));
 }
 

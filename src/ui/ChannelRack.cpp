@@ -27,6 +27,13 @@ namespace
     constexpr std::array<juce::uint32, 10> kChannelColours{0xff5fa8d3, 0xffe07a5f, 0xff81b29a, 0xfff2cc8f, 0xffb388eb,
                                                            0xff4ecdc4, 0xffff6b9d, 0xffc7d36f, 0xffff9f43, 0xff8a9ba8};
 
+    float getSidewaysScroll (const juce::ModifierKeys& mods, const juce::MouseWheelDetails& wheel)
+    {
+        const float sideways = mods.isShiftDown() ? wheel.deltaY : wheel.deltaX;
+        const float upright = mods.isShiftDown() ? 0.0f : wheel.deltaY;
+        return std::abs (sideways) > std::abs (upright) ? -sideways * kWheelScrollSpeed : 0.0f;
+    }
+
     int getNumSteps (const Pattern& pattern)
     {
         return pattern.isValid() ? juce::jmax (1, static_cast<int> ((pattern.getLengthTicks() + kStepTicks - 1) / kStepTicks)) : 16;
@@ -478,10 +485,10 @@ public:
 
     void mouseWheelMove (const juce::MouseEvent& event, const juce::MouseWheelDetails& wheel) override
     {
-        const float sideways = event.mods.isShiftDown() ? wheel.deltaY : wheel.deltaX;
-        if (std::abs (sideways) > std::abs (event.mods.isShiftDown() ? 0.0f : wheel.deltaY))
+        const float sideways = getSidewaysScroll (event.mods, wheel);
+        if (!juce::exactlyEqual (sideways, 0.0f))
         {
-            juce::NullCheckedInvocation::invoke (onScroll, -sideways * kWheelScrollSpeed);
+            juce::NullCheckedInvocation::invoke (onScroll, sideways);
             return;
         }
 
@@ -744,19 +751,33 @@ public:
 
     void mouseDown (const juce::MouseEvent& event) override
     {
+        pulling = !event.mods.isMiddleButtonDown();
+        if (!pulling)
+            return;
+
         grabOffset = static_cast<float> (getWidth()) * 0.5f - event.position.x;
         onStart();
     }
 
     void mouseDrag (const juce::MouseEvent& event) override
     {
+        if (!pulling)
+            return;
+
         const float x = event.getEventRelativeTo (getParentComponent()).position.x + grabOffset;
         onPull (x, event.mods.isAltDown());
     }
 
-    void mouseUp (const juce::MouseEvent&) override { onEnd(); }
+    void mouseUp (const juce::MouseEvent&) override
+    {
+        if (std::exchange (pulling, false))
+        {
+            onEnd();
+        }
+    }
 
 private:
+    bool pulling = false;
     float grabOffset = 0.0f;
 };
 
@@ -771,6 +792,8 @@ ChannelRack::ChannelRack (UiContext& c)
     addButton.setWantsKeyboardFocus (false);
     addButton.onClick = [this] { showAddMenu(); };
     swingKnob.textFromValueFunction = [] (double value) { return juce::String (juce::roundToInt (value * 100.0)) + "%"; };
+    swingKnob.setHint (TRANS ("Plays every second step a little late, so the beat feels looser and starts to bounce. At 0% everything is "
+                              "exactly on time. Applies to the whole song."));
     swingKnob.onEdit = [this] (float value, juce::UndoManager* undo) { context.project.setSwing (value, undo); };
     stepScrollBar.setAutoHide (false);
     stepScrollBar.addListener (this);
@@ -797,13 +820,13 @@ ChannelRack::ChannelRack (UiContext& c)
         addAndMakeVisible (child);
     }
 
-    pan = std::make_unique<PanGesture> (viewport,
+    pan = std::make_unique<PanGesture> (*this,
                                         [this] (juce::Point<float> delta)
                                         {
-                                            followPausedUntil = juce::Time::getMillisecondCounter() + kFollowPauseMs;
-                                            setStepScroll (stepScroll - delta.x);
+                                            scrollSteps (-delta.x);
                                             viewport.setViewPosition (0, viewport.getViewPositionY() - juce::roundToInt (delta.y));
                                         });
+    pan->getArea = [this] { return viewport.getBounds(); };
     modelChanged();
     startTimerHz (60);
 }
@@ -824,9 +847,8 @@ void ChannelRack::paint (juce::Graphics& g)
 
     g.setColour (findColour (themeTextDim));
     g.setFont (juce::FontOptions (12.0f));
-    g.drawText (getLengthText(), swingKnob.getRight() + 8, 0, getWidth() - swingKnob.getRight() - 18, kHeaderHeight,
-                juce::Justification::centredRight);
-    g.drawText (TRANS ("Swing"), swingKnob.getX() - 60, 0, 54, kHeaderHeight, juce::Justification::centredRight);
+    g.drawText (getLengthText(), getLengthArea(), juce::Justification::centredRight);
+    g.drawText (TRANS ("Swing"), getSwingLabelArea(), juce::Justification::centredRight);
 
     if (rows.empty())
     {
@@ -1549,11 +1571,7 @@ void ChannelRack::rebuildRows (const std::vector<Channel>& channels)
     {
         rows.push_back (std::make_unique<ChannelRow> (context, channel.getId()));
         ChannelRow& row = *rows.back();
-        row.onScroll = [this] (float pixels)
-        {
-            followPausedUntil = juce::Time::getMillisecondCounter() + kFollowPauseMs;
-            setStepScroll (stepScroll + pixels);
-        };
+        row.onScroll = [this] (float pixels) { scrollSteps (pixels); };
         row.onDeleted = [this, &row]
         {
             const juce::Rectangle<float> bounds = getLocalArea (&row, row.getLocalBounds()).toFloat();
@@ -1570,6 +1588,27 @@ void ChannelRack::rebuildRows (const std::vector<Channel>& channels)
 float ChannelRack::getVisibleStepWidth() const
 {
     return static_cast<float> (viewport.getMaximumVisibleWidth() - kInfoWidth - kStepsMargin);
+}
+
+void ChannelRack::mouseWheelMove (const juce::MouseEvent& event, const juce::MouseWheelDetails& wheel)
+{
+    const float sideways = getSidewaysScroll (event.mods, wheel);
+    if (juce::exactlyEqual (sideways, 0.0f))
+    {
+        Component::mouseWheelMove (event, wheel);
+        return;
+    }
+
+    scrollSteps (sideways);
+}
+
+void ChannelRack::scrollSteps (float pixels)
+{
+    followPausedUntil = juce::Time::getMillisecondCounter() + kFollowPauseMs;
+    scrollRemainder += pixels;
+    const float whole = std::trunc (scrollRemainder);
+    scrollRemainder -= whole;
+    setStepScroll (stepScroll + whole);
 }
 
 void ChannelRack::setStepScroll (float newScroll)
@@ -1609,6 +1648,27 @@ void ChannelRack::pullLength()
         pattern.setLengthTicks (length, context.continueEdit());
     }
     repaint();
+}
+
+juce::Rectangle<int> ChannelRack::getLengthArea() const
+{
+    return {swingKnob.getRight() + 8, 0, getWidth() - swingKnob.getRight() - 18, kHeaderHeight};
+}
+
+juce::Rectangle<int> ChannelRack::getSwingLabelArea() const { return {swingKnob.getX() - 60, 0, 54, kHeaderHeight}; }
+
+juce::String ChannelRack::getTooltip()
+{
+    const juce::Point<int> position = getMouseXYRelative();
+    if (getSwingLabelArea().contains (position))
+        return swingKnob.getTooltip();
+    if (!getLengthArea().contains (position))
+        return {};
+
+    return TRANS ("Length of this pattern before it repeats. %1 steps are 1 beat, %2 steps are 1 bar. Pull the white line after the "
+                  "last step to change it.")
+        .replace ("%1", juce::String (context.getBeatTicks() / kStepTicks))
+        .replace ("%2", juce::String (context.getBarTicks() / kStepTicks));
 }
 
 juce::String ChannelRack::getLengthText() const
