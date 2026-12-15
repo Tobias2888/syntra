@@ -349,8 +349,13 @@ namespace
                          routes.add (
                              O().set ("to", r.getTargetInsert()).set ("level", round3 (r.getLevel())).set ("sidechain", r.isSidechain()));
                      for (auto& s : ins.getSlots())
-                         slots.add (
-                             O().set ("slot", s.getIndex()).set ("processorType", s.getProcessorType()).set ("bypass", s.isBypassed()));
+                     {
+                         auto slot =
+                             O().set ("slot", s.getIndex()).set ("processorType", s.getProcessorType()).set ("bypass", s.isBypassed());
+                         if (auto* proc = host().getEngine().getSlotProcessor (ins.getIndex(), s.getIndex()))
+                             slot.set ("latencySamples", proc->getLatencySamples()); // compensated by the engine
+                         slots.add (slot);
+                     }
                      list.add (O().set ("index", ins.getIndex())
                                    .set ("name", ins.getName())
                                    .set ("volume", round3 (ins.getVolume()))
@@ -407,7 +412,8 @@ namespace
              });
 
         add ("new_project",
-             "Start a new empty project. In the SYNTRA app it opens in a new tab; in syntra-cli serve-mcp it replaces the open project (save first if needed).",
+             "Start a new empty project. In the SYNTRA app it opens in a new tab; in syntra-cli serve-mcp it replaces the open project "
+             "(save first if needed).",
              schemaObject ({{"name", schemaString ("Project name")}, {"bpm", schemaNumber ("Tempo, default 130")}}), false,
              [] (const juce::var& args)
              {
@@ -423,7 +429,9 @@ namespace
                  return ToolResult::text ("Created a new project.");
              });
 
-        add ("open_project", "Open a .snt project file (must be inside the allowed folders, e.g. the user's SYNTRA folder). In the app it opens in a new tab.",
+        add ("open_project",
+             "Open a .snt project file (must be inside the allowed folders, e.g. the user's SYNTRA folder). In the app it opens in a new "
+             "tab.",
              schemaObject ({{"path", schemaString ("Absolute path of the .snt file")}}, {"path"}), false,
              [] (const juce::var& args)
              {

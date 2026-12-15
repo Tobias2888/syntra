@@ -354,7 +354,8 @@ void Renderer::renderAudioClips (double ticksPerSample) noexcept
         const SongPiece& piece = songPieces[(size_t) i];
         for (AudioClipRender& clip : current->audioClips)
         {
-            clip.addTo (current->inserts[(size_t) clip.insertPos].buffer, current->songTime, current->sampleRate, piece.startTick,
+            auto& ins = current->inserts[(size_t) clip.insertPos];
+            clip.addTo (ins.clipPdc.isActive() ? ins.clipInput : ins.buffer, current->songTime, current->sampleRate, piece.startTick,
                         ticksPerSample, piece.sample, piece.numSamples, piece.jumped);
         }
     }
@@ -501,7 +502,7 @@ void Renderer::updateMeter (int insert, const float* l, const float* r, int numS
     }
 }
 
-void Renderer::carryOverState (const RenderSnapshot& from, RenderSnapshot& to) noexcept
+void Renderer::carryOverState (RenderSnapshot& from, RenderSnapshot& to) noexcept
 {
     // gains: continue from what was applied last so changes glide instead of jumping
     for (auto& ch : to.channels)
@@ -512,6 +513,7 @@ void Renderer::carryOverState (const RenderSnapshot& from, RenderSnapshot& to) n
                 ch.rampR = old.rampR;
                 ch.clipLevel = old.clipLevel;
                 ch.clipStart = old.clipStart;
+                ch.pdc.takeOver (old.pdc);
                 break;
             }
     for (AudioClipRender& clip : to.audioClips)
@@ -531,6 +533,23 @@ void Renderer::carryOverState (const RenderSnapshot& from, RenderSnapshot& to) n
             {
                 ins.rampL = old.rampL;
                 ins.rampR = old.rampR;
+                ins.clipPdc.takeOver (old.clipPdc);
+                // delays in flight: same route (by model index of the other end) and same delay
+                for (size_t i = 0; i < ins.sends.size(); ++i)
+                    for (size_t j = 0; j < old.sends.size(); ++j)
+                        if (to.inserts[(size_t) ins.sends[i].first].index == from.inserts[(size_t) old.sends[j].first].index)
+                            if (i < ins.sendPdc.size() && j < old.sendPdc.size())
+                                ins.sendPdc[i].takeOver (old.sendPdc[j]);
+                for (size_t i = 0; i < ins.sidechainSources.size(); ++i)
+                    for (size_t j = 0; j < old.sidechainSources.size(); ++j)
+                        if (to.inserts[(size_t) ins.sidechainSources[i].first].index ==
+                            from.inserts[(size_t) old.sidechainSources[j].first].index)
+                            if (i < ins.sidechainPdc.size() && j < old.sidechainPdc.size())
+                                ins.sidechainPdc[i].takeOver (old.sidechainPdc[j]);
+                for (auto& slot : ins.slots)
+                    for (auto& oldSlot : old.slots)
+                        if (oldSlot.processor == slot.processor)
+                            slot.dryPdc.takeOver (oldSlot.dryPdc);
                 break;
             }
 }
@@ -833,8 +852,11 @@ void Renderer::processSlots (RenderSnapshot::InsertRender& ins, int numSamples) 
 
         const bool mixDry = slot.mix < 0.999f;
         if (mixDry)
+        {
             for (int c = 0; c < 2; ++c)
                 slot.dry.copyFrom (c, 0, ins.buffer, c, 0, numSamples);
+            slot.dryPdc.process (slot.dry, 2, numSamples); // keep dry and wet aligned
+        }
 
         // the effect works in place on a view of its own buffer (channels 2-3 carry the sidechain input when the insert has sidechain
         // sources)
@@ -963,6 +985,7 @@ void Renderer::processChunk (float* const* output, int numOutputChannels, int of
         {
             applyClipLevels (ch, view, startsNotes);
         }
+        ch.pdc.process (view, procChannels, numSamples);
 
         const float toL = ch.muted ? 0.0f : ch.gainL, toR = ch.muted ? 0.0f : ch.gainR;
         const float fromL = ch.rampL < 0.0f ? toL : ch.rampL, fromR = ch.rampR < 0.0f ? toR : ch.rampR;
@@ -976,7 +999,17 @@ void Renderer::processChunk (float* const* output, int numOutputChannels, int of
         target.addFromWithRamp (1, 0, view.getReadPointer (procChannels > 1 ? 1 : 0), numSamples, fromR, toR);
     }
 
+    for (auto& ins : current->inserts)
+        if (ins.clipPdc.isActive())
+            ins.clipInput.clear (0, numSamples);
     renderAudioClips (current->bpm / 60.0 * kPpq / current->sampleRate);
+    for (auto& ins : current->inserts)
+        if (ins.clipPdc.isActive())
+        {
+            ins.clipPdc.process (ins.clipInput, 2, numSamples);
+            for (int c = 0; c < 2; ++c)
+                ins.buffer.addFrom (c, 0, ins.clipInput, c, 0, numSamples);
+        }
 
     // Inserts in dependency order; the master comes last and goes to the output
     for (int pos : current->insertOrder)
@@ -985,9 +1018,18 @@ void Renderer::processChunk (float* const* output, int numOutputChannels, int of
         if (!ins.sidechainSources.empty())
         {
             ins.sidechain.clear (0, numSamples);
-            for (auto& [source, gain] : ins.sidechainSources) // sources were processed earlier (dependency order)
+            for (size_t i = 0; i < ins.sidechainSources.size(); ++i) // sources were processed earlier (dependency order)
+            {
+                const auto [source, gain] = ins.sidechainSources[i];
+                const juce::AudioBuffer<float>* from = &current->inserts[(size_t) source].buffer;
+                if (i < ins.sidechainPdc.size() && ins.sidechainPdc[i].isActive())
+                {
+                    ins.sidechainPdc[i].processInto (*from, ins.delayed, numSamples);
+                    from = &ins.delayed;
+                }
                 for (int c = 0; c < 2; ++c)
-                    ins.sidechain.addFrom (c, 0, current->inserts[(size_t) source].buffer, c, 0, numSamples, gain);
+                    ins.sidechain.addFrom (c, 0, *from, c, 0, numSamples, gain);
+            }
         }
         processSlots (ins, numSamples); // effects are pre-fader
         const float toL = ins.muted ? 0.0f : ins.gainL, toR = ins.muted ? 0.0f : ins.gainR;
@@ -1000,9 +1042,18 @@ void Renderer::processChunk (float* const* output, int numOutputChannels, int of
 
         if (pos == 0)
             continue;
-        for (auto& [targetPos, gain] : ins.sends)
+        for (size_t i = 0; i < ins.sends.size(); ++i)
+        {
+            const auto [targetPos, gain] = ins.sends[i];
+            const juce::AudioBuffer<float>* from = &ins.buffer;
+            if (i < ins.sendPdc.size() && ins.sendPdc[i].isActive())
+            {
+                ins.sendPdc[i].processInto (ins.buffer, ins.delayed, numSamples);
+                from = &ins.delayed;
+            }
             for (int chn = 0; chn < 2; ++chn)
-                current->inserts[(size_t) targetPos].buffer.addFrom (chn, 0, ins.buffer, chn, 0, numSamples, gain);
+                current->inserts[(size_t) targetPos].buffer.addFrom (chn, 0, *from, chn, 0, numSamples, gain);
+        }
     }
 
     const auto& master = current->inserts[0].buffer;

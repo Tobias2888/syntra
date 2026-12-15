@@ -5,6 +5,7 @@
 #include "engine/AudioClips.h"
 #include "engine/BuiltinProcessor.h"
 #include "engine/EngineFacade.h"
+#include "engine/Pdc.h"
 #include "engine/Sequence.h"
 #include "engine/SpscQueue.h"
 
@@ -33,6 +34,8 @@ struct RenderSnapshot
         juce::int64 clipStart = -1;
         float volume = 0.8f, pan = 0.0f;  // fader and pan (automation recomputes the gains from these)
         int insertPos = 0;                // position in `inserts`
+        int latency = 0;                  // reported by the processor (samples)
+        PdcDelay pdc;                     // lines the channel up with the slowest path into its insert
         juce::AudioBuffer<float> scratch; // preallocated to maxBlockSize
         juce::MidiBuffer midi;            // preallocated
     };
@@ -45,6 +48,8 @@ struct RenderSnapshot
         juce::AudioBuffer<float> dry;  // preallocated (2 x maxBlockSize), used when mix < 1
         juce::AudioBuffer<float> work; // preallocated (max(in, out) channels x maxBlockSize)
         juce::MidiBuffer midi;         // effects get an empty MIDI buffer; preallocated
+        int latency = 0;               // reported by the processor (samples)
+        PdcDelay dryPdc;               // delays the dry signal by the slot's latency (used when mix < 1)
     };
 
     struct InsertRender
@@ -59,6 +64,15 @@ struct RenderSnapshot
         std::vector<std::pair<int, float>> sidechainSources; // (source position, gain) feeding the slots' sidechain input
         juce::AudioBuffer<float> sidechain;                  // preallocated when there are sidechain sources
         juce::AudioBuffer<float> buffer;                     // preallocated to maxBlockSize
+
+        // plugin delay compensation
+        int latency = 0;                    // sum of the slots' latencies
+        int inputLatency = 0;               // latency of the slowest path into this insert
+        std::vector<PdcDelay> sendPdc;      // parallel to `sends`
+        std::vector<PdcDelay> sidechainPdc; // parallel to `sidechainSources`
+        PdcDelay clipPdc;                   // audio clips have no latency: delayed by inputLatency
+        juce::AudioBuffer<float> clipInput; // audio clips render here when clipPdc is active; preallocated
+        juce::AudioBuffer<float> delayed;   // scratch for delayed sends/sidechain; preallocated when needed
     };
 
     double sampleRate = 48000.0;
@@ -71,6 +85,7 @@ struct RenderSnapshot
     CompiledSequence patternSequence;  // current pattern (pattern mode)
     CompiledSequence songSequence;     // playlist (song mode)
     juce::int64 liveChannelHash = 0;   // channel that live MIDI input plays (selected channel)
+    int outputLatency = 0;             // samples between the sequencer and the output (plugin delay compensation)
 
     struct AutomationRender
     {
@@ -96,6 +111,10 @@ struct RenderSnapshot
     int beatsPerBar = 4;
     juce::int64 beatTicks = kPpq; // length of one beat (depends on the time signature denominator)
 };
+
+/** Plugin delay compensation: reads the latencies already stored in the snapshot (channels, slots) and
+    sets up the delays so every path reaches the master at the same time. Message thread, before publishing. */
+void computeDelayCompensation (RenderSnapshot& snapshot);
 
 /** The play head the engine gives every processor: tempo, time signature and position of the transport. */
 class EnginePlayHead final : public juce::AudioPlayHead
@@ -209,7 +228,7 @@ private:
     void releaseActiveNotes (RenderSnapshot& target) noexcept;
     void updateMeter (int insert, const float* l, const float* r, int numSamples) noexcept;
     void handleLiveMidi() noexcept;
-    void carryOverState (const RenderSnapshot& from, RenderSnapshot& to) noexcept;
+    void carryOverState (RenderSnapshot& from, RenderSnapshot& to) noexcept;
     void sendNoteValue (RenderSnapshot::ChannelRender& channel, const SeqEvent& event, int controller, int value, int sample) noexcept;
     void sendNoteStretch (RenderSnapshot::ChannelRender& channel, const SeqEvent& event, int sample) noexcept;
     void continueAt (RenderSnapshot& snapshot, const SeqEvent& event) noexcept;

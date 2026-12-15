@@ -43,8 +43,15 @@
 - RTSan: calls into hosted plugins are excluded (`SYNTRA_RTSAN_UNCHECKED_SCOPE`); SYNTRA's own code stays checked.
 - Channel scratch buffers sized for plugins with more than 2 channels.
 
+## M4 part 3 (PR a/m4-pdc)
+- Plugin delay compensation (`src/engine/Pdc.*`): every path (channel → insert, audio clips, sends, sidechain inputs,
+  dry signal of a slot with mix < 1) is delayed so all of them reach the master together. Recomputed when a plugin
+  reports a new latency. Delay rings survive snapshot swaps when the delay stays the same.
+- MCP `list_mixer`: `latencySamples` per slot.
+- CI: docs-only PRs get the required check names (they could never merge before), PR #33.
+
 ## Next
-- Plugin GUIs (VST3/LV2 via JUCE editors work; CLAP GUI embedding), plugin delay compensation, audio clips + recording, MIDI learn.
+- Audio recording into clips, MIDI learn, CLAP GUI embedding (audio clip playback is Session B's, issue #27).
 - Later: automation in pattern mode, time-signature changes in the song.
 
 ## Notes for Session B
@@ -56,4 +63,5 @@
 
 ## Known issues
 - Recording works in pattern mode; in song mode notes go into the current pattern at the position modulo its length.
-- `getSlotProcessor`, `startMidiLearn` and sidechain routes come with M3/M4.
+- `startMidiLearn` comes with M4. The output is delayed by the total plugin latency; the playhead display does not
+  subtract it yet.

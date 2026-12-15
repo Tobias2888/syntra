@@ -127,6 +127,13 @@ void Engine::ParamListener::audioProcessorParameterChanged (juce::AudioProcessor
         engine.recordAutomationValue (it->second + "/param:" + ranged->getParameterID(), value);
 }
 
+void Engine::ParamListener::audioProcessorChanged (juce::AudioProcessor*, const ChangeDetails& details)
+{
+    // a plugin changed its latency: the delay compensation has to be recomputed (may be called from any thread)
+    if (details.latencyChanged)
+        engine.triggerAsyncUpdate();
+}
+
 void Engine::recordAutomationValue (const juce::String& target, float normalized)
 {
     if (!isRecordingAutomation())
@@ -454,6 +461,7 @@ std::unique_ptr<RenderSnapshot> Engine::buildSnapshot()
         r.muted = ch.isMuted() || (anySolo && !ch.isSolo());
         auto insertIt = insertPosForIndex.find (ch.getMixerInsert());
         r.insertPos = insertIt != insertPosForIndex.end() ? insertIt->second : 0;
+        r.latency = juce::jmax (0, r.processor->getLatencySamples());
         r.scratch.setSize (juce::jmax (2, r.processor->getTotalNumInputChannels(), r.processor->getTotalNumOutputChannels()),
                            kInternalBlockSize);
         r.midi.ensureSize (4096);
@@ -471,6 +479,7 @@ std::unique_ptr<RenderSnapshot> Engine::buildSnapshot()
     buildAutomations (view, playMap, insertPosForIndex, *snap);
     buildAudioClips (view, insertPosForIndex, *snap);
     prepareStretches (*snap);
+    computeDelayCompensation (*snap);
     snap->resumesNotes = hasUnmutedClips (view);
     return snap;
 }
@@ -663,6 +672,7 @@ void Engine::buildMixer (const Project& view, RenderSnapshot& snap)
             sr.processor = it->second.processor;
             sr.thirdParty = dynamic_cast<BuiltinProcessor*> (sr.processor.get()) == nullptr;
             sr.mix = slot.getMix();
+            sr.latency = juce::jmax (0, sr.processor->getLatencySamples());
             sr.dry.setSize (2, kInternalBlockSize);
             sr.work.setSize (juce::jmax (2, sr.processor->getTotalNumInputChannels(), sr.processor->getTotalNumOutputChannels()),
                              kInternalBlockSize);

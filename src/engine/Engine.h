@@ -118,7 +118,7 @@ private:
     {
         explicit ParamListener (Engine& e) : engine (e) {}
         void audioProcessorParameterChanged (juce::AudioProcessor*, int index, float value) override;
-        void audioProcessorChanged (juce::AudioProcessor*, const ChangeDetails&) override {}
+        void audioProcessorChanged (juce::AudioProcessor*, const ChangeDetails&) override;
         Engine& engine;
     };
     friend struct ParamListener;
