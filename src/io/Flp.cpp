@@ -14,6 +14,8 @@ namespace
     // Event ids. Ids below 64 carry 1 byte, below 128 2 bytes, below 192 4 bytes, from 192 on a varint length + data.
     namespace ev
     {
+        constexpr int kChannelEnabled = 0, kChannelGroupNum = 145, kDisplayGroupName = 231, kArrangementName = 241,
+                      kArrangementCurrent = 100;
         constexpr int kTimeSigNum = 17, kTimeSigBeat = 18, kChannelType = 21, kChannelRoutedTo = 22;
         constexpr int kChannelNew = 64, kPatternNew = 65, kTempoCoarse = 66, kTempoFine = 93, kSlotIndex = 98, kArrangementNew = 99;
         constexpr int kInsertOutput = 147, kTempo = 156;
@@ -75,12 +77,25 @@ namespace
         return {};
     }
 
+    // FL volumes: 10000 = 0 dB (SYNTRA fader 0.8), 12800 = maximum (fader 1.0)
+    float faderFromFl (double raw)
+    {
+        raw = juce::jlimit (0.0, 12800.0, raw);
+        return (float) (raw <= 10000.0 ? raw / 10000.0 * 0.8 : 0.8 + (raw - 10000.0) / 2800.0 * 0.2);
+    }
+
+    juce::uint32 faderToFl (float fader)
+    {
+        fader = juce::jlimit (0.0f, 1.0f, fader);
+        return (juce::uint32) juce::roundToInt (fader <= 0.8f ? fader / 0.8f * 10000.0f : 10000.0f + (fader - 0.8f) / 0.2f * 2800.0f);
+    }
+
     struct FlChannel
     {
         juce::String name, internalName, samplePath;
         int type = -1;
         int insert = -1;
-        double volume = -1.0, pan = 0.0; // raw FL values (volume 0..12800, 10000 = default; pan -6400..6400)
+        double volume = -1.0, pan = 6400.0; // raw FL values (volume 0..12800, 10000 = default; pan 0..12800, 6400 = centre)
     };
 
     struct FlNote
@@ -350,7 +365,6 @@ std::unique_ptr<Project> importFlp (const juce::MemoryBlock& block, const juce::
     if (timeNum > 0 && timeBeat > 0)
         project->setTimeSig (timeNum, timeBeat, nullptr);
 
-    const auto faderFrom = [] (double raw) { return (float) juce::jlimit (0.0, 1.0, raw / 10000.0 * 0.8); };
     auto ensureInsert = [&project] (int index)
     {
         while (!project->getInsert (index).isValid())
@@ -434,8 +448,8 @@ std::unique_ptr<Project> importFlp (const juce::MemoryBlock& block, const juce::
             ch.setMixerInsert (fl.insert, nullptr);
         }
         if (fl.volume >= 0.0)
-            ch.setVolume (faderFrom (fl.volume), nullptr);
-        ch.setPan ((float) juce::jlimit (-1.0, 1.0, fl.pan / 6400.0), nullptr);
+            ch.setVolume (faderFromFl (fl.volume), nullptr);
+        ch.setPan ((float) juce::jlimit (-1.0, 1.0, (fl.pan - 6400.0) / 6400.0), nullptr); // channel pan: 0..12800
         channelIds[iid] = ch.getId();
         ++r.numChannels;
     }
@@ -539,8 +553,8 @@ std::unique_ptr<Project> importFlp (const juce::MemoryBlock& block, const juce::
         {
             auto ins = ensureInsert (index);
             if (levels.first >= 0)
-                ins.setVolume (faderFrom (levels.first), nullptr);
-            ins.setPan ((float) juce::jlimit (-1.0, 1.0, levels.second / 6400.0), nullptr);
+                ins.setVolume (faderFromFl (levels.first), nullptr);
+            ins.setPan ((float) juce::jlimit (-1.0, 1.0, levels.second / 6400.0), nullptr); // insert pan: -6400..6400
         }
     for (auto& [index, insertName] : insertNames)
         if (insertName.isNotEmpty() && index < 128)
@@ -641,8 +655,6 @@ juce::Result exportFlp (const Project& project, const juce::File& file, FlpExpor
     FlpExportResult r;
     const auto toFl = [] (juce::int64 ticks)
     { return (juce::uint32) juce::jmax ((juce::int64) 0, (ticks * kExportPpq + kPpq / 2) / kPpq); };
-    const auto faderToFl = [] (float fader)
-    { return (juce::uint32) juce::roundToInt (juce::jlimit (0.0f, 1.0f, fader) / 0.8f * 10000.0f); };
 
     FlpWriter w;
     w.asciiEvent (ev::kFlVersion, "20.8.4.2576");
@@ -650,6 +662,9 @@ juce::Result exportFlp (const Project& project, const juce::File& file, FlpExpor
     w.byteEvent (ev::kTimeSigNum, project.getTimeSigNumerator());
     w.byteEvent (ev::kTimeSigBeat, project.getTimeSigDenominator());
     w.textEvent (ev::kTitle, project.getName());
+
+    // channel rack groups: FL writes them before the channels, and every channel names its group
+    w.textEvent (ev::kDisplayGroupName, "Unsorted");
 
     const auto channels = project.getChannels();
     std::map<juce::String, int> channelIid;
@@ -659,7 +674,10 @@ juce::Result exportFlp (const Project& project, const juce::File& file, FlpExpor
         channelIid[ch.getId()] = iid;
         w.wordEvent (ev::kChannelNew, iid);
         w.byteEvent (ev::kChannelType, kChannelTypeSampler);
+        w.textEvent (ev::kInternalName, {}); // empty = FL's own Sampler
         w.textEvent (ev::kPluginName, ch.getName());
+        w.byteEvent (ev::kChannelEnabled, ch.isMuted() ? 0 : 1);
+        w.dwordEvent (ev::kChannelGroupNum, 0);
         const auto sample = samplePathOf (ch);
         if (sample.isNotEmpty())
             w.textEvent (ev::kSamplePath, sample);
@@ -667,7 +685,7 @@ juce::Result exportFlp (const Project& project, const juce::File& file, FlpExpor
             r.log.add ("\"" + ch.getName() + "\" (" + ch.getProcessorType() + ") is written as an empty FL Sampler channel");
         w.byteEvent (ev::kChannelRoutedTo, juce::jlimit (0, 125, ch.getMixerInsert()));
         juce::MemoryOutputStream levels;
-        levels.writeInt (juce::roundToInt (ch.getPan() * 6400.0f));
+        levels.writeInt (6400 + juce::roundToInt (ch.getPan() * 6400.0f)); // channel pan: 0..12800, 6400 = centre
         levels.writeInt ((int) faderToFl (ch.getVolume()));
         levels.writeInt (0), levels.writeInt (0), levels.writeInt (0), levels.writeInt (0);
         w.dataEvent (ev::kChannelLevels, levels.getMemoryBlock());
@@ -733,8 +751,33 @@ juce::Result exportFlp (const Project& project, const juce::File& file, FlpExpor
         items.writeFloat (cut ? (float) toFl (clip.getOffset()) : -1.0f);
         items.writeFloat (cut ? (float) toFl (clip.getOffset() + clip.getLength()) : -1.0f);
     }
+    w.textEvent (ev::kArrangementName, "Arrangement");
     if (items.getDataSize() > 0)
         w.dataEvent (ev::kPlaylist, items.getMemoryBlock());
+
+    // FL keeps 500 playlist tracks per arrangement; every one has a record (FL's defaults) and optionally a name
+    std::map<int, Track> tracks;
+    for (auto& t : project.getTracks())
+        tracks[t.getIndex()] = t;
+    for (int index = 0; index < 500; ++index)
+    {
+        static const juce::uint8 defaults[66] = {0x01, 0x00, 0x00, 0x00, 0x48, 0x51, 0x56, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00,
+                                                 0x00, 0x80, 0x3f, 0xf0, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                                                 0x00, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00,
+                                                 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff,
+                                                 0xff, 0xff, 0xff, 0xff, 0xff, 0x01, 0x00, 0x00, 0x00, 0x00};
+        juce::uint8 record[66];
+        std::memcpy (record, defaults, sizeof (record));
+        const auto iid = (juce::uint32) index + 1;
+        std::memcpy (record, &iid, 4); // little endian on every platform we build for
+        auto it = tracks.find (index);
+        if (it != tracks.end() && it->second.isMuted())
+            record[12] = 0; // enabled flag
+        w.dataEvent (ev::kTrackData, record, sizeof (record));
+        if (it != tracks.end() && it->second.getName().isNotEmpty() && it->second.getName() != "Track " + juce::String (index + 1))
+            w.textEvent (ev::kTrackName, it->second.getName());
+    }
+    w.wordEvent (ev::kArrangementCurrent, 0); // ends the list of arrangements
     if (skippedAudio > 0)
         r.log.add (juce::String (skippedAudio) + " audio clips were not written");
     r.log.add ("Effects, mixer settings, automation and instrument settings are not written");

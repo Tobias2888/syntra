@@ -94,11 +94,10 @@
 ## M6 part 2 (PR a/m6-flp-export)
 - EXPERIMENTAL `io::exportFlp` (CLI `export-flp`): FL 20.8-stamped project with tempo, time signature, title, channels
   as FL Sampler channels (sample of SYNTRA samplers, volume, pan, insert), patterns with notes (velocity, pan, release,
-  fine pitch, slides; PPQ 96), pattern clips. Round-trips through our importer; never opened in FL Studio (needs a
-  manual check on Windows/macOS).
+  fine pitch, slides; PPQ 96), pattern clips. Round-trips through our importer and is read completely by PyFLP 2.2.1
+  (channels, notes, 500 tracks, playlist clips; PyFLP re-saves it byte for byte). Never opened in FL Studio (no licence).
 
 ## Next
-- Waiting for merge: CPU load per processor (#47), FLP import (#45), experimental FLP export (#49).
 - First release: tag `v0.1.0` once Session B's M5/M6 parts are in (a manual run of the release workflow built all three
   packages successfully).
 - Later: automation in pattern mode, time-signature changes in the song, tuplets in MusicXML, bundling ffmpeg and content.

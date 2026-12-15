@@ -118,7 +118,7 @@ TEST_CASE ("FLP import reads tempo, channels, patterns, playlist and mixer", "[i
     f.byteEvent (22, 2);
     {
         juce::MemoryOutputStream levels;
-        levels.writeInt (-3200), levels.writeInt (5000);
+        levels.writeInt (3200), levels.writeInt (5000); // pan 3200 of 0..12800 = half left
         f.dataEvent (219, levels.getMemoryBlock());
     }
     f.wordEvent (64, 1); // channel 1: a plugin
@@ -325,4 +325,53 @@ TEST_CASE ("FLP export writes what the import reads back", "[io][flp]")
     REQUIRE (clips.size() == 1);
     CHECK (clips[0].getStart() == 3840);
     CHECK (clips[0].getTrack() == 2);
+}
+
+TEST_CASE ("FLP export writes the events FL Studio files always have", "[io][flp]")
+{
+    // Found by reading our files with PyFLP: without a channel group, a GroupNum per channel, the 500 track records
+    // and the closing "current arrangement" event, readers drop channels or the whole playlist.
+    registerCoreBuiltins();
+    auto project = Project::createDefault();
+    auto ch = project->addChannel ("Kick", "builtin:testtone", nullptr);
+    project->getCurrentPattern().getNoteList (ch.getId(), true, nullptr).addNote (0, 240, 36, 1.0f, nullptr);
+    project->addClip ("pattern", project->getCurrentPattern().getId(), 0, 0, 3840, nullptr);
+    project->getTracks()[1].setMuted (true, nullptr);
+
+    juce::TemporaryFile file (".flp");
+    REQUIRE (io::exportFlp (*project, file.getFile()).wasOk());
+    juce::MemoryBlock data;
+    REQUIRE (file.getFile().loadFileAsData (data));
+
+    std::map<int, int> counts;
+    std::vector<juce::MemoryBlock> tracks;
+    const auto* b = static_cast<const juce::uint8*> (data.getData());
+    size_t pos = 22;
+    while (pos < data.getSize())
+    {
+        const int id = b[pos++];
+        size_t n = id < 64 ? 1 : id < 128 ? 2 : id < 192 ? 4 : 0;
+        if (id >= 192)
+            for (int shift = 0;; shift += 7)
+            {
+                const auto v = b[pos++];
+                n |= (size_t) (v & 0x7f) << shift;
+                if ((v & 0x80) == 0)
+                    break;
+            }
+        if (id == 238)
+            tracks.emplace_back (b + pos, n);
+        ++counts[id];
+        pos += n;
+    }
+    CHECK (pos == data.getSize());
+    CHECK (counts[231] == 1); // channel group
+    CHECK (counts[145] == 1); // the channel's group number
+    CHECK (counts[233] == 1); // playlist
+    CHECK (counts[100] == 1); // current arrangement
+    REQUIRE (tracks.size() == 500);
+    CHECK (tracks[0].getSize() == 66);
+    CHECK (static_cast<const juce::uint8*> (tracks[1].getData())[0] == 2);  // iid
+    CHECK (static_cast<const juce::uint8*> (tracks[1].getData())[12] == 0); // muted track = disabled
+    CHECK (static_cast<const juce::uint8*> (tracks[0].getData())[12] == 1);
 }
