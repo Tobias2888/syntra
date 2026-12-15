@@ -111,6 +111,19 @@ jobs:
         if: runner.os != 'Linux'
         run: ctest --preset ci
 
+  # Docs-only changes: a skipped matrix job reports under the placeholder name "matrix.name", so the required
+  # checks "Linux (GCC)", "Windows (MSVC)" and "macOS (Clang)" would never appear. This job reports them as passed.
+  build-test-skipped:
+    name: ${{ matrix.name }}
+    needs: changes
+    if: needs.changes.outputs.code != 'true' && github.event_name != 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        name: [Linux (GCC), Windows (MSVC), macOS (Clang)]
+    steps:
+      - run: echo "No code changes, build skipped."
+
   rtsan:
     name: Linux (RealtimeSanitizer)
     needs: changes
