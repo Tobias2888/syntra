@@ -584,3 +584,28 @@ TEST_CASE ("Automation drives channel volume, effect parameters and tempo", "[au
     CHECK (std::abs (engine.getTransportState().tick - 960) <= 2);
     CHECK (std::abs (engine.getTransportState().bpm - 60.0) < 0.01);
 }
+
+TEST_CASE ("Live note-off goes to the note's channel after the selection changed (issue #14)", "[engine][midi]")
+{
+    registerCoreBuiltins();
+    auto project = Project::createDefault();
+    auto a = project->addChannel ("A", "builtin:testtone", nullptr);
+    a.setMixerInsert (1, nullptr);
+    auto b = project->addChannel ("B", "builtin:testtone", nullptr);
+    b.setMixerInsert (2, nullptr);
+    project->setSelectedChannel (a.getId());
+    Engine engine (project->getState(), project->getUndoManager(), offline());
+    renderPeak (engine, 64);
+
+    engine.receiveMidi (juce::MidiMessage::noteOn (1, 69, 1.0f)); // plays on A
+    renderPeak (engine, 2400);
+    project->setSelectedChannel (b.getId()); // user clicks B while holding the key
+    engine.rebuildNow();
+    renderPeak (engine, 512);
+    engine.receiveMidi (juce::MidiMessage::noteOff (1, 69)); // must release A
+    renderPeak (engine, 24000);                              // release 150 ms
+    engine.getInsertMeter (1);
+    renderPeak (engine, 2400);
+    CHECK (engine.getInsertMeter (1).peakL == 0.0f); // A is silent: no hanging note
+    CHECK (engine.getInsertMeter (2).peakL == 0.0f); // B never played
+}

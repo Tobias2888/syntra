@@ -239,6 +239,7 @@ private:
         int size = 0;
     };
     SpscQueue<LiveMidi, 1024> liveMidi;
+    std::array<std::array<juce::int64, 128>, 16> liveNoteChannel{}; // channel hash each held key started on (audio thread)
     juce::SpinLock liveMidiProducerLock;
     SpscQueue<RecordedEvent, 4096> recorded;
     std::atomic<bool> recordArmed{false}, metronome{false};

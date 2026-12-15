@@ -261,13 +261,30 @@ void Renderer::handleLiveMidi() noexcept
     {
         if (current == nullptr)
             continue;
+
+        // A note-off goes to the channel its note-on went to, even if the selection changed meanwhile (issue #14).
+        juce::int64 target = current->liveChannelHash;
+        const auto type = m.data[0] & 0xf0;
+        const bool isNote = m.size == 3 && (type == 0x90 || type == 0x80);
+        if (isNote)
+        {
+            auto& held = liveNoteChannel[(size_t) (m.data[0] & 0x0f)][(size_t) (m.data[1] & 0x7f)];
+            if (type == 0x90 && m.data[2] > 0)
+                held = target;
+            else
+            {
+                if (held != 0)
+                    target = held;
+                held = 0;
+            }
+        }
+
         for (auto& ch : current->channels)
         {
-            if (ch.idHash != current->liveChannelHash)
+            if (ch.idHash != target)
                 continue;
             ch.midi.addEvent (m.data, m.size, 0);
-            const auto type = m.data[0] & 0xf0;
-            if (playing.load() && recordArmed.load() && m.size == 3 && (type == 0x90 || type == 0x80))
+            if (playing.load() && recordArmed.load() && isNote)
                 recorded.push ({(juce::int64) playPos, ch.idHash, m.data[0], m.data[1], m.data[2]});
             break;
         }
