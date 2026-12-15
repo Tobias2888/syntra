@@ -81,7 +81,9 @@ add_library(syntra-ui STATIC
     ui/NoteThumbnail.cpp
     ui/ObjectActions.cpp
     ui/PanGesture.cpp
+    ui/PatternProperties.cpp
     ui/PianoRoll.cpp
+    ui/ToggleSweep.cpp
     ui/VelocityLfo.cpp
     ui/PlaylistView.cpp
     ui/Preferences.cpp

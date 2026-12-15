@@ -361,6 +361,47 @@ void Renderer::renderAudioClips (double ticksPerSample) noexcept
     numSongPieces = 0;
 }
 
+void Renderer::applyClipLevels (RenderSnapshot::ChannelRender& channel, juce::AudioBuffer<float>& audio, bool startsNotes) noexcept
+{
+    const double ticksPerSample = current->bpm / 60.0 * kPpq / current->sampleRate;
+    const int numSamples = audio.getNumSamples();
+    for (int position = 0; position < numSamples; position += kClipLevelBlockSize)
+    {
+        const int size = juce::jmin (kClipLevelBlockSize, numSamples - position);
+        const ClipLevel* loudest = nullptr;
+        double from = 0.0;
+        double to = 0.0;
+        for (int i = 0; i < numSongPieces; ++i)
+        {
+            const SongPiece& piece = songPieces[(size_t) i];
+            const int last = position + size - 1;
+            if (last < piece.sample || last >= piece.sample + piece.numSamples)
+                continue;
+
+            from = piece.startTick + (position - piece.sample) * ticksPerSample;
+            to = from + size * ticksPerSample;
+            for (const ClipLevel& clip : channel.clipLevels)
+            {
+                if (clip.isActive (to) && (loudest == nullptr || clip.levelAt (to) > loudest->levelAt (to)))
+                {
+                    loudest = &clip;
+                }
+            }
+        }
+
+        const bool isNeutral = channel.clipLevels.empty() || (loudest == nullptr && startsNotes);
+        const float target = loudest != nullptr ? loudest->levelAt (to) : (isNeutral ? 1.0f : channel.clipLevel);
+        const bool startsFade = loudest != nullptr && loudest->fadeIn > 0 && loudest->start != channel.clipStart;
+        const float start = startsFade ? loudest->levelAt (from) : channel.clipLevel;
+        for (int c = 0; c < audio.getNumChannels(); ++c)
+        {
+            audio.applyGainRamp (c, position, size, start, target);
+        }
+        channel.clipLevel = target;
+        channel.clipStart = loudest != nullptr ? loudest->start : -1;
+    }
+}
+
 void Renderer::scheduleSequence (int numSamples) noexcept
 {
     const auto& seq = mode.load() == 0 ? current->patternSequence : current->songSequence;
@@ -469,6 +510,8 @@ void Renderer::carryOverState (const RenderSnapshot& from, RenderSnapshot& to) n
             {
                 ch.rampL = old.rampL;
                 ch.rampR = old.rampR;
+                ch.clipLevel = old.clipLevel;
+                ch.clipStart = old.clipStart;
                 break;
             }
     for (AudioClipRender& clip : to.audioClips)
@@ -899,6 +942,15 @@ void Renderer::processChunk (float* const* output, int numOutputChannels, int of
 
         juce::AudioBuffer<float> view (ch.scratch.getArrayOfWritePointers(), procChannels, numSamples);
         view.clear();
+        const bool hasClipLevels = !ch.clipLevels.empty() || ch.clipLevel != 1.0f;
+        bool startsNotes = false;
+        if (hasClipLevels)
+        {
+            for (const juce::MidiMessageMetadata message : ch.midi)
+            {
+                startsNotes = startsNotes || (message.numBytes == 3 && (message.data[0] & 0xf0) == 0x90 && message.data[2] > 0);
+            }
+        }
         if (ch.thirdParty)
         {
             SYNTRA_RTSAN_UNCHECKED_SCOPE;
@@ -907,6 +959,10 @@ void Renderer::processChunk (float* const* output, int numOutputChannels, int of
         else
             proc->processBlock (view, ch.midi);
         ch.midi.clear();
+        if (hasClipLevels)
+        {
+            applyClipLevels (ch, view, startsNotes);
+        }
 
         const float toL = ch.muted ? 0.0f : ch.gainL, toR = ch.muted ? 0.0f : ch.gainR;
         const float fromL = ch.rampL < 0.0f ? toL : ch.rampL, fromR = ch.rampR < 0.0f ? toR : ch.rampR;

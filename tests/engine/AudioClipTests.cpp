@@ -551,3 +551,47 @@ TEST_CASE ("Audio clips fade in and out", "[engine][audioclips]")
     CHECK (isNear (audio.getSample (0, kRate * 7 / 4), 0.125, 0.002));
     CHECK (audio.getMagnitude (0, kRate * 2 + 1, kRate / 4) == 0.0f);
 }
+
+TEST_CASE ("Volume and fades of a pattern clip change the sound of its instruments", "[engine][audioclips]")
+{
+    const SoundFile file (kRate, 4.0, [] (double) { return 0.5f; });
+    PatternFixture song (file.getPath(), kPpq * 4);
+    song.engine->play();
+    const double level = song.getLast (1.0);
+    REQUIRE (level > 0.01);
+    song.engine->stop();
+    song.engine->setPositionTicks (0);
+
+    SECTION ("volume")
+    {
+        song.clip.setGainDb (-6.0206f, nullptr);
+        song.engine->rebuildNow();
+        song.engine->play();
+        CHECK (isNear (song.getLast (1.0), level * 0.5, level * 0.01));
+        song.clip.setGainDb (0.0f, nullptr);
+        song.engine->rebuildNow();
+        CHECK (isNear (song.getLast (0.1), level, level * 0.01));
+    }
+    SECTION ("fades")
+    {
+        song.clip.setFadeIn (kPpq, nullptr);
+        song.clip.setFadeOut (kPpq * 2, nullptr);
+        song.engine->rebuildNow();
+        song.render (0.2);
+        song.engine->play();
+        const juce::AudioBuffer<float> audio = song.render (1.9);
+        CHECK (std::abs (audio.getMagnitude (0, 0, 64)) < (float) (level * 0.02));
+        CHECK (isNear (audio.getSample (0, kRate / 4), level * 0.5, level * 0.02));
+        CHECK (isNear (audio.getSample (0, kRate * 3 / 4), level, level * 0.02));
+        CHECK (isNear (audio.getSample (0, kRate * 3 / 2), level * 0.5, level * 0.02));
+    }
+    SECTION ("a following clip without changes is at full volume")
+    {
+        song.clip.setGainDb (-40.0f, nullptr);
+        song.project->addClip ("pattern", song.clip.getRefId(), 1, kPpq * 4, kPpq * 4, nullptr);
+        song.engine->rebuildNow();
+        song.engine->play();
+        CHECK (song.getLast (1.0) < level * 0.02);
+        CHECK (isNear (song.getLast (1.5), level, level * 0.02));
+    }
+}

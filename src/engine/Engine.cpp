@@ -464,6 +464,10 @@ std::unique_ptr<RenderSnapshot> Engine::buildSnapshot()
 
     snap->patternSequence = compilePattern (view.getCurrentPattern(), playMap, view.getSwing());
     snap->songSequence = compileSong (view, playMap, view.getSwing());
+    for (std::pair<const int, std::vector<ClipLevel>>& levels : compileClipLevels (view, playMap))
+    {
+        snap->channels[(size_t) levels.first].clipLevels = std::move (levels.second);
+    }
     buildAutomations (view, playMap, insertPosForIndex, *snap);
     buildAudioClips (view, insertPosForIndex, *snap);
     prepareStretches (*snap);

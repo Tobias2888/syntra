@@ -350,6 +350,9 @@ public:
             Channel channel = getChannel();
             channel.setMuted (!channel.isMuted(), context.beginEdit (TRANS ("Mute channel")));
         };
+        ToggleSweep::add (
+            mute, "mute", [this] { return getChannel().isMuted(); },
+            [this] { getChannel().setMuted (!getChannel().isMuted(), context.continueEdit()); });
         pan.textFromValueFunction = formatPan;
         pan.onEdit = [this] (float value, juce::UndoManager* undo) { getChannel().setPan (value, undo); };
         volume.textFromValueFunction = formatFader;

@@ -43,6 +43,8 @@ private:
 const std::vector<StretchMode>& getStretchModes (bool isPattern);
 bool isPatternClip (const Clip& clip);
 juce::String getShownStretchMode (const Clip& clip);
+bool canMakeUnique (UiContext& context, const std::vector<Clip>& clips);
+void makeClipsUnique (UiContext& context, const std::vector<Clip>& clips);
 void setClipStretchMode (Clip clip, const juce::String& mode, juce::UndoManager* undo);
 void setClipPitch (Clip clip, float semitones, juce::UndoManager* undo);
 void setClipSpeed (Clip clip, double speed, juce::UndoManager* undo);

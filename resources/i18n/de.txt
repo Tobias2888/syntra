@@ -415,3 +415,7 @@ countries: de at ch li lu
 "Value" = "Wert"
 "Velocity wave" = "Velocity-Welle"
 "waves per bar" = "Wellen pro Takt"
+"Open in the piano roll" = "In der Piano-Roll öffnen"
+"Make unique" = "Eigenständig machen"
+"Click to rename the pattern" = "Klicken, um das Pattern umzubenennen"
+"Gives this clip its own copy of the pattern, so that changes no longer affect the other clips" = "Gibt diesem Clip eine eigene Kopie des Patterns, sodass Änderungen die anderen Clips nicht mehr betreffen"

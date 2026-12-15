@@ -1,5 +1,7 @@
 #include "engine/Sequence.h"
 
+#include <juce_audio_basics/juce_audio_basics.h>
+
 #include <algorithm>
 #include <array>
 #include <set>
@@ -285,6 +287,64 @@ CompiledSequence compileSong (const Project& project, const ChannelPlayMap& chan
     sortEvents (seq.events);
     return seq;
 }
+
+float ClipLevel::levelAt (double tick) const noexcept
+{
+    float level = gain;
+    if (fadeIn > 0)
+    {
+        level *= juce::jlimit (0.0f, 1.0f, (float) ((tick - (double) start) / (double) fadeIn));
+    }
+    if (fadeOut > 0)
+    {
+        level *= juce::jlimit (0.0f, 1.0f, (float) (((double) end - tick) / (double) fadeOut));
+    }
+    return level;
+}
+
+std::map<int, std::vector<ClipLevel>> compileClipLevels (const Project& project, const ChannelPlayMap& channels)
+{
+    std::map<int, bool> mutedTracks;
+    for (const Track& track : project.getTracks())
+    {
+        mutedTracks[track.getIndex()] = track.isMuted();
+    }
+
+    std::map<int, std::vector<ClipLevel>> levels;
+    std::set<int> changed;
+    for (const Clip& clip : project.getClips())
+    {
+        if (clip.getKind() != "pattern" || clip.isMuted() || mutedTracks[clip.getTrack()])
+            continue;
+
+        const ClipLevel level{clip.getStart(), clip.getStart() + clip.getLength(), clip.getFadeIn(), clip.getFadeOut(),
+                              juce::Decibels::decibelsToGain (clip.getGainDb())};
+        const bool isChanged = level.fadeIn > 0 || level.fadeOut > 0 || std::abs (level.gain - 1.0f) > 1.0e-5f;
+        const Pattern pattern = project.findPattern (clip.getRefId());
+        if (!pattern.isValid())
+            continue;
+
+        for (const NoteList& list : pattern.getNoteLists())
+        {
+            const ChannelPlayMap::const_iterator found = channels.find (list.getChannelId());
+            if (found == channels.end() || found->second.index < 0 || list.getNotes().empty())
+                continue;
+
+            levels[found->second.index].push_back (level);
+            if (isChanged)
+            {
+                changed.insert (found->second.index);
+            }
+        }
+    }
+
+    for (std::map<int, std::vector<ClipLevel>>::iterator it = levels.begin(); it != levels.end();)
+    {
+        it = changed.count (it->first) > 0 ? std::next (it) : levels.erase (it);
+    }
+    return levels;
+}
+
 bool AutomationLane::valueAt (double tick, float& value) const noexcept
 {
     if (segments.empty() || tick < (double) segments.front().start)

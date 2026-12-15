@@ -8,12 +8,13 @@ namespace
 {
     constexpr int kWidth = 320;
     constexpr int kHeight = 212;
-    constexpr int kPatternHeight = 178;
+    constexpr int kPatternHeight = 248;
     constexpr int kMargin = 12;
     constexpr int kKnobSize = 46;
     constexpr int kLabelWidth = 84;
     constexpr int kRowHeight = 26;
     constexpr int kTitleHeight = 24;
+    constexpr int kPatternTitleHeight = PatternHeader::kHeight + 12;
     constexpr int kCaptionHeight = 32;
     constexpr double kPitchRange = 24.0;
     constexpr double kQuietest = -48.0;
@@ -71,6 +72,8 @@ ClipProperties::ClipProperties (UiContext& c, const Clip& newClip)
     , length (std::make_unique<LengthKnob> (c, TRANS ("Length")))
     , time (std::make_unique<LengthKnob> (c, TRANS ("Time")))
     , volume (std::make_unique<Knob> (c, TRANS ("Volume"), juce::Range<double> (kQuietest, kLoudest), 0.0))
+    , header (c)
+    , uniqueButton (TRANS ("Make unique"))
 {
     pitch->onEdit = [this] (float value, juce::UndoManager* undo) { setClipPitch (clip, isPattern ? std::round (value) : value, undo); };
     volume->onEdit = [this] (float value, juce::UndoManager* undo)
@@ -90,7 +93,7 @@ ClipProperties::ClipProperties (UiContext& c, const Clip& newClip)
     for (ParameterSlider* knob : {pitch.get(), length.get(), time.get(), volume.get()})
     {
         knob->setPopupDisplayEnabled (true, false, nullptr);
-        addChildComponent (*knob);
+        addAndMakeVisible (*knob);
     }
 
     for (const StretchMode& mode : getStretchModes (isPattern))
@@ -119,10 +122,14 @@ ClipProperties::ClipProperties (UiContext& c, const Clip& newClip)
         addAndMakeVisible (*box);
     }
     insertBox.setVisible (!isPattern);
-    for (ParameterSlider* knob : getKnobs())
-    {
-        knob->setVisible (true);
-    }
+    header.onClose = [this] { juce::NullCheckedInvocation::invoke (onClose); };
+    uniqueButton.setTooltip (TRANS ("Gives this clip its own copy of the pattern, so that changes no longer affect the other clips"));
+    uniqueButton.setWantsKeyboardFocus (false);
+    uniqueButton.onClick = [this] { makeClipsUnique (context, {clip}); };
+    addChildComponent (header);
+    addChildComponent (uniqueButton);
+    header.setVisible (isPattern);
+    uniqueButton.setVisible (isPattern);
 
     setSize (kWidth, isPattern ? kPatternHeight : kHeight);
     modelChanged();
@@ -136,27 +143,21 @@ juce::int64 ClipProperties::getSoundTicks() const
     return pattern.isValid() ? pattern.getLengthTicks() : secondsToTicks (seconds, context.project.getBpm());
 }
 
-juce::String ClipProperties::getTitle() const
-{
-    return isPattern ? context.project.findPattern (clip.getRefId()).getName() : context.project.findAudioFile (clip.getRefId()).getName();
-}
+juce::String ClipProperties::getTitle() const { return context.project.findAudioFile (clip.getRefId()).getName(); }
 
-std::vector<ParameterSlider*> ClipProperties::getKnobs() const
-{
-    std::vector<ParameterSlider*> knobs{pitch.get(), length.get(), time.get()};
-    if (!isPattern)
-    {
-        knobs.push_back (volume.get());
-    }
-    return knobs;
-}
+std::array<ParameterSlider*, 4> ClipProperties::getKnobs() const { return {pitch.get(), length.get(), time.get(), volume.get()}; }
 
 void ClipProperties::modelChanged()
 {
     if (!clip.getTree().getParent().isValid())
     {
-        juce::NullCheckedInvocation::invoke (onClipRemoved);
+        juce::NullCheckedInvocation::invoke (onClose);
         return;
+    }
+    if (isPattern)
+    {
+        header.setPattern (context.project.findPattern (clip.getRefId()));
+        uniqueButton.setEnabled (canMakeUnique (context, {clip}));
     }
 
     const juce::String mode = getShownStretchMode (clip);
@@ -226,12 +227,15 @@ void ClipProperties::paint (juce::Graphics& g)
     juce::Rectangle<int> area = getLocalBounds().reduced (kMargin);
     g.setColour (findColour (themeText));
     g.setFont (juce::FontOptions (14.0f, juce::Font::bold));
-    g.drawText (getTitle(), area.removeFromTop (kTitleHeight), juce::Justification::topLeft);
+    if (!isPattern)
+    {
+        g.drawText (getTitle(), area.removeFromTop (kTitleHeight), juce::Justification::topLeft);
+    }
 
     g.setColour (findColour (themeTextDim));
     g.setFont (juce::FontOptions (12.0f));
     const std::array<juce::String, 4> names{TRANS ("Pitch"), TRANS ("Length"), TRANS ("Time"), TRANS ("Volume")};
-    const std::vector<ParameterSlider*> knobs = getKnobs();
+    const std::array<ParameterSlider*, 4> knobs = getKnobs();
     for (size_t i = 0; i < knobs.size(); ++i)
     {
         g.drawText (names[i], knobs[i]->getBounds().expanded (14, 0).withY (knobs[i]->getBottom()).withHeight (16),
@@ -248,9 +252,10 @@ void ClipProperties::paint (juce::Graphics& g)
 
 void ClipProperties::resized()
 {
-    juce::Rectangle<int> area = getLocalBounds().reduced (kMargin).withTrimmedTop (kTitleHeight);
+    juce::Rectangle<int> area = getLocalBounds().reduced (kMargin).withTrimmedTop (isPattern ? kPatternTitleHeight : kTitleHeight);
     juce::Rectangle<int> knobs = area.removeFromTop (kKnobSize);
-    const std::vector<ParameterSlider*> shown = getKnobs();
+    header.setBounds (getLocalBounds().reduced (kMargin).withHeight (PatternHeader::kHeight));
+    const std::array<ParameterSlider*, 4> shown = getKnobs();
     const int cell = knobs.getWidth() / static_cast<int> (shown.size());
     for (ParameterSlider* knob : shown)
     {
@@ -260,6 +265,8 @@ void ClipProperties::resized()
     area.removeFromTop (28);
     modeBox.setBounds (area.removeFromTop (kRowHeight).withTrimmedLeft (kLabelWidth));
     area.removeFromTop (kCaptionHeight + 8);
-    insertBox.setBounds (area.removeFromTop (kRowHeight).withTrimmedLeft (kLabelWidth));
+    const juce::Rectangle<int> lastRow = area.removeFromTop (kRowHeight).withTrimmedLeft (kLabelWidth);
+    insertBox.setBounds (lastRow);
+    uniqueButton.setBounds (lastRow);
 }
 } // namespace syntra

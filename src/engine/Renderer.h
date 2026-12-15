@@ -28,10 +28,13 @@ struct RenderSnapshot
         float gainL = 1.0f, gainR = 1.0f;
         bool muted = false;
         float rampL = -1.0f, rampR = -1.0f; // gains applied last (audio thread); < 0 = none yet
-        float volume = 0.8f, pan = 0.0f;    // fader and pan (automation recomputes the gains from these)
-        int insertPos = 0;                  // position in `inserts`
-        juce::AudioBuffer<float> scratch;   // preallocated to maxBlockSize
-        juce::MidiBuffer midi;              // preallocated
+        std::vector<ClipLevel> clipLevels;
+        float clipLevel = 1.0f;
+        juce::int64 clipStart = -1;
+        float volume = 0.8f, pan = 0.0f;  // fader and pan (automation recomputes the gains from these)
+        int insertPos = 0;                // position in `inserts`
+        juce::AudioBuffer<float> scratch; // preallocated to maxBlockSize
+        juce::MidiBuffer midi;            // preallocated
     };
 
     struct SlotRender
@@ -142,6 +145,7 @@ struct PreviewBuffer
 
 /** Automation is applied every this many samples. */
 inline constexpr int kAutomationBlockSize = 32;
+inline constexpr int kClipLevelBlockSize = 32;
 /** Tempo automation maps 0..1 to this BPM range. */
 
 class Renderer
@@ -197,6 +201,7 @@ private:
     void scheduleSequence (int numSamples) noexcept;
     void addSongPiece (double startTick, int sample, int numSamples) noexcept;
     void renderAudioClips (double ticksPerSample) noexcept;
+    void applyClipLevels (RenderSnapshot::ChannelRender& channel, juce::AudioBuffer<float>& audio, bool startsNotes) noexcept;
     void emitEvents (const CompiledSequence&, juce::int64 fromTick, juce::int64 toTick, bool includeTo, double startTick,
                      double ticksPerSample, int sampleBase, int numSamples) noexcept;
     void handleCommand (const EngineCommand&) noexcept;

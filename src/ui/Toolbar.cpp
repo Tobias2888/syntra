@@ -104,12 +104,15 @@ Toolbar::Toolbar (UiContext& c)
     previousPattern.onClick = [this] { stepPattern (-1); };
     nextPattern.onClick = [this] { stepPattern (1); };
 
-    browserButton.onClick = [this] { juce::NullCheckedInvocation::invoke (onTogglePanel, PanelId::Browser); };
-    playlistButton.onClick = [this] { juce::NullCheckedInvocation::invoke (onTogglePanel, PanelId::Playlist); };
-    rackButton.onClick = [this] { juce::NullCheckedInvocation::invoke (onTogglePanel, PanelId::ChannelRack); };
-    pianoButton.onClick = [this] { juce::NullCheckedInvocation::invoke (onTogglePanel, PanelId::PianoRoll); };
-    mixerButton.onClick = [this] { juce::NullCheckedInvocation::invoke (onTogglePanel, PanelId::Mixer); };
-    instrumentButton.onClick = [this] { juce::NullCheckedInvocation::invoke (onTogglePanel, PanelId::Instrument); };
+    const std::vector<std::pair<IconButton*, PanelId>> panelButtons{
+        {&browserButton, PanelId::Browser}, {&playlistButton, PanelId::Playlist}, {&rackButton, PanelId::ChannelRack},
+        {&pianoButton, PanelId::PianoRoll}, {&mixerButton, PanelId::Mixer},       {&instrumentButton, PanelId::Instrument}};
+    for (const std::pair<IconButton*, PanelId>& entry : panelButtons)
+    {
+        IconButton* button = entry.first;
+        button->onClick = [this, id = entry.second] { juce::NullCheckedInvocation::invoke (onTogglePanel, id); };
+        ToggleSweep::add (*button, "panels", [button] { return button->getToggleState(); }, button->onClick);
+    }
 
     for (juce::Component* child :
          std::initializer_list<juce::Component*>{modeSwitch.get(), &playButton, &stopButton, &recordButton, &metronomeButton, &tempo,

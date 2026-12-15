@@ -4,6 +4,7 @@
 #include "ui/Icons.h"
 #include "ui/KeyboardCursor.h"
 #include "ui/PanGesture.h"
+#include "ui/ToggleSweep.h"
 
 #include <set>
 
@@ -154,5 +155,6 @@ private:
     juce::Point<int> selectionAnchor;
     Keys keys;
     std::unique_ptr<PanGesture> pan;
+    ToggleSweep sweep{rowContainer, ToggleSweep::Direction::Vertical};
 };
 } // namespace syntra

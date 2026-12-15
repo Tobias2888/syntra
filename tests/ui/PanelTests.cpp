@@ -12,6 +12,7 @@
 #include "ui/InstrumentPanel.h"
 #include "ui/MainComponent.h"
 #include "ui/PanGesture.h"
+#include "ui/PatternProperties.h"
 #include "ui/PianoRoll.h"
 #include "ui/PlaylistView.h"
 #include "ui/SettingsView.h"
@@ -2157,7 +2158,8 @@ TEST_CASE ("The window of a pattern clip changes its speed and pitch", "[ui][pla
     ClipFixture ui;
     ClipProperties window (ui.context, ui.clip);
     CHECK (window.getModes().getNumItems() == 5);
-    CHECK_FALSE (window.getVolume().isVisible());
+    window.getVolume().setValue (-6.0, juce::sendNotificationSync);
+    CHECK (std::abs (ui.clip.getGainDb() + 6.0f) < 0.01f);
     window.getLength().setValue (2.0, juce::sendNotificationSync);
     CHECK (std::abs (ui.clip.getSpeed() - 0.5) < 1.0e-6);
     CHECK (ui.clip.getLength() == kPpq * 16);
@@ -2293,4 +2295,98 @@ TEST_CASE ("The velocity area is resized at its upper edge", "[ui][pianoroll]")
     CHECK (ui.context.velocityHeight == 48);
     drag (roll, {200, 460 - 12 - 48}, {200, 5});
     CHECK (ui.context.velocityHeight == 460 - 36 - 12 - 22 - 60);
+}
+
+TEST_CASE ("Making a clip unique copies its pattern", "[ui][playlist]")
+{
+    ClipFixture ui;
+    const Pattern pattern = ui.project->findPattern (ui.clip.getRefId());
+    const size_t patterns = ui.project->getPatterns().size();
+    for (const Clip& clip : ui.project->getClips())
+    {
+        if (clip != ui.clip)
+        {
+            ui.project->removeClip (clip.getId(), nullptr);
+        }
+    }
+    CHECK_FALSE (canMakeUnique (ui.context, {ui.clip}));
+    const Clip other = ui.project->addClip ("pattern", pattern.getId(), 8, 0, kPpq * 4, nullptr);
+    const Clip third = ui.project->addClip ("pattern", pattern.getId(), 9, 0, kPpq * 4, nullptr);
+    REQUIRE (canMakeUnique (ui.context, {ui.clip}));
+    CHECK_FALSE (canMakeUnique (ui.context, {ui.clip, other, third}));
+
+    makeClipsUnique (ui.context, {ui.clip, other});
+    CHECK (ui.project->getPatterns().size() == patterns + 1);
+    CHECK (ui.clip.getRefId() != pattern.getId());
+    CHECK (other.getRefId() == ui.clip.getRefId());
+    CHECK (third.getRefId() == pattern.getId());
+    CHECK (ui.context.getSelectedPattern().getId() == ui.clip.getRefId());
+    CHECK (ui.context.getSelectedPattern().getName() == pattern.getName() + " #2");
+    makeClipsUnique (ui.context, {other});
+    CHECK (ui.project->findPattern (other.getRefId()).getName() == pattern.getName() + " #3");
+
+    CHECK (ui.project->getUndoManager().undo());
+    CHECK (ui.project->getUndoManager().undo());
+    CHECK (ui.clip.getRefId() == pattern.getId());
+    CHECK (ui.project->getPatterns().size() == patterns);
+}
+
+TEST_CASE ("The window of a pattern renames it and opens its panels", "[ui][playlist]")
+{
+    ClipFixture ui;
+    const Pattern pattern = ui.project->findPattern (ui.clip.getRefId());
+    std::vector<PanelId> opened;
+    int closed = 0;
+    ui.context.showPanel = [&opened] (PanelId id) { opened.push_back (id); };
+    PatternProperties window (ui.context, pattern);
+    window.onClose = [&closed] { ++closed; };
+    window.getHeader().getName().setText ("Intro", juce::sendNotificationSync);
+    CHECK (pattern.getName() == "Intro");
+    window.getHeader().getRackButton().onClick();
+    window.getHeader().getPianoButton().onClick();
+    CHECK (opened == std::vector<PanelId>{PanelId::ChannelRack, PanelId::PianoRoll});
+    CHECK (closed == 2);
+    const size_t patterns = ui.project->getPatterns().size();
+    window.getCloneButton().onClick();
+    CHECK (ui.project->getPatterns().size() == patterns + 1);
+}
+
+TEST_CASE ("Dragging across lights sets them all like the first one", "[ui]")
+{
+    juce::Component area;
+    area.setSize (100, 300);
+    area.setVisible (true);
+    std::array<bool, 6> states{false, true, false, false, false, false};
+    std::vector<std::unique_ptr<LedButton>> lights;
+    for (size_t i = 0; i < states.size(); ++i)
+    {
+        lights.push_back (std::make_unique<LedButton> ("Light", themeMeter));
+        lights[i]->setBounds (10, static_cast<int> (i) * 40, 20, 20);
+        ToggleSweep::add (
+            *lights[i], i == 3 ? "other" : "lights", [&states, i] { return states[i]; }, [&states, i] { states[i] = !states[i]; });
+        area.addAndMakeVisible (*lights[i]);
+    }
+
+    ToggleSweep sweep (area, ToggleSweep::Direction::Vertical);
+    states[0] = true;
+    sweep.mouseDown (makeEvent (*lights[0], {10, 10}, {10, 10}, kLeft));
+    sweep.mouseDrag (makeEvent (*lights[0], {70, 175}, {10, 10}, kLeft));
+    CHECK (states == std::array<bool, 6>{true, true, true, false, true, false});
+    sweep.mouseUp (makeEvent (*lights[0], {70, 175}, {10, 10}, kLeft));
+    sweep.mouseDrag (makeEvent (*lights[0], {10, 210}, {10, 10}, kLeft));
+    CHECK_FALSE (states[5]);
+}
+
+TEST_CASE ("Dragging down the playlist mutes every track on the way in one step", "[ui][playlist]")
+{
+    ClipFixture ui;
+    const int y = 36 + 22 + 24;
+    drag (ui.playlist, {128 + 100, y}, {128 + 60, y + 48 * 3});
+    const std::vector<Track> tracks = ui.project->getTracks();
+    CHECK (tracks[0].isMuted());
+    CHECK (tracks[3].isMuted());
+    CHECK_FALSE (tracks[4].isMuted());
+    CHECK (ui.project->getUndoManager().undo());
+    CHECK_FALSE (tracks[0].isMuted());
+    CHECK_FALSE (tracks[2].isMuted());
 }

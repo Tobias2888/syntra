@@ -92,6 +92,20 @@ struct AutomationLane
 /** Builds a lane from an automation's points and the playlist clips that use it (kind "automation"). */
 AutomationLane compileAutomation (const Automation&, const std::vector<Clip>& clips);
 
+struct ClipLevel
+{
+    juce::int64 start = 0;
+    juce::int64 end = 0;
+    juce::int64 fadeIn = 0;
+    juce::int64 fadeOut = 0;
+    float gain = 1.0f;
+
+    bool isActive (double tick) const noexcept { return tick >= (double) start && tick < (double) end; }
+    float levelAt (double tick) const noexcept;
+};
+
+std::map<int, std::vector<ClipLevel>> compileClipLevels (const Project& project, const ChannelPlayMap& channels);
+
 /** Applies swing to a tick position. */
 juce::int64 applySwing (juce::int64 tick, float swing) noexcept;
 } // namespace syntra

@@ -1,10 +1,13 @@
 #include "ui/ClipActions.h"
 
+#include "ui/ChannelActions.h"
+
 #include "ui/TempoDetection.h"
 
 #include <juce_audio_formats/juce_audio_formats.h>
 
 #include <cmath>
+#include <set>
 
 namespace syntra
 {
@@ -97,6 +100,106 @@ juce::String getShownStretchMode (const Clip& clip)
 {
     const juce::String mode = clip.getStretchMode();
     return mode == "none" ? juce::String ("resample") : mode;
+}
+
+namespace
+{
+    bool hasSharedSource (const Clip& clip) { return clip.getKind() == "pattern" || clip.getKind() == "automation"; }
+
+    juce::String getNameInProject (const Project& project, const Clip& clip)
+    {
+        return clip.getKind() == "pattern" ? project.findPattern (clip.getRefId()).getName()
+                                           : project.findAutomation (clip.getRefId()).getName();
+    }
+
+    juce::String createUniqueName (const Project& project, const juce::String& name)
+    {
+        std::set<juce::String> used;
+        for (const Pattern& pattern : project.getPatterns())
+        {
+            used.insert (pattern.getName());
+        }
+        for (const Automation& automation : project.getAutomations())
+        {
+            used.insert (automation.getName());
+        }
+
+        const int hash = name.lastIndexOf (" #");
+        const bool isNumbered = hash > 0 && name.substring (hash + 2).isNotEmpty() && name.substring (hash + 2).containsOnly ("0123456789");
+        const juce::String base = isNumbered ? name.substring (0, hash) : name;
+        int number = 2;
+        while (used.count (base + " #" + juce::String (number)) > 0)
+        {
+            ++number;
+        }
+        return base + " #" + juce::String (number);
+    }
+
+    juce::String cloneSource (Project& project, const Clip& clip, juce::UndoManager* undo)
+    {
+        const juce::String name = createUniqueName (project, getNameInProject (project, clip));
+        if (clip.getKind() == "pattern")
+        {
+            Pattern pattern = clonePattern (project, project.findPattern (clip.getRefId()), undo);
+            pattern.setName (name, undo);
+            return pattern.getId();
+        }
+
+        Automation source = project.findAutomation (clip.getRefId());
+        Automation automation = project.addAutomation (source.getTarget(), name, undo);
+        for (const juce::ValueTree& point : source.getTree())
+        {
+            automation.getTree().appendChild (point.createCopy(), undo);
+        }
+        return automation.getId();
+    }
+} // namespace
+
+bool canMakeUnique (UiContext& context, const std::vector<Clip>& clips)
+{
+    const std::vector<Clip> all = context.project.getClips();
+    return std::any_of (clips.begin(), clips.end(),
+                        [&all, &clips] (const Clip& clip)
+                        {
+                            return hasSharedSource (clip) &&
+                                   std::any_of (all.begin(), all.end(),
+                                                [&clip, &clips] (const Clip& other)
+                                                {
+                                                    return other.getKind() == clip.getKind() && other.getRefId() == clip.getRefId() &&
+                                                           std::find (clips.begin(), clips.end(), other) == clips.end();
+                                                });
+                        });
+}
+
+void makeClipsUnique (UiContext& context, const std::vector<Clip>& clips)
+{
+    if (!canMakeUnique (context, clips))
+        return;
+
+    juce::UndoManager* undo = context.beginEdit (TRANS ("Make unique"));
+    std::map<juce::String, std::vector<Clip>> groups;
+    for (const Clip& clip : clips)
+    {
+        if (hasSharedSource (clip) && getNameInProject (context.project, clip).isNotEmpty())
+        {
+            groups[clip.getKind() + clip.getRefId()].push_back (clip);
+        }
+    }
+    for (std::pair<const juce::String, std::vector<Clip>>& group : groups)
+    {
+        if (!canMakeUnique (context, group.second))
+            continue;
+
+        const juce::String source = cloneSource (context.project, group.second.front(), undo);
+        for (Clip& clip : group.second)
+        {
+            clip.getTree().setProperty (ids::refId, source, undo);
+        }
+        if (group.second.front().getKind() == "pattern")
+        {
+            context.selectPattern (source);
+        }
+    }
 }
 
 void setClipStretchMode (Clip clip, const juce::String& mode, juce::UndoManager* undo)

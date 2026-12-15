@@ -2,6 +2,7 @@
 
 #include "ui/ClipActions.h"
 #include "ui/Controls.h"
+#include "ui/PatternProperties.h"
 
 namespace syntra
 {
@@ -11,13 +12,15 @@ public:
     ClipProperties (UiContext& context, const Clip& clip);
     ~ClipProperties() override;
 
-    std::function<void()> onClipRemoved;
+    std::function<void()> onClose;
 
     ParameterSlider& getPitch() { return *pitch; }
     ParameterSlider& getLength() { return *length; }
     ParameterSlider& getVolume() { return *volume; }
     juce::ComboBox& getModes() { return modeBox; }
     juce::ComboBox& getMixerTracks() { return insertBox; }
+    PatternHeader& getHeader() { return header; }
+    juce::TextButton& getUniqueButton() { return uniqueButton; }
 
     void paint (juce::Graphics& g) override;
     void resized() override;
@@ -27,7 +30,7 @@ private:
     void showTimeMenu();
     juce::int64 getSoundTicks() const;
     juce::String getTitle() const;
-    std::vector<ParameterSlider*> getKnobs() const;
+    std::array<ParameterSlider*, 4> getKnobs() const;
 
     Clip clip;
     bool isPattern;
@@ -39,6 +42,8 @@ private:
     std::unique_ptr<ParameterSlider> volume;
     juce::ComboBox modeBox;
     juce::ComboBox insertBox;
+    PatternHeader header;
+    juce::TextButton uniqueButton;
     juce::String description;
 };
 } // namespace syntra
