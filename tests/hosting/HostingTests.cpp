@@ -52,7 +52,7 @@ TEST_CASE ("Missing plugins fail cleanly and keep their state in the model", "[h
     engine.renderOffline (out); // renders without the missing channel
 }
 
-TEST_CASE ("A real VST3 and LV2 reverb in a mixer slot", "[hosting][plugins]")
+TEST_CASE ("A real VST3, LV2 and CLAP reverb in a mixer slot", "[hosting][plugins]")
 {
     const auto folder = dragonflyFolder();
     if (!folder.isDirectory())
@@ -62,8 +62,9 @@ TEST_CASE ("A real VST3 and LV2 reverb in a mixer slot", "[hosting][plugins]")
     auto& pm = PluginManager::getInstance();
     pm.setScannerExecutable (juce::File (SYNTRA_SCANNER_PATH));
 
-    for (auto [format, file] :
-         {std::pair<juce::String, juce::String>{"VST3", "DragonflyRoomReverb.vst3"}, {"LV2", "DragonflyRoomReverb.lv2"}})
+    for (auto [format, file] : {std::pair<juce::String, juce::String>{"VST3", "DragonflyRoomReverb.vst3"},
+                                {"LV2", "DragonflyRoomReverb.lv2"},
+                                {"CLAP", "DragonflyRoomReverb.clap"}})
     {
         INFO (format);
         auto scan = pm.scanFile (format, folder.getChildFile (file).getFullPathName());

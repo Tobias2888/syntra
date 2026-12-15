@@ -10,6 +10,7 @@ add_library(syntra-core STATIC
     engine/Engine.cpp
     engine/FakeEngine.cpp
     hosting/PluginManager.cpp
+    hosting/ClapFormat.cpp
     fx/FxCommon.cpp
     fx/EqFilter.cpp
     fx/Dynamics.cpp
@@ -23,7 +24,7 @@ add_library(syntra-core STATIC
     mcp/McpServer.cpp
     mcp/CoreTools.cpp)
 target_include_directories(syntra-core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(syntra-core PUBLIC syntra-juce PRIVATE syntra-httplib syntra-warnings)
+target_link_libraries(syntra-core PUBLIC syntra-juce PRIVATE syntra-httplib syntra-clap syntra-warnings)
 target_compile_definitions(syntra-core PUBLIC SYNTRA_VERSION="${PROJECT_VERSION}")
 
 # ---- syntra-instruments: built-in instruments and MIDI FX (Session B) ------------------------
@@ -111,7 +112,7 @@ target_link_libraries(syntra-mcp PRIVATE syntra-core syntra-httplib syntra-warni
 # ---- syntra-scanner: scans one plugin per process (crash protection), copied next to the app and CLI --------
 juce_add_console_app(syntra-scanner PRODUCT_NAME "syntra-scanner" NEEDS_CURL TRUE)
 target_sources(syntra-scanner PRIVATE cli/Scanner.cpp)
-target_link_libraries(syntra-scanner PRIVATE syntra-juce syntra-warnings)
+target_link_libraries(syntra-scanner PRIVATE syntra-core syntra-warnings)
 foreach(host syntra syntra-cli)
     add_dependencies(${host} syntra-scanner)
     add_custom_command(TARGET ${host} POST_BUILD

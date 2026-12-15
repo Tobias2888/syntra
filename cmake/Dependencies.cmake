@@ -26,6 +26,16 @@ endif()
 find_package(Threads REQUIRED)
 target_link_libraries(syntra-httplib INTERFACE Threads::Threads)
 
+# CLAP SDK (MIT), header-only: our own CLAP host (JUCE cannot host CLAP)
+CPMAddPackage(
+    NAME clap
+    GITHUB_REPOSITORY free-audio/clap
+    GIT_TAG 1.2.11
+    GIT_SHALLOW TRUE
+    DOWNLOAD_ONLY YES)
+add_library(syntra-clap INTERFACE)
+target_include_directories(syntra-clap SYSTEM INTERFACE ${clap_SOURCE_DIR}/include)
+
 if(SYNTRA_BUILD_TESTS)
     # Catch2 v3 (BSL-1.0)
     CPMAddPackage(

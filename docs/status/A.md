@@ -36,8 +36,15 @@
 - Fix: pattern renders stop exactly at the end (no retrigger of the first note in the last block).
 - CI downloads Dragonfly Reverb on Linux for a real VST3/LV2 test.
 
+## M4 part 2 (PR a/m4-clap)
+- CLAP hosting (`src/hosting/ClapFormat.*`, own juce::AudioPluginFormat on the CLAP 1.2.11 SDK): discovery, instruments and
+  effects, CLAP/MIDI note dialects, MIDI CC/pitch bend, parameters (automation via ParamRef), state, latency, transport.
+  No plugin GUIs yet.
+- RTSan: calls into hosted plugins are excluded (`SYNTRA_RTSAN_UNCHECKED_SCOPE`); SYNTRA's own code stays checked.
+- Channel scratch buffers sized for plugins with more than 2 channels.
+
 ## Next
-- M4 part 2: CLAP hosting (own wrapper), plugin delay compensation, audio clips + recording, MIDI learn.
+- Plugin GUIs (VST3/LV2 via JUCE editors work; CLAP GUI embedding), plugin delay compensation, audio clips + recording, MIDI learn.
 - Later: automation in pattern mode, time-signature changes in the song.
 
 ## Notes for Session B

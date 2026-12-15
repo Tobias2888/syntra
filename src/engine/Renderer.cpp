@@ -585,7 +585,13 @@ void Renderer::processSlots (RenderSnapshot::InsertRender& ins, int numSamples) 
         if (channels >= 4 && !ins.sidechainSources.empty()) // sidechain input bus = channels 2-3
             for (int c = 0; c < 2; ++c)
                 view.copyFrom (2 + c, 0, ins.sidechain, c, 0, numSamples);
-        proc->processBlock (view, slot.midi);
+        if (slot.thirdParty)
+        {
+            SYNTRA_RTSAN_UNCHECKED_SCOPE;
+            proc->processBlock (view, slot.midi);
+        }
+        else
+            proc->processBlock (view, slot.midi);
         slot.midi.clear();
 
         const int outChannels = juce::jmax (1, juce::jmin (channels, proc->getTotalNumOutputChannels()));
@@ -676,7 +682,13 @@ void Renderer::processChunk (float* const* output, int numOutputChannels, int of
 
         juce::AudioBuffer<float> view (ch.scratch.getArrayOfWritePointers(), procChannels, numSamples);
         view.clear();
-        proc->processBlock (view, ch.midi);
+        if (ch.thirdParty)
+        {
+            SYNTRA_RTSAN_UNCHECKED_SCOPE;
+            proc->processBlock (view, ch.midi);
+        }
+        else
+            proc->processBlock (view, ch.midi);
         ch.midi.clear();
 
         const float toL = ch.muted ? 0.0f : ch.gainL, toR = ch.muted ? 0.0f : ch.gainR;

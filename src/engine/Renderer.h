@@ -22,6 +22,7 @@ struct RenderSnapshot
     {
         juce::int64 idHash = 0;
         std::shared_ptr<juce::AudioProcessor> processor; // keeps the processor alive while in use
+        bool thirdParty = false;                         // hosted plugin: not checked by RTSan
         float gainL = 1.0f, gainR = 1.0f;
         bool muted = false;
         float rampL = -1.0f, rampR = -1.0f; // gains applied last (audio thread); < 0 = none yet
@@ -34,6 +35,7 @@ struct RenderSnapshot
     struct SlotRender
     {
         std::shared_ptr<juce::AudioProcessor> processor;
+        bool thirdParty = false;       // hosted plugin: not checked by RTSan
         float mix = 1.0f;              // dry/wet
         juce::AudioBuffer<float> dry;  // preallocated (2 x maxBlockSize), used when mix < 1
         juce::AudioBuffer<float> work; // preallocated (max(in, out) channels x maxBlockSize)
