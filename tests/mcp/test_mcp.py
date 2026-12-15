@@ -1,0 +1,167 @@
+#!/usr/bin/env python3
+"""End-to-end MCP test: starts `syntra-cli serve-mcp`, talks to it over HTTP (legacy and 2026-07-28
+protocol) and through the `syntra-mcp` stdio bridge. Usage: test_mcp.py --cli <syntra-cli> --bridge <syntra-mcp>"""
+
+import argparse
+import json
+import os
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+
+MODERN = "2026-07-28"
+META = {"io.modelcontextprotocol/protocolVersion": MODERN, "io.modelcontextprotocol/clientCapabilities": {}}
+failures = []
+
+
+def check(cond, what):
+    print(("ok   " if cond else "FAIL ") + what)
+    if not cond:
+        failures.append(what)
+
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def post(port, token, body, headers=None):
+    data = json.dumps(body).encode()
+    req = urllib.request.Request(f"http://127.0.0.1:{port}/mcp", data=data, method="POST")
+    req.add_header("Content-Type", "application/json")
+    req.add_header("Accept", "application/json, text/event-stream")
+    if token is not None:
+        req.add_header("Authorization", f"Bearer {token}")
+    for k, v in (headers or {}).items():
+        req.add_header(k, v)
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            text = r.read().decode()
+            return r.status, (json.loads(text) if text else None), r.headers
+    except urllib.error.HTTPError as e:
+        text = e.read().decode()
+        return e.code, (json.loads(text) if text else None), e.headers
+
+
+def modern(port, token, method, params=None, id_=1, name=None):
+    p = dict(params or {})
+    p["_meta"] = META
+    headers = {"MCP-Protocol-Version": MODERN, "Mcp-Method": method}
+    if name is not None:
+        headers["Mcp-Name"] = name
+    return post(port, token, {"jsonrpc": "2.0", "id": id_, "method": method, "params": p}, headers)
+
+
+def tool(port, token, name, args):
+    status, body, _ = modern(port, token, "tools/call", {"name": name, "arguments": args}, name=name)
+    assert status == 200, (status, body)
+    return body["result"]
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--cli", required=True)
+    ap.add_argument("--bridge", required=True)
+    a = ap.parse_args()
+
+    tmp = tempfile.mkdtemp(prefix="syntra-mcp-test-")
+    port, token = free_port(), "t0k3n-for-tests"
+    server = subprocess.Popen([a.cli, "serve-mcp", "--port", str(port), "--token", token, "--settings", os.path.join(tmp, "s.settings"),
+                               "--export-dir", os.path.join(tmp, "exports"), "--allow", tmp],
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    try:
+        deadline = time.time() + 30
+        while time.time() < deadline:
+            line = server.stdout.readline()
+            if "listening" in line:
+                break
+            if server.poll() is not None:
+                print("server exited early"); return 1
+        else:
+            print("server did not start"); return 1
+
+        # --- auth and transport rules
+        check(post(port, None, {"jsonrpc": "2.0", "id": 1, "method": "ping"})[0] == 401, "no token -> 401")
+        check(post(port, "wrong", {"jsonrpc": "2.0", "id": 1, "method": "ping"})[0] == 401, "wrong token -> 401")
+        check(post(port, token, {"jsonrpc": "2.0", "id": 1, "method": "ping"}, {"Origin": "https://evil.example"})[0] == 403, "foreign Origin -> 403")
+        req = urllib.request.Request(f"http://127.0.0.1:{port}/mcp", method="GET")
+        try:
+            urllib.request.urlopen(req, timeout=5); get_status = 200
+        except urllib.error.HTTPError as e:
+            get_status = e.code
+        check(get_status == 405, "GET -> 405")
+
+        # --- legacy handshake
+        status, body, headers = post(port, token, {"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                                                   "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}}})
+        session = headers.get("Mcp-Session-Id")
+        check(status == 200 and session, "legacy initialize returns a session")
+        check(body["result"]["protocolVersion"] == "2025-06-18", "legacy version negotiated")
+        status, _, _ = post(port, token, {"jsonrpc": "2.0", "method": "notifications/initialized"}, {"Mcp-Session-Id": session})
+        check(status == 202, "notification -> 202")
+        status, body, _ = post(port, token, {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+                               {"Mcp-Session-Id": session, "MCP-Protocol-Version": "2025-06-18"})
+        names = [t["name"] for t in body["result"]["tools"]]
+        check(status == 200 and "set_steps" in names and "render" in names, f"legacy tools/list ({len(names)} tools)")
+
+        # --- modern protocol
+        status, body, _ = modern(port, token, "server/discover")
+        check(status == 200 and body["result"]["supportedVersions"] == [MODERN], "server/discover")
+        status, body, _ = post(port, token, {"jsonrpc": "2.0", "id": 3, "method": "tools/list", "params": {"_meta": META}},
+                               {"MCP-Protocol-Version": MODERN})
+        check(status == 400 and body["error"]["code"] == -32020, "missing Mcp-Method -> 400/-32020")
+
+        # --- make a beat and listen to it
+        r = tool(port, token, "add_channel", {"name": "Kick", "processorType": "builtin:testtone"})
+        check(not r["isError"], "add_channel")
+        r = tool(port, token, "set_steps", {"channel": "Kick", "steps": "x---x---x---x---", "key": "A3"})
+        check(not r["isError"] and r["structuredContent"]["hits"] == 4, "set_steps")
+        r = tool(port, token, "render", {"mode": "pattern", "tailSeconds": 0.5, "fileName": "e2e"})
+        stats = r.get("structuredContent", {})
+        check(not r["isError"] and not stats.get("silent", True) and os.path.exists(stats.get("file", "")), f"render -> {stats.get('lufs')} LUFS")
+        r = tool(port, token, "undo", {})
+        check("set_steps" in r["content"][0]["text"], "undo reverts the AI's last change")
+        save_path = os.path.join(tmp, "beat.snt")
+        r = tool(port, token, "save_project", {"path": save_path})
+        check(not r["isError"] and os.path.exists(save_path), "save_project inside an allowed folder")
+        r = tool(port, token, "save_project", {"path": "/tmp/../etc/hack.snt"})
+        check(r["isError"], "save_project outside allowed folders is refused")
+
+        # --- stdio bridge
+        lines = [
+            {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "b", "version": "1"}}},
+            {"jsonrpc": "2.0", "method": "notifications/initialized"},
+            {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "list_channels", "arguments": {}}},
+            {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "get_transport_state", "arguments": {}, "_meta": META}},
+        ]
+        proc = subprocess.run([a.bridge, "--port", str(port), "--token", token], input="\n".join(json.dumps(l) for l in lines) + "\n",
+                              capture_output=True, text=True, timeout=60)
+        replies = [json.loads(l) for l in proc.stdout.splitlines() if l.strip()]
+        check(len(replies) == 3, f"bridge: one reply per request ({len(replies)})")
+        check(all("result" in r for r in replies), "bridge: all replies are results")
+        if len(replies) == 3:
+            check("Kick" in replies[1]["result"]["content"][0]["text"], "bridge: legacy tool call works")
+            check(replies[2]["result"].get("resultType") == "complete", "bridge: modern tool call works")
+
+        proc = subprocess.run([a.bridge, "--port", str(free_port()), "--token", token],
+                              input=json.dumps({"jsonrpc": "2.0", "id": 9, "method": "ping"}) + "\n", capture_output=True, text=True, timeout=30)
+        reply = json.loads(proc.stdout.strip() or "{}")
+        check("not running" in reply.get("error", {}).get("message", ""), "bridge: clear error when SYNTRA is not running")
+    finally:
+        server.terminate()
+        try:
+            server.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            server.kill()
+
+    print(f"\n{len(failures)} failure(s)")
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

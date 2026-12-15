@@ -11,6 +11,21 @@ CPMAddPackage(
     GIT_TAG 9.0.7
     GIT_SHALLOW TRUE)
 
+# cpp-httplib (MIT), header-only: local HTTP server for MCP. Only the header is used.
+CPMAddPackage(
+    NAME httplib
+    GITHUB_REPOSITORY yhirose/cpp-httplib
+    GIT_TAG v0.70.0
+    GIT_SHALLOW TRUE
+    DOWNLOAD_ONLY YES)
+add_library(syntra-httplib INTERFACE)
+target_include_directories(syntra-httplib SYSTEM INTERFACE ${httplib_SOURCE_DIR})
+if(WIN32)
+    target_link_libraries(syntra-httplib INTERFACE ws2_32)
+endif()
+find_package(Threads REQUIRED)
+target_link_libraries(syntra-httplib INTERFACE Threads::Threads)
+
 if(SYNTRA_BUILD_TESTS)
     # Catch2 v3 (BSL-1.0)
     CPMAddPackage(

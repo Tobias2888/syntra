@@ -43,3 +43,10 @@ ctest --preset debug          # all tests
   which `src/app/Main.cpp` calls at startup next to `registerCoreBuiltins()`.
 - UI development without audio: `createFakeEngine (project.getState())`.
 - Real-time code: mark audio-thread functions with `SYNTRA_NONBLOCKING` (from BuiltinProcessor.h).
+
+## Verifying with MCP (both sessions)
+- Run the app (or `syntra-cli serve-mcp --port 47911 --token t --settings /tmp/s.settings`) and talk to it through
+  `syntra-mcp` (stdio) or HTTP. `tests/mcp/test_mcp.py` shows complete examples.
+- Session B registers UI tools (`screenshot`, `show_panel`, `select_pattern`) via `mcp::registerTool` and installs a
+  `mcp::UiBridge`; keep the `mcp::Host` implementation in `src/app/Main.cpp` working when restructuring the app.
+- Settings file: Linux `~/.config/SYNTRA/SYNTRA.settings` (MCP port/token, audio device, recent files).

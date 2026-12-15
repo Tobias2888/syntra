@@ -1,13 +1,17 @@
 // syntra-cli: headless tools for SYNTRA (Session A).
 
+#include "engine/EngineFacade.h"
 #include "engine/ProcessorRegistry.h"
 #include "instruments/Instruments.h"
+#include "io/AppSettings.h"
 #include "io/Json.h"
 #include "io/ProjectFile.h"
 #include "io/Render.h"
+#include "mcp/McpServer.h"
 
 #include <juce_events/juce_events.h>
 
+#include <csignal>
 #include <iostream>
 
 namespace
@@ -23,6 +27,14 @@ void printHelp()
               << "      --rate <hz>           Sample rate (default 48000)\n"
               << "      --bits <16|24|32>     Bit depth (default 24; 32 = float)\n"
               << "      --json                Print statistics as JSON\n"
+              << "  syntra-cli serve-mcp [options]    Run the MCP server without a window (for AI clients and tests)\n"
+              << "      --port <n>            Port (default: from settings, 47800)\n"
+              << "      --token <t>           Bearer token (default: from settings)\n"
+              << "      --settings <file>     Use this settings file instead of the user's\n"
+              << "      --project <file.snt>  Open this project (default: a new one)\n"
+              << "      --export-dir <dir>    Folder for rendered files\n"
+              << "      --allow <dir>         Extra folder the AI may open/save in (repeatable)\n"
+              << "      --audio               Open the default audio device (otherwise silent)\n"
               << "  syntra-cli --version\n"
               << "  syntra-cli --help\n";
 }
@@ -33,6 +45,123 @@ juce::String optionValue (const juce::StringArray& args, const juce::String& nam
     if (i >= 0 && i + 1 < args.size() && !args[i + 1].startsWith ("--"))
         return args[i + 1];
     return fallback;
+}
+
+// ---- serve-mcp ---------------------------------------------------------------------------------
+std::atomic<bool> stopRequested{false};
+
+class HeadlessHost final : public syntra::mcp::Host
+{
+public:
+    HeadlessHost (bool withAudio, juce::File exports, juce::Array<juce::File> allowedFolders)
+        : audio (withAudio), exportFolder (std::move (exports)), allowed (std::move (allowedFolders))
+    {
+    }
+
+    ~HeadlessHost() override
+    {
+        engine = nullptr;
+        project = nullptr;
+    }
+
+    syntra::Project& getProject() override { return *project; }
+    syntra::EngineFacade& getEngine() override { return *engine; }
+    juce::File getProjectFile() const override { return projectFile; }
+    void setProjectFile (const juce::File& f) override { projectFile = f; }
+    juce::File getExportFolder() const override { return exportFolder; }
+    juce::Array<juce::File> getAllowedFolders() const override { return allowed; }
+
+    juce::String replaceProject (std::unique_ptr<syntra::Project> p, const juce::File& file) override
+    {
+        engine = nullptr;
+        project = std::move (p);
+        projectFile = file;
+        syntra::EngineOptions options;
+        options.openAudioDevice = audio;
+        engine = syntra::createEngine (project->getState(), project->getUndoManager(), options);
+        return {};
+    }
+
+private:
+    bool audio;
+    juce::File exportFolder;
+    juce::Array<juce::File> allowed;
+    std::unique_ptr<syntra::Project> project;
+    std::unique_ptr<syntra::EngineFacade> engine;
+    juce::File projectFile;
+};
+
+class StopPoller final : public juce::Timer
+{
+public:
+    StopPoller() { startTimer (100); }
+    void timerCallback() override
+    {
+        if (stopRequested.load())
+            juce::MessageManager::getInstance()->stopDispatchLoop();
+    }
+};
+
+int serveMcp (const juce::StringArray& args)
+{
+    const auto cwd = juce::File::getCurrentWorkingDirectory();
+    const auto settingsPath = optionValue (args, "--settings");
+    auto settings = settingsPath.isNotEmpty() ? std::make_unique<syntra::AppSettings> (cwd.getChildFile (settingsPath))
+                                              : std::make_unique<syntra::AppSettings>();
+
+    const int port = optionValue (args, "--port").isNotEmpty() ? optionValue (args, "--port").getIntValue() : settings->getMcpPort();
+    const auto token = optionValue (args, "--token").isNotEmpty() ? optionValue (args, "--token") : settings->getMcpToken();
+    settings->save();
+
+    const auto documents = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("SYNTRA");
+    const auto exportDir = optionValue (args, "--export-dir").isNotEmpty() ? cwd.getChildFile (optionValue (args, "--export-dir"))
+                                                                           : documents.getChildFile ("Exports");
+    juce::Array<juce::File> allowed{documents, juce::File::getSpecialLocation (juce::File::userMusicDirectory)};
+    for (int i = 0; i < args.size() - 1; ++i)
+        if (args[i] == "--allow")
+            allowed.add (cwd.getChildFile (args[i + 1]));
+
+    HeadlessHost host (args.contains ("--audio"), exportDir, allowed);
+    const auto projectPath = optionValue (args, "--project");
+    if (projectPath.isNotEmpty())
+    {
+        juce::String error;
+        auto project = syntra::io::loadProject (cwd.getChildFile (projectPath), error);
+        if (project == nullptr)
+        {
+            std::cerr << "Could not open " << projectPath << ": " << error << "\n";
+            return 2;
+        }
+        host.replaceProject (std::move (project), cwd.getChildFile (projectPath));
+    }
+    else
+    {
+        host.replaceProject (syntra::Project::createDefault(), {});
+    }
+
+    syntra::mcp::setHost (&host);
+    syntra::mcp::registerCoreTools();
+
+    syntra::mcp::Server server;
+    const auto error = server.start (port, token);
+    if (error.isNotEmpty())
+    {
+        std::cerr << error << "\n";
+        syntra::mcp::setHost (nullptr);
+        return 4;
+    }
+
+    std::cout << "SYNTRA MCP server listening on http://127.0.0.1:" << port << "/mcp" << std::endl;
+    std::signal (SIGINT, [] (int) { stopRequested = true; });
+    std::signal (SIGTERM, [] (int) { stopRequested = true; });
+
+    StopPoller poller;
+    juce::MessageManager::getInstance()->runDispatchLoop();
+
+    server.stop();
+    syntra::mcp::setHost (nullptr);
+    std::cout << "Stopped" << std::endl;
+    return 0;
 }
 
 int render (const juce::StringArray& args)
@@ -132,6 +261,8 @@ int main (int argc, char* argv[])
 
     if (args[0] == "render")
         return render (args);
+    if (args[0] == "serve-mcp")
+        return serveMcp (args);
 
     std::cerr << "Unknown command: " << args[0] << "\n\n";
     printHelp();

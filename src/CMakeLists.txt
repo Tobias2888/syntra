@@ -13,9 +13,11 @@ add_library(syntra-core STATIC
     io/AppSettings.cpp
     io/ProjectFile.cpp
     io/Render.cpp
-    mcp/ToolRegistry.cpp)
+    mcp/ToolRegistry.cpp
+    mcp/McpServer.cpp
+    mcp/CoreTools.cpp)
 target_include_directories(syntra-core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(syntra-core PUBLIC syntra-juce PRIVATE syntra-warnings)
+target_link_libraries(syntra-core PUBLIC syntra-juce PRIVATE syntra-httplib syntra-warnings)
 target_compile_definitions(syntra-core PUBLIC SYNTRA_VERSION="${PROJECT_VERSION}")
 
 # ---- syntra-instruments: built-in instruments and MIDI FX (Session B) ------------------------
@@ -47,3 +49,8 @@ target_link_libraries(syntra PRIVATE syntra-ui syntra-instruments syntra-core sy
 juce_add_console_app(syntra-cli PRODUCT_NAME "syntra-cli" NEEDS_CURL TRUE)
 target_sources(syntra-cli PRIVATE cli/Main.cpp)
 target_link_libraries(syntra-cli PRIVATE syntra-instruments syntra-core syntra-warnings)
+
+# ---- syntra-mcp: stdio <-> HTTP bridge for MCP clients that only speak stdio (Session A) -------
+juce_add_console_app(syntra-mcp PRODUCT_NAME "syntra-mcp" NEEDS_CURL TRUE)
+target_sources(syntra-mcp PRIVATE cli/McpBridge.cpp)
+target_link_libraries(syntra-mcp PRIVATE syntra-core syntra-httplib syntra-warnings)

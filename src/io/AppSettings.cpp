@@ -9,7 +9,11 @@ juce::PropertiesFile::Options AppSettings::defaultOptions()
     juce::PropertiesFile::Options o;
     o.applicationName = "SYNTRA";
     o.filenameSuffix = ".settings";
+#if JUCE_LINUX || JUCE_BSD
+    o.folderName = ".config/SYNTRA"; // JUCE puts settings in ~/<folderName> on Linux
+#else
     o.folderName = "SYNTRA";
+#endif
     o.osxLibrarySubFolder = "Application Support";
     o.storageFormat = juce::PropertiesFile::storeAsXML;
     o.millisecondsBeforeSaving = 500;
