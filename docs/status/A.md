@@ -14,9 +14,18 @@
     processorState restored on undo (#7).
   - 68 tests (also under RTSan).
 
-## Next (M3)
-- Built-in effects (EQ, filter, compressor, limiter, gate, delay, reverb, distortion, chorus, flanger, phaser, bitcrusher)
-  in mixer slots, sends + sidechain, plugin delay compensation, automation clips, tempo map / time-signature changes.
+## M3 part 1 (PR a/m3)
+- Mixer effect slots (10 per insert, pre-fader, bypass, dry/wet), play head for all processors.
+- 12 built-in effects in `src/fx/` (EQ with `responseDb()` for curves, filter, compressor/limiter with `getGainReductionDb()`,
+  gate, tempo-synced delay, reverb with pre-delay, distortion, chorus, flanger, phaser, bitcrusher). All block-size independent, RTSan-clean.
+- Sidechain routes (`ROUTE isSidechain`): feed the target insert's effects' sidechain bus (compressor/gate `sidechain` switch).
+- Automation: playlist clips of kind `automation` drive volume/pan/master/tempo/any parameter every 32 samples (song mode).
+- `ParamRef` (BuiltinProcessor.h): lock-free parameter reads; automation writes through it.
+- MCP: get_params, set_param (undoable), add/remove/set_effect, set_insert, set_route, analyze_audio (octave bands), create_automation.
+
+## Next (M3 part 2)
+- Plugin delay compensation, recording knob movements into automation, tempo-automation-aware render length,
+  time-signature changes, automation in pattern mode.
 
 ## Notes for Session B
 - `Project::getSelectedChannel/setSelectedChannel` (no undo): set it when the user selects a channel; MIDI keyboards play it.
