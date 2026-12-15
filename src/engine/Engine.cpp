@@ -5,6 +5,7 @@
 #include <juce_audio_formats/juce_audio_formats.h>
 
 #include <functional>
+#include <set>
 
 namespace syntra
 {
@@ -256,61 +257,84 @@ juce::AudioProcessor* Engine::getChannelProcessor (const juce::String& channelId
     return it != channelPool.end() ? it->second.processor.get() : nullptr;
 }
 
-juce::AudioProcessor* Engine::getSlotProcessor (int, int) { return nullptr; } // M3
+juce::AudioProcessor* Engine::getSlotProcessor (int insert, int slot)
+{
+    const auto key = std::make_pair (insert, slot);
+    auto it = slotPool.find (key);
+    if (it == slotPool.end())
+    {
+        syncPool();
+        it = slotPool.find (key);
+    }
+    return it != slotPool.end() ? it->second.processor.get() : nullptr;
+}
 
 void Engine::startMidiLearn (const juce::String& target) { juce::ignoreUnused (target); } // M4
 
 // ---- snapshot building -------------------------------------------------------------------------
+void Engine::syncEntry (PoolEntry& entry, const juce::String& processorType, const juce::String& state, double rate)
+{
+    if (entry.processor == nullptr || entry.processorType != processorType)
+    {
+        entry = {};
+        entry.processorType = processorType;
+        if (auto created = createProcessorForType (processorType))
+        {
+            restoreProcessorState (*created, state);
+            created->setPlayHead (&renderer.getPlayHead());
+            entry.processor = std::shared_ptr<juce::AudioProcessor> (created.release());
+            entry.appliedState = state;
+        }
+    }
+    else if (state != entry.appliedState)
+    {
+        // The model's state changed (undo/redo, preset load, file load...). Restore it, unless it is just
+        // the processor's own current state written back by storeProcessorStates() before a save/render.
+        if (state.isEmpty())
+        {
+            // no saved state means "defaults": take them from a fresh instance of the same type
+            if (auto fresh = createProcessorForType (entry.processorType))
+                restoreProcessorState (*entry.processor, encodeProcessorState (*fresh));
+        }
+        else if (state != encodeProcessorState (*entry.processor))
+        {
+            restoreProcessorState (*entry.processor, state);
+        }
+        entry.appliedState = state;
+    }
+
+    if (entry.processor != nullptr && entry.preparedRate != rate)
+    {
+        entry.processor->setRateAndBufferSizeDetails (rate, kInternalBlockSize);
+        entry.processor->prepareToPlay (rate, kInternalBlockSize);
+        entry.preparedRate = rate;
+    }
+}
+
 void Engine::syncPool()
 {
     const double rate = renderer.getSampleRate();
     Project view (project);
-    juce::StringArray seen;
 
+    juce::StringArray seen;
     for (auto& ch : view.getChannels())
     {
-        const auto id = ch.getId();
-        seen.add (id);
-        auto& entry = channelPool[id];
-
-        if (entry.processor == nullptr || entry.processorType != ch.getProcessorType())
-        {
-            entry = {};
-            entry.processorType = ch.getProcessorType();
-            if (auto created = createProcessorForType (entry.processorType))
-            {
-                restoreProcessorState (*created, ch.getProcessorState());
-                entry.processor = std::shared_ptr<juce::AudioProcessor> (created.release());
-                entry.appliedState = ch.getProcessorState();
-            }
-        }
-        else if (const auto state = ch.getProcessorState(); state != entry.appliedState)
-        {
-            // The model's state changed (undo/redo, preset load, file load...). Restore it, unless it is just
-            // the processor's own current state written back by storeProcessorStates() before a save/render.
-            if (state.isEmpty())
-            {
-                // no saved state means "defaults": take them from a fresh instance of the same type
-                if (auto fresh = createProcessorForType (entry.processorType))
-                    restoreProcessorState (*entry.processor, encodeProcessorState (*fresh));
-            }
-            else if (state != encodeProcessorState (*entry.processor))
-            {
-                restoreProcessorState (*entry.processor, state);
-            }
-            entry.appliedState = state;
-        }
-
-        if (entry.processor != nullptr && entry.preparedRate != rate)
-        {
-            entry.processor->setRateAndBufferSizeDetails (rate, kInternalBlockSize);
-            entry.processor->prepareToPlay (rate, kInternalBlockSize);
-            entry.preparedRate = rate;
-        }
+        seen.add (ch.getId());
+        syncEntry (channelPool[ch.getId()], ch.getProcessorType(), ch.getProcessorState(), rate);
     }
-
     for (auto it = channelPool.begin(); it != channelPool.end();)
         it = seen.contains (it->first) ? std::next (it) : channelPool.erase (it);
+
+    std::set<std::pair<int, int>> seenSlots;
+    for (auto& ins : view.getInserts())
+        for (auto& slot : ins.getSlots())
+        {
+            const auto key = std::make_pair (ins.getIndex(), slot.getIndex());
+            seenSlots.insert (key);
+            syncEntry (slotPool[key], slot.getProcessorType(), slot.getProcessorState(), rate);
+        }
+    for (auto it = slotPool.begin(); it != slotPool.end();)
+        it = seenSlots.count (it->first) > 0 ? std::next (it) : slotPool.erase (it);
 }
 
 std::unique_ptr<RenderSnapshot> Engine::buildSnapshot()
@@ -398,7 +422,25 @@ void Engine::buildMixer (const Project& view, RenderSnapshot& snap)
         const bool isMaster = ins.getIndex() == 0;
         const bool muted = ins.isMuted() || (!isMaster && anySolo && !ins.isSolo());
         posForIndex[ins.getIndex()] = (int) snap.inserts.size();
-        snap.inserts.push_back (makeRender (ins.getIndex(), ins.getVolume(), ins.getPan(), muted));
+        auto render = makeRender (ins.getIndex(), ins.getVolume(), ins.getPan(), muted);
+
+        auto slots = ins.getSlots();
+        std::sort (slots.begin(), slots.end(), [] (const Slot& a, const Slot& b) { return a.getIndex() < b.getIndex(); });
+        for (auto& slot : slots)
+        {
+            auto it = slotPool.find ({ins.getIndex(), slot.getIndex()});
+            if (slot.isBypassed() || it == slotPool.end() || it->second.processor == nullptr)
+                continue;
+            RenderSnapshot::SlotRender sr;
+            sr.processor = it->second.processor;
+            sr.mix = slot.getMix();
+            sr.dry.setSize (2, kInternalBlockSize);
+            sr.work.setSize (juce::jmax (2, sr.processor->getTotalNumInputChannels(), sr.processor->getTotalNumOutputChannels()),
+                             kInternalBlockSize);
+            sr.midi.ensureSize (1024);
+            render.slots.push_back (std::move (sr));
+        }
+        snap.inserts.push_back (std::move (render));
     }
     posForIndex[0] = 0;
 

@@ -10,6 +10,11 @@ add_library(syntra-core STATIC
     engine/Engine.cpp
     engine/FakeEngine.cpp
     hosting/PluginManager.cpp
+    fx/FxCommon.cpp
+    fx/EqFilter.cpp
+    fx/Dynamics.cpp
+    fx/TimeFx.cpp
+    fx/ColourFx.cpp
     io/AppSettings.cpp
     io/ProjectFile.cpp
     io/Render.cpp

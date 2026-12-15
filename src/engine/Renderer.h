@@ -30,9 +30,19 @@ struct RenderSnapshot
         juce::MidiBuffer midi;              // preallocated
     };
 
+    struct SlotRender
+    {
+        std::shared_ptr<juce::AudioProcessor> processor;
+        float mix = 1.0f;              // dry/wet
+        juce::AudioBuffer<float> dry;  // preallocated (2 x maxBlockSize), used when mix < 1
+        juce::AudioBuffer<float> work; // preallocated (max(in, out) channels x maxBlockSize)
+        juce::MidiBuffer midi;         // effects get an empty MIDI buffer; preallocated
+    };
+
     struct InsertRender
     {
-        int index = 0; // model index (meter id); position 0 is always the master
+        int index = 0;                 // model index (meter id); position 0 is always the master
+        std::vector<SlotRender> slots; // in slot order, bypassed slots left out
         float gainL = 1.0f, gainR = 1.0f;
         bool muted = false;
         float rampL = -1.0f, rampR = -1.0f;       // gains applied last (audio thread); < 0 = none yet
@@ -52,6 +62,14 @@ struct RenderSnapshot
     juce::int64 liveChannelHash = 0;   // channel that live MIDI input plays (selected channel)
     int beatsPerBar = 4;
     juce::int64 beatTicks = kPpq; // length of one beat (depends on the time signature denominator)
+};
+
+/** The play head the engine gives every processor: tempo, time signature and position of the transport. */
+class EnginePlayHead final : public juce::AudioPlayHead
+{
+public:
+    juce::Optional<PositionInfo> getPosition() const override { return info; }
+    PositionInfo info; // written by the audio thread before each chunk; read by processors on the same thread
 };
 
 /** A MIDI message from a keyboard, recorded while the transport plays with recording armed. */
@@ -117,6 +135,9 @@ public:
     /** Queues a short MIDI message (1..3 bytes) from a keyboard for the selected channel. */
     void pushLiveMidi (const juce::uint8* data, int size) noexcept;
 
+    /** Give this to every processor (setPlayHead) when it is created. */
+    juce::AudioPlayHead& getPlayHead() noexcept { return playHead; }
+
     // ---- any thread ----------------------------------------------------------------------------
     void setRecordArmed (bool b) noexcept { recordArmed.store (b); }
     bool isRecordArmed() const noexcept { return recordArmed.load(); }
@@ -177,6 +198,10 @@ private:
     std::atomic<bool> outputActive{false};
     double playPos = 0.0;       // ticks, audio thread only
     float lastMainGain = -1.0f; // audio thread only
+    EnginePlayHead playHead;
+    juce::int64 samplePosition = 0; // audio thread only
+    void updatePlayHead() noexcept;
+    void processSlots (RenderSnapshot::InsertRender&, int numSamples) noexcept;
 
     // live MIDI input: producers (MIDI threads) serialise with a spin lock, the audio thread pops lock-free
     struct LiveMidi

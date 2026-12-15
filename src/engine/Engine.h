@@ -66,8 +66,9 @@ private:
     };
 
     void syncPool();
+    void syncEntry (PoolEntry&, const juce::String& processorType, const juce::String& state, double rate);
     std::unique_ptr<RenderSnapshot> buildSnapshot();
-    static void buildMixer (const Project&, RenderSnapshot&);
+    void buildMixer (const Project&, RenderSnapshot&);
 
     // AudioIODeviceCallback
     void audioDeviceIOCallbackWithContext (const float* const* inputChannelData, int numInputChannels, float* const* outputChannelData,
@@ -104,7 +105,8 @@ private:
     juce::AudioDeviceManager deviceManager;
     PluginManager pluginManager;
     Renderer renderer;
-    std::map<juce::String, PoolEntry> channelPool; // message thread only
+    std::map<juce::String, PoolEntry> channelPool;     // message thread only
+    std::map<std::pair<int, int>, PoolEntry> slotPool; // (insert index, slot index) -> effect; message thread only
     juce::String deviceError;
     bool metronome = false, recordArmed = false;
 
