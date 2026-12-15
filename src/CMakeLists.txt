@@ -38,6 +38,8 @@ target_compile_definitions(syntra-core PUBLIC SYNTRA_VERSION="${PROJECT_VERSION}
 
 # ---- syntra-instruments: built-in instruments and MIDI FX (Session B) ------------------------
 add_library(syntra-instruments STATIC
+    instruments/DrumSynth.cpp
+    instruments/InstrumentParameters.cpp
     instruments/Instruments.cpp
     instruments/Sampler.cpp
     instruments/Synth.cpp)

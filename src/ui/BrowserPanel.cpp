@@ -484,7 +484,7 @@ void BrowserPanel::buildAssets (const juce::String& filter)
     BrowserItem* effects = addCategory (*root, TRANS ("Effects"), kEffectColour);
     for (const BuiltinInfo& info : getBuiltins())
     {
-        if (info.kind == ProcessorKind::MidiFx || !matches (info.displayName, filter))
+        if (info.kind == ProcessorKind::MidiFx || isTestInstrument (info) || !matches (info.displayName, filter))
             continue;
 
         const bool isInstrument = info.kind == ProcessorKind::Instrument;

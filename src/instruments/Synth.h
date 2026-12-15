@@ -1,13 +1,14 @@
 #pragma once
 
 #include "engine/BuiltinProcessor.h"
+#include "instruments/InstrumentParameters.h"
 
 #include <array>
 #include <atomic>
 
 namespace syntra
 {
-class Synth final : public BuiltinProcessor
+class Synth final : public BuiltinProcessor, public PresetInstrument
 {
 public:
     static inline const juce::String kTypeId{"synth"};
@@ -18,8 +19,9 @@ public:
 
     static juce::StringArray getPresetNames();
     static juce::String createState (int presetIndex);
-    void applyPreset (int presetIndex);
-    const juce::String& getPresetName() const noexcept { return presetName; }
+    juce::StringArray listPresets() const override { return getPresetNames(); }
+    void applyPreset (int presetIndex) override;
+    const juce::String& getPresetName() const noexcept override { return presetName; }
 
     double getTailLengthSeconds() const override;
     void prepareToPlay (double newSampleRate, int maxBlockSize) override;

@@ -37,6 +37,7 @@
 
 - `b/recording` (issue #41, builds on `b/plugins`): two audio inputs are opened, the mixer's slot list has an input row (`AudioInputs`), arming opens the default input if none is open and explains monitoring once, `LiveTakes` draws the running take in the playlist, an armed insert makes play start in song mode, and takes are saved in `<project folder>/Recordings`.
 - `b/routing` (builds on `b/recording`): every mixer strip shows an arrow and a send knob for the selected track (`Routing`), right click sends only there or as sidechain, the slot list has an output menu. Connections that would form a circle are greyed out.
+- `b/drum-synth` (builds on `b/routing`): `DrumSynth` (`builtin:drumsynth`) builds kicks, snares, claps, hats, cymbals, toms and effects from body, noise and metal layers, with 23 presets. `InstrumentParameters` holds the parameter table and preset code both synths share. The presets were only measured (peak, length, brightness), nobody has judged them by ear yet. `SYNTRA_DRUM_FOLDER=<dir> syntra-tests "[.drumfiles]"` writes them as WAV files.
 
 ## Next
 - M1: MCP UI tools on top of the `UiBridge` (already implemented by `MainComponent`).

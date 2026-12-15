@@ -1,5 +1,6 @@
 #include "ui/InstrumentPanel.h"
 
+#include "instruments/DrumSynth.h"
 #include "instruments/Sampler.h"
 #include "instruments/Synth.h"
 #include "ui/PluginLibrary.h"
@@ -71,6 +72,44 @@ namespace
         return sections;
     }
 
+    const std::vector<SectionSpec>& getDrumSections()
+    {
+        static const std::vector<SectionSpec> sections{
+            {"Sound",
+             {{"pitch", "Pitch", "Moves the whole drum up or down in semitones"},
+              {"length", "Length", "Makes the whole drum shorter or longer"},
+              {"drive", "Drive", "Adds warm distortion"},
+              {"gain", "Gain", "Overall loudness of this instrument"}}},
+            {"Body",
+             {{"body_level", "Level", "The tone of the drum, most important for kicks and toms"},
+              {"body_pitch", "Pitch", "How deep the drum sounds"},
+              {"body_decay", "Decay", "How long the tone rings"},
+              {"body_overtone", "Overtone", "Adds a second, higher tone like a real drum skin"},
+              {"sweep_amount", "Pitch drop", "How far the pitch falls at the start. This gives a kick its punch"},
+              {"sweep_time", "Drop time", "How fast the pitch falls. Short is snappy, long sounds like a laser"},
+              {"click_level", "Click", "A tiny tick at the start, so the drum cuts through"}}},
+            {"Noise",
+             {{"noise_level", "Level", "Adds hiss, for snares, claps and hats"},
+              {"noise_filter", "Filter", "Which part of the hiss stays: lows, middle or highs"},
+              {"noise_tone", "Tone", "Dark to bright"},
+              {"noise_resonance", "Resonance", "Makes the hiss more tonal"},
+              {"noise_decay", "Decay", "How long the hiss rings"},
+              {"noise_width", "Width", "Spreads the hiss between left and right"},
+              {"noise_bursts", "Claps", "Repeats the start quickly, like several hands clapping"},
+              {"burst_spacing", "Spacing", "Time between the claps"}}},
+            {"Metal",
+             {{"metal_level", "Level", "A metallic ring, for hats, cymbals and cowbells"},
+              {"metal_pitch", "Pitch", "How high the metal rings"},
+              {"metal_tone", "Tone", "Removes the lows. Higher sounds thinner and brighter"},
+              {"metal_decay", "Decay", "How long the metal rings. Short for closed hats, long for cymbals"},
+              {"metal_ring", "Resonance", "Emphasises the edge of the tone"}}},
+            {"Playing",
+             {{"key_tracking", "Key track", "How much the played key changes the pitch"},
+              {"overlap", "New hits", "Whether a new hit cuts off the previous one"},
+              {"velocity", "Velocity", "How much the note velocity changes the volume"}}}};
+        return sections;
+    }
+
     const std::vector<SectionSpec>& getSamplerSections()
     {
         static const std::vector<SectionSpec> sections{{"Sound",
@@ -91,6 +130,15 @@ namespace
         return sections;
     }
 
+    std::vector<SectionSpec> getSections (const juce::String& type)
+    {
+        if (type == Synth::kTypeId)
+            return getSynthSections();
+        if (type == Sampler::kTypeId)
+            return getSamplerSections();
+
+        return type == DrumSynth::kTypeId ? getDrumSections() : std::vector<SectionSpec>();
+    }
 } // namespace
 
 InstrumentPanel::InstrumentPanel (UiContext& c)
@@ -105,7 +153,6 @@ InstrumentPanel::InstrumentPanel (UiContext& c)
     viewport.setWantsKeyboardFocus (false);
     presetBox.setWantsKeyboardFocus (false);
     presetBox.setTooltip (TRANS ("Ready-made sounds. Pick one and change it to your taste"));
-    presetBox.addItemList (Synth::getPresetNames(), 1);
     presetBox.onChange = [this] { loadPreset (presetBox.getSelectedItemIndex()); };
     previousPreset.onClick = [this] { stepPreset (-1); };
     nextPreset.onClick = [this] { stepPreset (1); };
@@ -196,21 +243,22 @@ void InstrumentPanel::rebuild()
 {
     controls.clear();
     openButton.setVisible (showsPlugin());
-    const bool isSynth = typeId == Synth::kTypeId;
+    const PresetInstrument* presets = dynamic_cast<const PresetInstrument*> (getProcessor());
+    presetBox.clear (juce::dontSendNotification);
+    if (presets != nullptr)
+    {
+        presetBox.addItemList (presets->listPresets(), 1);
+    }
     for (juce::Component* child : std::initializer_list<juce::Component*>{&presetBox, &previousPreset, &nextPreset})
     {
-        child->setVisible (isSynth);
+        child->setVisible (presets != nullptr);
     }
 
     BuiltinProcessor* processor = getProcessor();
     if (processor == nullptr)
         return;
 
-    std::vector<SectionSpec> specs = isSynth ? getSynthSections() : std::vector<SectionSpec>();
-    if (typeId == Sampler::kTypeId)
-    {
-        specs = getSamplerSections();
-    }
+    std::vector<SectionSpec> specs = getSections (typeId);
     if (specs.empty())
     {
         specs = createGenericSections (*processor);
@@ -229,21 +277,21 @@ void InstrumentPanel::refresh()
 
     controls.refresh();
 
-    const Synth* synth = dynamic_cast<const Synth*> (processor);
-    if (synth != nullptr)
+    const PresetInstrument* presets = dynamic_cast<const PresetInstrument*> (processor);
+    if (presets != nullptr)
     {
-        presetBox.setSelectedItemIndex (Synth::getPresetNames().indexOf (synth->getPresetName()), juce::dontSendNotification);
+        presetBox.setSelectedItemIndex (presets->listPresets().indexOf (presets->getPresetName()), juce::dontSendNotification);
     }
 }
 
 void InstrumentPanel::loadPreset (int index)
 {
-    Synth* synth = dynamic_cast<Synth*> (getProcessor());
-    if (synth == nullptr || index < 0)
+    PresetInstrument* presets = dynamic_cast<PresetInstrument*> (getProcessor());
+    if (presets == nullptr || index < 0)
         return;
 
     beginChange (TRANS ("Load preset"), false);
-    synth->applyPreset (index);
+    presets->applyPreset (index);
     commitChange();
     refresh();
 }

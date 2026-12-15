@@ -54,25 +54,12 @@ namespace
         outputGain
     };
 
-    struct ParameterSpec
-    {
-        const char* id;
-        const char* name;
-        float minimum;
-        float maximum;
-        float interval;
-        float centre;
-        float initial;
-        const char* unit;
-        const char* choices;
-    };
-
     constexpr const char* kWaves = "Saw|Square|Triangle|Sine";
     constexpr const char* kLfoWaves = "Sine|Triangle|Saw|Square|Random";
     constexpr const char* kFilters = "Off|Low pass 12|Low pass 24|High pass 12|High pass 24|Band pass|Notch";
     constexpr const char* kModes = "Poly|Mono|Legato";
 
-    constexpr std::array<ParameterSpec, Synth::kNumParameters> kParameters{
+    constexpr std::array<InstrumentParameter, Synth::kNumParameters> kParameters{
         {{"osc1_wave", "Osc 1 wave", 0.0f, 3.0f, 1.0f, 0.0f, 0.0f, "", kWaves},
          {"osc1_level", "Osc 1 level", 0.0f, 1.0f, 0.0f, 0.0f, 0.8f, "", nullptr},
          {"osc1_semi", "Osc 1 pitch", -36.0f, 36.0f, 1.0f, 0.0f, 0.0f, "st", nullptr},
@@ -112,202 +99,153 @@ namespace
          {"velocity", "Velocity to volume", 0.0f, 1.0f, 0.0f, 0.0f, 0.7f, "", nullptr},
          {"gain", "Gain", 0.0f, 2.0f, 0.0f, 0.0f, 1.0f, "", nullptr}}};
 
-    struct Preset
+    const std::vector<InstrumentPreset>& getPresets()
     {
-        const char* name;
-        std::vector<std::pair<const char*, float>> values;
-    };
-
-    const std::vector<Preset>& getPresets()
-    {
-        static const std::vector<Preset> presets{{"Init", {}},
-                                                 {"Round bass",
-                                                  {{"gain", 1.4f},
-                                                   {"osc1_wave", 1.0f},
-                                                   {"osc1_level", 0.6f},
-                                                   {"sub_level", 0.7f},
-                                                   {"filter_cutoff", 260.0f},
-                                                   {"filter_env", 0.35f},
-                                                   {"filter_decay", 220.0f},
-                                                   {"filter_sustain", 0.1f},
-                                                   {"filter_drive", 0.2f},
-                                                   {"amp_sustain", 0.7f},
-                                                   {"amp_release", 80.0f},
-                                                   {"voice_mode", 1.0f}}},
-                                                 {"Reese bass",
-                                                  {{"gain", 1.5f},
-                                                   {"osc1_level", 0.7f},
-                                                   {"osc2_level", 0.7f},
-                                                   {"osc1_fine", -14.0f},
-                                                   {"osc2_fine", 14.0f},
-                                                   {"sub_level", 0.4f},
-                                                   {"filter_cutoff", 700.0f},
-                                                   {"filter_resonance", 0.2f},
-                                                   {"filter_drive", 0.35f},
-                                                   {"amp_sustain", 1.0f},
-                                                   {"lfo_rate", 0.3f},
-                                                   {"lfo_filter", 0.15f},
-                                                   {"voice_mode", 2.0f},
-                                                   {"glide", 60.0f}}},
-                                                 {"Acid line",
-                                                  {{"gain", 1.9f},
-                                                   {"filter_cutoff", 320.0f},
-                                                   {"filter_resonance", 0.82f},
-                                                   {"filter_env", 0.5f},
-                                                   {"filter_decay", 260.0f},
-                                                   {"filter_sustain", 0.0f},
-                                                   {"filter_drive", 0.45f},
-                                                   {"amp_sustain", 0.6f},
-                                                   {"amp_release", 60.0f},
-                                                   {"voice_mode", 2.0f},
-                                                   {"glide", 70.0f}}},
-                                                 {"Super saw",
-                                                  {{"gain", 0.8f},
-                                                   {"osc1_level", 0.8f},
-                                                   {"osc2_level", 0.5f},
-                                                   {"osc2_semi", 12.0f},
-                                                   {"unison_voices", 7.0f},
-                                                   {"unison_detune", 28.0f},
-                                                   {"unison_spread", 0.9f},
-                                                   {"filter_cutoff", 12000.0f},
-                                                   {"amp_release", 350.0f}}},
-                                                 {"Soft lead",
-                                                  {{"osc1_wave", 2.0f},
-                                                   {"osc2_wave", 1.0f},
-                                                   {"osc2_level", 0.25f},
-                                                   {"filter_cutoff", 3500.0f},
-                                                   {"filter_env", 0.15f},
-                                                   {"lfo_rate", 5.2f},
-                                                   {"lfo_pitch", 0.12f},
-                                                   {"amp_attack", 12.0f},
-                                                   {"amp_release", 250.0f},
-                                                   {"voice_mode", 2.0f},
-                                                   {"glide", 45.0f}}},
-                                                 {"Pluck",
-                                                  {{"gain", 1.3f},
-                                                   {"osc2_level", 0.4f},
-                                                   {"osc2_wave", 1.0f},
-                                                   {"unison_voices", 3.0f},
-                                                   {"unison_detune", 12.0f},
-                                                   {"filter_cutoff", 500.0f},
-                                                   {"filter_env", 0.55f},
-                                                   {"filter_decay", 280.0f},
-                                                   {"filter_sustain", 0.0f},
-                                                   {"filter_key", 0.4f},
-                                                   {"amp_decay", 700.0f},
-                                                   {"amp_sustain", 0.0f},
-                                                   {"amp_release", 300.0f}}},
-                                                 {"Warm pad",
-                                                  {{"gain", 0.8f},
-                                                   {"osc2_level", 0.7f},
-                                                   {"unison_voices", 5.0f},
-                                                   {"unison_detune", 18.0f},
-                                                   {"unison_spread", 1.0f},
-                                                   {"filter_cutoff", 1100.0f},
-                                                   {"filter_env", 0.15f},
-                                                   {"filter_attack", 1200.0f},
-                                                   {"filter_sustain", 0.6f},
-                                                   {"amp_attack", 600.0f},
-                                                   {"amp_sustain", 0.9f},
-                                                   {"amp_release", 1600.0f},
-                                                   {"lfo_rate", 0.25f},
-                                                   {"lfo_filter", 0.1f}}},
-                                                 {"Electric keys",
-                                                  {{"gain", 1.7f},
-                                                   {"osc1_wave", 3.0f},
-                                                   {"osc2_wave", 3.0f},
-                                                   {"osc2_semi", 24.0f},
-                                                   {"osc2_level", 0.18f},
-                                                   {"osc2_fine", 3.0f},
-                                                   {"filter_drive", 0.15f},
-                                                   {"amp_decay", 2200.0f},
-                                                   {"amp_sustain", 0.15f},
-                                                   {"amp_release", 350.0f},
-                                                   {"lfo_rate", 4.5f},
-                                                   {"lfo_volume", 0.2f}}},
-                                                 {"Organ",
-                                                  {{"gain", 0.55f},
-                                                   {"osc1_wave", 3.0f},
-                                                   {"osc2_wave", 3.0f},
-                                                   {"osc2_semi", 12.0f},
-                                                   {"osc2_fine", 0.0f},
-                                                   {"osc2_level", 0.6f},
-                                                   {"sub_level", 0.6f},
-                                                   {"amp_attack", 4.0f},
-                                                   {"amp_sustain", 1.0f},
-                                                   {"amp_release", 50.0f},
-                                                   {"lfo_rate", 6.5f},
-                                                   {"lfo_pitch", 0.06f},
-                                                   {"velocity", 0.0f}}},
-                                                 {"Chip lead",
-                                                  {{"gain", 0.85f},
-                                                   {"osc1_wave", 1.0f},
-                                                   {"osc1_width", 0.25f},
-                                                   {"filter_type", 0.0f},
-                                                   {"amp_attack", 0.0f},
-                                                   {"amp_decay", 120.0f},
-                                                   {"amp_sustain", 0.6f},
-                                                   {"amp_release", 30.0f},
-                                                   {"lfo_wave", 1.0f},
-                                                   {"lfo_rate", 6.0f},
-                                                   {"lfo_pitch", 0.15f}}},
-                                                 {"Noise sweep",
-                                                  {{"gain", 1.8f},
-                                                   {"osc1_level", 0.0f},
-                                                   {"noise_level", 0.8f},
-                                                   {"filter_type", 5.0f},
-                                                   {"filter_cutoff", 250.0f},
-                                                   {"filter_resonance", 0.5f},
-                                                   {"filter_env", 0.8f},
-                                                   {"filter_attack", 3500.0f},
-                                                   {"filter_sustain", 1.0f},
-                                                   {"amp_attack", 1500.0f},
-                                                   {"amp_sustain", 1.0f},
-                                                   {"amp_release", 900.0f}}}};
+        static const std::vector<InstrumentPreset> presets{{"Init", {}},
+                                                           {"Round bass",
+                                                            {{"gain", 1.4f},
+                                                             {"osc1_wave", 1.0f},
+                                                             {"osc1_level", 0.6f},
+                                                             {"sub_level", 0.7f},
+                                                             {"filter_cutoff", 260.0f},
+                                                             {"filter_env", 0.35f},
+                                                             {"filter_decay", 220.0f},
+                                                             {"filter_sustain", 0.1f},
+                                                             {"filter_drive", 0.2f},
+                                                             {"amp_sustain", 0.7f},
+                                                             {"amp_release", 80.0f},
+                                                             {"voice_mode", 1.0f}}},
+                                                           {"Reese bass",
+                                                            {{"gain", 1.5f},
+                                                             {"osc1_level", 0.7f},
+                                                             {"osc2_level", 0.7f},
+                                                             {"osc1_fine", -14.0f},
+                                                             {"osc2_fine", 14.0f},
+                                                             {"sub_level", 0.4f},
+                                                             {"filter_cutoff", 700.0f},
+                                                             {"filter_resonance", 0.2f},
+                                                             {"filter_drive", 0.35f},
+                                                             {"amp_sustain", 1.0f},
+                                                             {"lfo_rate", 0.3f},
+                                                             {"lfo_filter", 0.15f},
+                                                             {"voice_mode", 2.0f},
+                                                             {"glide", 60.0f}}},
+                                                           {"Acid line",
+                                                            {{"gain", 1.9f},
+                                                             {"filter_cutoff", 320.0f},
+                                                             {"filter_resonance", 0.82f},
+                                                             {"filter_env", 0.5f},
+                                                             {"filter_decay", 260.0f},
+                                                             {"filter_sustain", 0.0f},
+                                                             {"filter_drive", 0.45f},
+                                                             {"amp_sustain", 0.6f},
+                                                             {"amp_release", 60.0f},
+                                                             {"voice_mode", 2.0f},
+                                                             {"glide", 70.0f}}},
+                                                           {"Super saw",
+                                                            {{"gain", 0.8f},
+                                                             {"osc1_level", 0.8f},
+                                                             {"osc2_level", 0.5f},
+                                                             {"osc2_semi", 12.0f},
+                                                             {"unison_voices", 7.0f},
+                                                             {"unison_detune", 28.0f},
+                                                             {"unison_spread", 0.9f},
+                                                             {"filter_cutoff", 12000.0f},
+                                                             {"amp_release", 350.0f}}},
+                                                           {"Soft lead",
+                                                            {{"osc1_wave", 2.0f},
+                                                             {"osc2_wave", 1.0f},
+                                                             {"osc2_level", 0.25f},
+                                                             {"filter_cutoff", 3500.0f},
+                                                             {"filter_env", 0.15f},
+                                                             {"lfo_rate", 5.2f},
+                                                             {"lfo_pitch", 0.12f},
+                                                             {"amp_attack", 12.0f},
+                                                             {"amp_release", 250.0f},
+                                                             {"voice_mode", 2.0f},
+                                                             {"glide", 45.0f}}},
+                                                           {"Pluck",
+                                                            {{"gain", 1.3f},
+                                                             {"osc2_level", 0.4f},
+                                                             {"osc2_wave", 1.0f},
+                                                             {"unison_voices", 3.0f},
+                                                             {"unison_detune", 12.0f},
+                                                             {"filter_cutoff", 500.0f},
+                                                             {"filter_env", 0.55f},
+                                                             {"filter_decay", 280.0f},
+                                                             {"filter_sustain", 0.0f},
+                                                             {"filter_key", 0.4f},
+                                                             {"amp_decay", 700.0f},
+                                                             {"amp_sustain", 0.0f},
+                                                             {"amp_release", 300.0f}}},
+                                                           {"Warm pad",
+                                                            {{"gain", 0.8f},
+                                                             {"osc2_level", 0.7f},
+                                                             {"unison_voices", 5.0f},
+                                                             {"unison_detune", 18.0f},
+                                                             {"unison_spread", 1.0f},
+                                                             {"filter_cutoff", 1100.0f},
+                                                             {"filter_env", 0.15f},
+                                                             {"filter_attack", 1200.0f},
+                                                             {"filter_sustain", 0.6f},
+                                                             {"amp_attack", 600.0f},
+                                                             {"amp_sustain", 0.9f},
+                                                             {"amp_release", 1600.0f},
+                                                             {"lfo_rate", 0.25f},
+                                                             {"lfo_filter", 0.1f}}},
+                                                           {"Electric keys",
+                                                            {{"gain", 1.7f},
+                                                             {"osc1_wave", 3.0f},
+                                                             {"osc2_wave", 3.0f},
+                                                             {"osc2_semi", 24.0f},
+                                                             {"osc2_level", 0.18f},
+                                                             {"osc2_fine", 3.0f},
+                                                             {"filter_drive", 0.15f},
+                                                             {"amp_decay", 2200.0f},
+                                                             {"amp_sustain", 0.15f},
+                                                             {"amp_release", 350.0f},
+                                                             {"lfo_rate", 4.5f},
+                                                             {"lfo_volume", 0.2f}}},
+                                                           {"Organ",
+                                                            {{"gain", 0.55f},
+                                                             {"osc1_wave", 3.0f},
+                                                             {"osc2_wave", 3.0f},
+                                                             {"osc2_semi", 12.0f},
+                                                             {"osc2_fine", 0.0f},
+                                                             {"osc2_level", 0.6f},
+                                                             {"sub_level", 0.6f},
+                                                             {"amp_attack", 4.0f},
+                                                             {"amp_sustain", 1.0f},
+                                                             {"amp_release", 50.0f},
+                                                             {"lfo_rate", 6.5f},
+                                                             {"lfo_pitch", 0.06f},
+                                                             {"velocity", 0.0f}}},
+                                                           {"Chip lead",
+                                                            {{"gain", 0.85f},
+                                                             {"osc1_wave", 1.0f},
+                                                             {"osc1_width", 0.25f},
+                                                             {"filter_type", 0.0f},
+                                                             {"amp_attack", 0.0f},
+                                                             {"amp_decay", 120.0f},
+                                                             {"amp_sustain", 0.6f},
+                                                             {"amp_release", 30.0f},
+                                                             {"lfo_wave", 1.0f},
+                                                             {"lfo_rate", 6.0f},
+                                                             {"lfo_pitch", 0.15f}}},
+                                                           {"Noise sweep",
+                                                            {{"gain", 1.8f},
+                                                             {"osc1_level", 0.0f},
+                                                             {"noise_level", 0.8f},
+                                                             {"filter_type", 5.0f},
+                                                             {"filter_cutoff", 250.0f},
+                                                             {"filter_resonance", 0.5f},
+                                                             {"filter_env", 0.8f},
+                                                             {"filter_attack", 3500.0f},
+                                                             {"filter_sustain", 1.0f},
+                                                             {"amp_attack", 1500.0f},
+                                                             {"amp_sustain", 1.0f},
+                                                             {"amp_release", 900.0f}}}};
         return presets;
-    }
-
-    juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
-    {
-        juce::AudioProcessorValueTreeState::ParameterLayout layout;
-        for (const ParameterSpec& spec : kParameters)
-        {
-            const juce::ParameterID id (spec.id, 1);
-            if (spec.choices != nullptr)
-            {
-                layout.add (std::make_unique<juce::AudioParameterChoice> (
-                    id, spec.name, juce::StringArray::fromTokens (spec.choices, "|", ""), static_cast<int> (spec.initial)));
-                continue;
-            }
-
-            juce::NormalisableRange<float> range (spec.minimum, spec.maximum, spec.interval);
-            if (spec.centre > 0.0f)
-            {
-                range.setSkewForCentre (spec.centre);
-            }
-            layout.add (std::make_unique<juce::AudioParameterFloat> (id, spec.name, range, spec.initial,
-                                                                     juce::AudioParameterFloatAttributes().withLabel (spec.unit)));
-        }
-
-        return layout;
-    }
-
-    float wrap (float phase) noexcept { return phase >= 1.0f ? phase - 1.0f : phase; }
-
-    float smoothStep (float phase, float step) noexcept
-    {
-        if (phase < step)
-        {
-            const float t = phase / step;
-            return t + t - t * t - 1.0f;
-        }
-        if (phase > 1.0f - step)
-        {
-            const float t = (phase - 1.0f) / step;
-            return t * t + t + t + 1.0f;
-        }
-
-        return 0.0f;
     }
 
     float smoothCorner (float phase, float step) noexcept
@@ -319,19 +257,11 @@ namespace
         const float rest = 1.0f - distance;
         return rest * rest * rest / 6.0f;
     }
-
-    juce::uint32 nextRandom (juce::uint32& state) noexcept
-    {
-        state ^= state << 13;
-        state ^= state >> 17;
-        state ^= state << 5;
-        return state;
-    }
-
-    float toBipolar (juce::uint32 value) noexcept { return static_cast<float> (value >> 8) / 8388608.0f - 1.0f; }
 } // namespace
 
-Synth::Synth() : BuiltinProcessor (kTypeId, ProcessorKind::Instrument, defaultBuses (ProcessorKind::Instrument), createLayout())
+Synth::Synth()
+    : BuiltinProcessor (kTypeId, ProcessorKind::Instrument, defaultBuses (ProcessorKind::Instrument),
+                        createInstrumentLayout (kParameters.data(), kParameters.size()))
 {
     for (size_t i = 0; i < parameters.size(); ++i)
     {
@@ -344,16 +274,7 @@ Synth::Synth() : BuiltinProcessor (kTypeId, ProcessorKind::Instrument, defaultBu
     presetName = getPresets().front().name;
 }
 
-juce::StringArray Synth::getPresetNames()
-{
-    juce::StringArray names;
-    for (const Preset& preset : getPresets())
-    {
-        names.add (preset.name);
-    }
-
-    return names;
-}
+juce::StringArray Synth::getPresetNames() { return getInstrumentPresetNames (getPresets()); }
 
 juce::String Synth::createState (int presetIndex)
 {
@@ -367,19 +288,9 @@ void Synth::applyPreset (int presetIndex)
     if (!juce::isPositiveAndBelow (presetIndex, static_cast<int> (getPresets().size())))
         return;
 
-    const Preset& preset = getPresets()[static_cast<size_t> (presetIndex)];
+    const InstrumentPreset& preset = getPresets()[static_cast<size_t> (presetIndex)];
     presetName = preset.name;
-    for (const ParameterSpec& spec : kParameters)
-    {
-        juce::RangedAudioParameter* parameter = apvts.getParameter (spec.id);
-        parameter->setValueNotifyingHost (parameter->convertTo0to1 (spec.initial));
-    }
-    for (const std::pair<const char*, float>& value : preset.values)
-    {
-        juce::RangedAudioParameter* parameter = apvts.getParameter (value.first);
-        jassert (parameter != nullptr);
-        parameter->setValueNotifyingHost (parameter->convertTo0to1 (value.second));
-    }
+    applyInstrumentPreset (apvts, kParameters.data(), kParameters.size(), preset);
 }
 
 void Synth::saveExtraState (juce::ValueTree& extra) { extra.setProperty ("preset", presetName, nullptr); }

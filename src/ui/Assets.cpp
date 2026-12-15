@@ -3,6 +3,7 @@
 #include "ui/ProcessorEdit.h"
 
 #include "engine/BuiltinProcessor.h"
+#include "engine/TestToneInstrument.h"
 #include "instruments/Sampler.h"
 #include "ui/ChannelActions.h"
 #include "ui/ClipActions.h"
@@ -227,4 +228,6 @@ int addAssetEffect (MixerInsert insert, int slot, const Asset& asset, juce::Undo
     insert.setSlotProcessor (slot, asset.value, undo);
     return slot;
 }
+
+bool isTestInstrument (const BuiltinInfo& info) { return info.typeId == TestToneInstrument::kTypeId; }
 } // namespace syntra

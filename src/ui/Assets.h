@@ -38,4 +38,5 @@ Channel addAssetChannel (UiContext& context, const Asset& asset, juce::UndoManag
 void replaceChannelAsset (UiContext& context, Channel channel, const Asset& asset, juce::UndoManager* undo);
 Clip addAssetClip (UiContext& context, const Asset& asset, int track, juce::int64 start, juce::UndoManager* undo);
 int addAssetEffect (MixerInsert insert, int slot, const Asset& asset, juce::UndoManager* undo);
+bool isTestInstrument (const BuiltinInfo& info);
 } // namespace syntra
