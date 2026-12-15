@@ -27,6 +27,7 @@ add_library(syntra-core STATIC
     io/Export.cpp
     io/Render.cpp
     io/MidiFile.cpp
+    io/MusicXml.cpp
     mcp/ToolRegistry.cpp
     mcp/McpServer.cpp
     mcp/CoreTools.cpp)

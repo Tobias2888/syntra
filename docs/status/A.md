@@ -57,6 +57,11 @@
   delay compensation. Files go to `Music/SYNTRA/Recordings` (`Engine::setRecordingFolder`). Armed inserts monitor the input.
 - The audio thread copies the input into lock-free FIFOs; a background thread writes 24-bit WAV.
 - The engine opens 2 inputs on the default device. MCP: `arm_insert`; `list_mixer` shows `armed`/`input`.
+## M5 part 2 (PR a/m5-musicxml)
+- `src/io/MusicXml.*`: MusicXML 4.0 partwise export (one part per channel, chords, ties across barlines and chord
+  changes, rests, key/clef from the NOTELIST, tempo, time signature, quantized to 1/32, no tuplets yet) and import
+  (.musicxml/.xml/.mxl; divisions, backup/forward/voices, chords, ties, unpitched percussion, tempo, key/clef into the
+  NOTELIST; grace notes skipped with a warning). CLI `export-musicxml`/`import-musicxml`, MCP `export_musicxml`/`import_musicxml`.
 
 ## M5 part 1 (PR a/m5-export)
 - `src/io/Export.*`: export to WAV (16 dithered/24/32 float), FLAC (16/24), OGG (quality 0-10) via JUCE, MP3 and M4A (AAC)
