@@ -29,8 +29,11 @@ namespace
 void Engine::renderOffline (juce::AudioBuffer<float>& buffer, const juce::AudioBuffer<float>& input)
 {
     jassert (!options.openAudioDevice);
-    renderer.process (input.getArrayOfReadPointers(), input.getNumChannels(), buffer.getArrayOfWritePointers(), buffer.getNumChannels(),
-                      buffer.getNumSamples());
+    // the input must cover the whole block; a shorter one is ignored rather than read past its end
+    const bool inputFits = input.getNumSamples() >= buffer.getNumSamples();
+    jassert (inputFits);
+    renderer.process (inputFits ? input.getArrayOfReadPointers() : nullptr, inputFits ? input.getNumChannels() : 0,
+                      buffer.getArrayOfWritePointers(), buffer.getNumChannels(), buffer.getNumSamples());
 }
 
 void Engine::updateAudioRecording()

@@ -124,7 +124,8 @@ TEST_CASE ("Recording latency shifts the take; nothing is recorded in pattern mo
     engine.play();
     engine.renderOffline (out, sineInput (4800));
     engine.stop();
-    engine.renderOffline (out, sineInput (64));
+    juce::AudioBuffer<float> rest (2, 64);
+    engine.renderOffline (rest, sineInput (64)); // input as long as the output (it was shorter: read past its end)
     engine.updateAudioRecording();
     auto clips = project->getClips();
     REQUIRE (clips.size() == 1);
