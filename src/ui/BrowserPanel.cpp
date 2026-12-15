@@ -185,7 +185,7 @@ BrowserPanel::BrowserPanel (UiContext& c)
     tempoButton.onClick = [this]
     {
         context.matchesTempo = tempoButton.getToggleState();
-        juce::NullCheckedInvocation::invoke (context.changeTempoMatching, context.matchesTempo);
+        juce::NullCheckedInvocation::invoke (context.optionsChanged);
     };
     showTempoMatching();
     tree.setRootItemVisible (false);

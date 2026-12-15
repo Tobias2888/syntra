@@ -13,17 +13,85 @@ namespace
     constexpr double kSlowestGuess = 60.0;
     constexpr double kFastestGuess = 200.0;
     constexpr double kSameTempo = 0.05;
+    constexpr double kLoopTolerance = 0.01;
+    constexpr double kShortestSilence = 0.01;
+    constexpr float kSilentLevel = 0.002f;
+    constexpr double kKeptBefore = 0.002;
+    constexpr double kKeptAfter = 0.02;
+    constexpr int kSearchBlock = 8192;
+
+    int findLoud (const juce::AudioBuffer<float>& audio, int numSamples, bool fromEnd)
+    {
+        for (int i = 0; i < numSamples; ++i)
+        {
+            const int sample = fromEnd ? numSamples - 1 - i : i;
+            for (int channel = 0; channel < audio.getNumChannels(); ++channel)
+            {
+                if (std::abs (audio.getSample (channel, sample)) > kSilentLevel)
+                    return sample;
+            }
+        }
+        return -1;
+    }
+
+    juce::Range<double> findAudibleRange (const juce::File& file)
+    {
+        juce::AudioFormatManager formats;
+        formats.registerBasicFormats();
+        const std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file));
+        if (reader == nullptr || reader->sampleRate <= 0.0)
+            return {};
+
+        juce::AudioBuffer<float> block (juce::jlimit (1, 2, static_cast<int> (reader->numChannels)), kSearchBlock);
+        const juce::int64 length = reader->lengthInSamples;
+        juce::int64 first = -1;
+        for (juce::int64 start = 0; start < length && first < 0; start += kSearchBlock)
+        {
+            const int size = static_cast<int> (juce::jmin (static_cast<juce::int64> (kSearchBlock), length - start));
+            reader->read (&block, 0, size, start, true, true);
+            const int found = findLoud (block, size, false);
+            first = found >= 0 ? start + found : -1;
+        }
+        if (first < 0)
+            return {};
+
+        juce::int64 last = first;
+        for (juce::int64 end = length; end > first; end -= kSearchBlock)
+        {
+            const juce::int64 start = juce::jmax (first, end - kSearchBlock);
+            const int size = static_cast<int> (end - start);
+            reader->read (&block, 0, size, start, true, true);
+            const int found = findLoud (block, size, true);
+            if (found >= 0)
+            {
+                last = start + found + 1;
+                break;
+            }
+        }
+        const double rate = reader->sampleRate;
+        return {juce::jmax (0.0, static_cast<double> (first) / rate - kKeptBefore),
+                juce::jmin (static_cast<double> (length) / rate, static_cast<double> (last) / rate + kKeptAfter)};
+    }
 } // namespace
 
-const std::array<StretchMode, 4>& getStretchModes()
+const std::vector<StretchMode>& getStretchModes (bool isPattern)
 {
-    static const std::array<StretchMode, 4> modes{
-        {{"resample", NEEDS_TRANS ("Resample"), NEEDS_TRANS ("Like a tape: longer sounds lower, shorter sounds higher.")},
-         {"stretch", NEEDS_TRANS ("Stretch"), NEEDS_TRANS ("Changes the length and keeps the pitch. Good for most sounds.")},
-         {"transient", NEEDS_TRANS ("Stretch (drums)"), NEEDS_TRANS ("Keeps the pitch and the punch of drums and other short hits.")},
-         {"speech", NEEDS_TRANS ("Stretch (voice)"), NEEDS_TRANS ("Keeps voices natural when their pitch changes.")}}};
-    return modes;
+    static const std::vector<StretchMode> sounds{
+        {"resample", NEEDS_TRANS ("Resample"), NEEDS_TRANS ("Like a tape: longer sounds lower, shorter sounds higher.")},
+        {"stretch", NEEDS_TRANS ("Stretch"), NEEDS_TRANS ("Changes the length and keeps the pitch. Good for most sounds.")},
+        {"transient", NEEDS_TRANS ("Stretch (drums)"), NEEDS_TRANS ("Keeps the pitch and the punch of drums and other short hits.")},
+        {"speech", NEEDS_TRANS ("Stretch (voice)"), NEEDS_TRANS ("Keeps voices natural when their pitch changes.")}};
+    static const std::vector<StretchMode> patterns = []
+    {
+        std::vector<StretchMode> modes = sounds;
+        modes.push_back (
+            {"notes", NEEDS_TRANS ("Notes only"), NEEDS_TRANS ("Only the notes get faster or slower. Every sound plays as usual.")});
+        return modes;
+    }();
+    return isPattern ? patterns : sounds;
 }
+
+bool isPatternClip (const Clip& clip) { return clip.getKind() == "pattern"; }
 
 juce::String getShownStretchMode (const Clip& clip)
 {
@@ -33,7 +101,7 @@ juce::String getShownStretchMode (const Clip& clip)
 
 void setClipStretchMode (Clip clip, const juce::String& mode, juce::UndoManager* undo)
 {
-    if (clip.getStretchMode() == "none")
+    if (clip.getStretchMode() == "none" && !isPatternClip (clip))
     {
         clip.setSpeed (1.0, undo);
     }
@@ -55,7 +123,10 @@ void setClipPitch (Clip clip, float semitones, juce::UndoManager* undo)
 
 void setClipSpeed (Clip clip, double speed, juce::UndoManager* undo) { ClipSpeed().set (clip, speed, undo); }
 
-ClipSpeed::Shape ClipSpeed::getShape (const Clip& clip) { return {clip.getSpeed(), clip.getLength(), clip.getOffset()}; }
+ClipSpeed::Shape ClipSpeed::getShape (const Clip& clip)
+{
+    return {clip.getSpeed(), clip.getLength(), clip.getOffset(), clip.getFadeIn(), clip.getFadeOut()};
+}
 
 void ClipSpeed::set (Clip clip, double speed, juce::UndoManager* undo)
 {
@@ -72,6 +143,8 @@ void ClipSpeed::set (Clip clip, double speed, juce::UndoManager* undo)
     const double factor = base.speed / clip.getSpeed();
     clip.setLength (juce::jmax (static_cast<juce::int64> (1), std::llround (static_cast<double> (base.length) * factor)), undo);
     clip.setOffset (std::llround (static_cast<double> (base.offset) * factor), undo);
+    clip.setFadeIn (std::llround (static_cast<double> (base.fadeIn) * factor), undo);
+    clip.setFadeOut (std::llround (static_cast<double> (base.fadeOut) * factor), undo);
     last = getShape (clip);
 }
 
@@ -85,20 +158,33 @@ double getSoundSeconds (const juce::File& file)
 
 juce::int64 secondsToTicks (double seconds, double bpm) { return std::llround (seconds * bpm / 60.0 * kPpq); }
 
-double getSoundTempo (UiContext& context, const juce::File& file)
+const SoundInfo& getSoundInfo (UiContext& context, const juce::File& file)
 {
-    const juce::String path = file.getFullPathName();
-    const std::map<juce::String, double>::const_iterator known = context.soundTempos.find (path);
-    if (known != context.soundTempos.end())
+    const juce::String key = file.getFullPathName() + "|" + juce::String (file.getLastModificationTime().toMilliseconds());
+    const std::map<juce::String, SoundInfo>::iterator known = context.sounds.find (key);
+    if (known != context.sounds.end())
         return known->second;
 
-    return context.soundTempos[path] = detectTempo (file);
+    SoundInfo& info = context.sounds[key];
+    info.seconds = getSoundSeconds (file);
+    info.tempo = detectTempo (file);
+    info.audible = findAudibleRange (file);
+    return info;
+}
+
+juce::Range<double> getImportedRange (const SoundInfo& sound)
+{
+    const juce::Range<double> everything (0.0, sound.seconds);
+    const double bars = sound.seconds * sound.tempo / 240.0;
+    const bool isLoop = bars > 0.5 && std::abs (bars - std::round (bars)) < kLoopTolerance;
+    const bool hasSilence = sound.audible.getLength() > 0.0 && sound.audible.getLength() < sound.seconds - kShortestSilence;
+    return hasSilence && !isLoop ? sound.audible : everything;
 }
 
 double getMatchingSpeed (UiContext& context, const juce::File& file)
 {
     const double target = context.project.getBpm();
-    const double tempo = context.matchesTempo ? foldTempo (getSoundTempo (context, file), target) : 0.0;
+    const double tempo = context.matchesTempo ? foldTempo (getSoundInfo (context, file).tempo, target) : 0.0;
     return tempo > 0.0 ? target / tempo : 1.0;
 }
 
@@ -126,7 +212,7 @@ std::vector<TempoGuess> guessTempos (double seconds, double known)
 void addTempoItems (juce::PopupMenu& menu, UiContext& context, const Clip& clip, double seconds)
 {
     const AudioFile file = context.project.findAudioFile (clip.getRefId());
-    for (const TempoGuess& guess : guessTempos (seconds, getSoundTempo (context, juce::File (file.getPath()))))
+    for (const TempoGuess& guess : guessTempos (seconds, getSoundInfo (context, juce::File (file.getPath())).tempo))
     {
         const juce::String text = juce::String (guess.bpm, 1) + " BPM  (" + juce::String (guess.beats) + " " + TRANS ("beats") + ")";
         menu.addItem (text,

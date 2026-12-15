@@ -26,8 +26,11 @@ private:
     void modelChanged() override;
     void showTimeMenu();
     juce::int64 getSoundTicks() const;
+    juce::String getTitle() const;
+    std::vector<ParameterSlider*> getKnobs() const;
 
     Clip clip;
+    bool isPattern;
     double seconds;
     ClipSpeed speed;
     std::unique_ptr<ParameterSlider> pitch;

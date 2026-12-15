@@ -5,6 +5,7 @@
 #include "ui/Recording.h"
 #include "ui/Scale.h"
 #include "ui/ScrollOptions.h"
+#include "ui/StretchOptions.h"
 #include "ui/TimeGrid.h"
 
 #include <juce_audio_devices/juce_audio_devices.h>
@@ -106,8 +107,9 @@ public:
     bool playsSelectedPanel = true;
     ScrollOptions scrolling;
     bool matchesTempo = true;
-    std::function<void (bool)> changeTempoMatching;
-    std::map<juce::String, double> soundTempos;
+    StretchOptions stretching;
+    std::function<void()> optionsChanged;
+    std::map<juce::String, SoundInfo> sounds;
     Recording recording;
 
     Scale getScale() const { return Scale::load (project.getUiState()); }

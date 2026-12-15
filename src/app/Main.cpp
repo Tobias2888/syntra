@@ -115,9 +115,53 @@ private:
     juce::Component::SafePointer<juce::Component> focusTarget;
 };
 
-class SongShell final : public juce::Component
+class SongShell final : public juce::Component, public juce::FileDragAndDropTarget
 {
 public:
+    std::function<void (const juce::StringArray&)> onProjectsDropped;
+
+    bool isInterestedInFileDrag (const juce::StringArray& files) override { return !findProjects (files).isEmpty(); }
+    void fileDragEnter (const juce::StringArray&, int, int) override { setDropping (true); }
+    void fileDragExit (const juce::StringArray&) override { setDropping (false); }
+
+    void filesDropped (const juce::StringArray& files, int, int) override
+    {
+        setDropping (false);
+        juce::NullCheckedInvocation::invoke (onProjectsDropped, findProjects (files));
+    }
+
+    void paintOverChildren (juce::Graphics& g) override
+    {
+        if (!dropping)
+            return;
+
+        g.setColour (findColour (themeAccent).withAlpha (0.12f));
+        g.fillAll();
+        g.setColour (findColour (themeAccent));
+        g.drawRect (getLocalBounds(), 3);
+    }
+
+    static juce::StringArray findProjects (const juce::StringArray& files)
+    {
+        juce::StringArray projects;
+        for (const juce::String& path : files)
+        {
+            if (path.endsWithIgnoreCase (io::kProjectExtension))
+            {
+                projects.add (path);
+            }
+        }
+        return projects;
+    }
+
+    void setDropping (bool isDropping)
+    {
+        dropping = isDropping;
+        repaint();
+    }
+
+    bool dropping = false;
+
     explicit SongShell (juce::PropertiesFile& settings) : startPage (settings)
     {
         addChildComponent (startPage);
@@ -396,6 +440,13 @@ private:
         shell->startPage.onOpen = [this] { later ([this] { chooseProject(); }); };
         shell->startPage.onDemo = [this] { later ([this] { openDemo(); }); };
         shell->startPage.onNextTab = [this] { later ([this] { activateNextSong(); }); };
+        shell->onProjectsDropped = [this] (const juce::StringArray& paths)
+        {
+            for (const juce::String& path : paths)
+            {
+                later ([this, path] { openProject (juce::File (path)); });
+            }
+        };
         shell->startPage.onOpenProject = [this] (const juce::File& file) { later ([this, file] { openProject (file); }); };
         shell->startPage.onAbout = [this] { showAbout(); };
         shell->tabs.onMove = [this] (int from, int to) { moveSong (from, to); };

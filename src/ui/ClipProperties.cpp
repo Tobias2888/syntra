@@ -7,7 +7,8 @@ namespace syntra
 namespace
 {
     constexpr int kWidth = 320;
-    constexpr int kHeight = 236;
+    constexpr int kHeight = 212;
+    constexpr int kPatternHeight = 178;
     constexpr int kMargin = 12;
     constexpr int kKnobSize = 46;
     constexpr int kLabelWidth = 84;
@@ -64,20 +65,21 @@ namespace
 ClipProperties::ClipProperties (UiContext& c, const Clip& newClip)
     : ModelView (c)
     , clip (newClip)
+    , isPattern (isPatternClip (newClip))
     , seconds (getSoundSeconds (juce::File (c.project.findAudioFile (newClip.getRefId()).getPath())))
     , pitch (std::make_unique<PitchKnob> (c))
     , length (std::make_unique<LengthKnob> (c, TRANS ("Length")))
     , time (std::make_unique<LengthKnob> (c, TRANS ("Time")))
     , volume (std::make_unique<Knob> (c, TRANS ("Volume"), juce::Range<double> (kQuietest, kLoudest), 0.0))
 {
-    pitch->onEdit = [this] (float value, juce::UndoManager* undo) { setClipPitch (clip, value, undo); };
+    pitch->onEdit = [this] (float value, juce::UndoManager* undo) { setClipPitch (clip, isPattern ? std::round (value) : value, undo); };
     volume->onEdit = [this] (float value, juce::UndoManager* undo)
     { clip.setGainDb (value <= static_cast<float> (kQuietest) ? -100.0f : value, undo); };
     volume->textFromValueFunction = [] (double value) { return formatFader (value); };
     time->textFromValueFunction = [this] (double value)
     {
         return formatLength (std::llround (static_cast<double> (getSoundTicks()) * value), context.getBeatTicks()) + "  (" +
-               juce::String (seconds * value, 2) + " s)";
+               juce::String (static_cast<double> (getSoundTicks()) * value * 60.0 / (context.project.getBpm() * kPpq), 2) + " s)";
     };
     time->setHint (TRANS ("Right click to fit it to beats or a tempo."));
     time->onMenu = [this] { showTimeMenu(); };
@@ -88,16 +90,16 @@ ClipProperties::ClipProperties (UiContext& c, const Clip& newClip)
     for (ParameterSlider* knob : {pitch.get(), length.get(), time.get(), volume.get()})
     {
         knob->setPopupDisplayEnabled (true, false, nullptr);
-        addAndMakeVisible (*knob);
+        addChildComponent (*knob);
     }
 
-    for (const StretchMode& mode : getStretchModes())
+    for (const StretchMode& mode : getStretchModes (isPattern))
     {
         modeBox.addItem (TRANS (mode.name), modeBox.getNumItems() + 1);
     }
     modeBox.onChange = [this]
     {
-        const StretchMode& mode = getStretchModes()[static_cast<size_t> (juce::jmax (0, modeBox.getSelectedItemIndex()))];
+        const StretchMode& mode = getStretchModes (isPattern)[static_cast<size_t> (juce::jmax (0, modeBox.getSelectedItemIndex()))];
         if (getShownStretchMode (clip) != mode.id)
         {
             setClipStretchMode (clip, mode.id, context.beginEdit (TRANS ("Stretch mode")));
@@ -116,14 +118,38 @@ ClipProperties::ClipProperties (UiContext& c, const Clip& newClip)
         box->setWantsKeyboardFocus (false);
         addAndMakeVisible (*box);
     }
+    insertBox.setVisible (!isPattern);
+    for (ParameterSlider* knob : getKnobs())
+    {
+        knob->setVisible (true);
+    }
 
-    setSize (kWidth, kHeight);
+    setSize (kWidth, isPattern ? kPatternHeight : kHeight);
     modelChanged();
 }
 
 ClipProperties::~ClipProperties() = default;
 
-juce::int64 ClipProperties::getSoundTicks() const { return secondsToTicks (seconds, context.project.getBpm()); }
+juce::int64 ClipProperties::getSoundTicks() const
+{
+    const Pattern pattern = isPattern ? context.project.findPattern (clip.getRefId()) : Pattern();
+    return pattern.isValid() ? pattern.getLengthTicks() : secondsToTicks (seconds, context.project.getBpm());
+}
+
+juce::String ClipProperties::getTitle() const
+{
+    return isPattern ? context.project.findPattern (clip.getRefId()).getName() : context.project.findAudioFile (clip.getRefId()).getName();
+}
+
+std::vector<ParameterSlider*> ClipProperties::getKnobs() const
+{
+    std::vector<ParameterSlider*> knobs{pitch.get(), length.get(), time.get()};
+    if (!isPattern)
+    {
+        knobs.push_back (volume.get());
+    }
+    return knobs;
+}
 
 void ClipProperties::modelChanged()
 {
@@ -134,17 +160,17 @@ void ClipProperties::modelChanged()
     }
 
     const juce::String mode = getShownStretchMode (clip);
-    const double currentSpeed = clip.getStretchMode() == "none" ? 1.0 : clip.getSpeed();
+    const double currentSpeed = clip.getStretchMode() == "none" && !isPattern ? 1.0 : clip.getSpeed();
     pitch->showValue (static_cast<double> (mode == "resample" ? 0.0f : clip.getPitchSemis()));
     length->showValue (1.0 / currentSpeed);
     time->showValue (1.0 / currentSpeed);
     volume->showValue (juce::jmax (kQuietest, static_cast<double> (clip.getGainDb())));
-    for (size_t i = 0; i < getStretchModes().size(); ++i)
+    for (size_t i = 0; i < getStretchModes (isPattern).size(); ++i)
     {
-        if (mode == getStretchModes()[i].id)
+        if (mode == getStretchModes (isPattern)[i].id)
         {
             modeBox.setSelectedItemIndex (static_cast<int> (i), juce::dontSendNotification);
-            description = TRANS (getStretchModes()[i].description);
+            description = TRANS (getStretchModes (isPattern)[i].description);
         }
     }
 
@@ -185,10 +211,13 @@ void ClipProperties::showTimeMenu()
                       [setTicks, ticks = bars * bar] { setTicks (ticks); });
     }
 
-    juce::PopupMenu tempos;
-    addTempoItems (tempos, context, clip, seconds);
-    menu.addSeparator();
-    menu.addSubMenu (TRANS ("Fit to tempo"), tempos);
+    if (!isPattern)
+    {
+        juce::PopupMenu tempos;
+        addTempoItems (tempos, context, clip, seconds);
+        menu.addSeparator();
+        menu.addSubMenu (TRANS ("Fit to tempo"), tempos);
+    }
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (time.get()));
 }
 
@@ -197,21 +226,22 @@ void ClipProperties::paint (juce::Graphics& g)
     juce::Rectangle<int> area = getLocalBounds().reduced (kMargin);
     g.setColour (findColour (themeText));
     g.setFont (juce::FontOptions (14.0f, juce::Font::bold));
-    g.drawText (context.project.findAudioFile (clip.getRefId()).getName(), area.removeFromTop (kTitleHeight), juce::Justification::topLeft);
+    g.drawText (getTitle(), area.removeFromTop (kTitleHeight), juce::Justification::topLeft);
 
     g.setColour (findColour (themeTextDim));
     g.setFont (juce::FontOptions (12.0f));
-    for (const std::pair<juce::Component*, juce::String>& label :
-         std::initializer_list<std::pair<juce::Component*, juce::String>>{{pitch.get(), TRANS ("Pitch")},
-                                                                          {length.get(), TRANS ("Length")},
-                                                                          {time.get(), TRANS ("Time")},
-                                                                          {volume.get(), TRANS ("Volume")}})
+    const std::array<juce::String, 4> names{TRANS ("Pitch"), TRANS ("Length"), TRANS ("Time"), TRANS ("Volume")};
+    const std::vector<ParameterSlider*> knobs = getKnobs();
+    for (size_t i = 0; i < knobs.size(); ++i)
     {
-        g.drawText (label.second, label.first->getBounds().expanded (14, 0).withY (label.first->getBottom()).withHeight (16),
+        g.drawText (names[i], knobs[i]->getBounds().expanded (14, 0).withY (knobs[i]->getBottom()).withHeight (16),
                     juce::Justification::centred);
     }
     g.drawText (TRANS ("Mode"), kMargin, modeBox.getY(), kLabelWidth, modeBox.getHeight(), juce::Justification::centredLeft);
-    g.drawText (TRANS ("Mixer track"), kMargin, insertBox.getY(), kLabelWidth, insertBox.getHeight(), juce::Justification::centredLeft);
+    if (!isPattern)
+    {
+        g.drawText (TRANS ("Mixer track"), kMargin, insertBox.getY(), kLabelWidth, insertBox.getHeight(), juce::Justification::centredLeft);
+    }
     g.drawFittedText (description, modeBox.getX(), modeBox.getBottom() + 3, modeBox.getWidth(), kCaptionHeight,
                       juce::Justification::topLeft, 2);
 }
@@ -220,8 +250,9 @@ void ClipProperties::resized()
 {
     juce::Rectangle<int> area = getLocalBounds().reduced (kMargin).withTrimmedTop (kTitleHeight);
     juce::Rectangle<int> knobs = area.removeFromTop (kKnobSize);
-    const int cell = knobs.getWidth() / 4;
-    for (ParameterSlider* knob : {pitch.get(), length.get(), time.get(), volume.get()})
+    const std::vector<ParameterSlider*> shown = getKnobs();
+    const int cell = knobs.getWidth() / static_cast<int> (shown.size());
+    for (ParameterSlider* knob : shown)
     {
         knob->setBounds (knobs.removeFromLeft (cell).withSizeKeepingCentre (kKnobSize, kKnobSize));
     }

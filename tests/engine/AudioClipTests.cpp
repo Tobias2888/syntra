@@ -403,3 +403,151 @@ TEST_CASE ("Changing the speed of a pattern clip also changes the speed of its s
         CHECK (isNear (play (0.5), perSecond * 2.0, perSecond * 0.02));
     }
 }
+
+namespace
+{
+struct PatternFixture
+{
+    explicit PatternFixture (const juce::String& path, juce::int64 length = kPpq * 8)
+    {
+        registerCoreBuiltins();
+        registerInstrumentBuiltins();
+        project = Project::createDefault();
+        project->setBpm (120.0, nullptr);
+        Channel channel = project->addChannel ("Sound", makeBuiltinProcessorType (Sampler::kTypeId), nullptr);
+        channel.setProcessorState (Sampler::createState (juce::File (path), false), nullptr);
+        Pattern pattern = project->getCurrentPattern();
+        pattern.setLengthTicks (length, nullptr);
+        pattern.getNoteList (channel.getId(), true, nullptr).addNote (0, length, 60, 1.0f, nullptr);
+        clip = project->addClip ("pattern", pattern.getId(), 0, 0, length, nullptr);
+        engine = std::make_unique<Engine> (project->getState(), project->getUndoManager(), EngineOptions{false, (double) kRate, 512});
+        engine->setPlayMode (PlayMode::Song);
+    }
+
+    juce::AudioBuffer<float> render (double seconds)
+    {
+        juce::AudioBuffer<float> audio (2, (int) (kRate * seconds));
+        engine->renderOffline (audio);
+        return audio;
+    }
+
+    double getLast (double seconds)
+    {
+        const juce::AudioBuffer<float> audio = render (seconds);
+        return (double) audio.getSample (0, audio.getNumSamples() - 1);
+    }
+
+    std::unique_ptr<Project> project;
+    Clip clip;
+    std::unique_ptr<Engine> engine;
+};
+} // namespace
+
+TEST_CASE ("The stretch modes of a pattern clip apply to its samples", "[engine][sampler][audioclips]")
+{
+    const SoundFile file (44100.0, 4.0, sine (440.0));
+    PatternFixture song (file.getPath());
+    const auto play = [&song] (const char* mode, float pitch)
+    {
+        song.clip.setSpeed (0.5, nullptr);
+        song.clip.setLength (kPpq * 16, nullptr);
+        song.clip.setStretchMode (mode, nullptr);
+        song.clip.setPitchSemis (pitch, nullptr);
+        song.engine->rebuildNow();
+        song.engine->play();
+        return song.render (7.0);
+    };
+
+    SECTION ("resample")
+    {
+        const juce::AudioBuffer<float> audio = play ("resample", 0.0f);
+        CHECK (isNear (measureFrequency (audio, 1.0, 3.0), 220.0, 2.0));
+        CHECK (audio.getRMSLevel (0, kRate * 6, kRate / 2) > 0.1f);
+    }
+    SECTION ("the stretch modes keep the pitch and fill the longer clip")
+    {
+        for (const char* mode : {"stretch", "transient", "speech"})
+        {
+            song.engine->stop();
+            const juce::AudioBuffer<float> audio = play (mode, 0.0f);
+            CHECK (isNear (measureFrequency (audio, 1.0, 3.0), 440.0, 4.0));
+            CHECK (audio.getRMSLevel (0, kRate * 6, kRate / 2) > 0.1f);
+        }
+    }
+    SECTION ("stretched an octave higher") { CHECK (isNear (measureFrequency (play ("stretch", 12.0f), 1.0, 3.0), 880.0, 6.0)); }
+    SECTION ("notes only leaves the sample alone")
+    {
+        const juce::AudioBuffer<float> audio = play ("notes", 0.0f);
+        CHECK (isNear (measureFrequency (audio, 1.0, 3.0), 440.0, 2.0));
+        CHECK (audio.getMagnitude (0, kRate * 5, kRate) < 0.001f);
+    }
+}
+
+TEST_CASE ("The pitch of a stretched pattern transposes other instruments", "[sequence][audioclips]")
+{
+    const std::unique_ptr<Project> project = Project::createDefault();
+    const Channel channel = project->addChannel ("Tone", "builtin:testtone", nullptr);
+    Pattern pattern = project->getCurrentPattern();
+    pattern.getNoteList (channel.getId(), true, nullptr).addNote (0, kPpq, 60, 1.0f, nullptr);
+    Clip clip = project->addClip ("pattern", pattern.getId(), 0, 0, kPpq * 2, nullptr);
+    clip.setStretchMode ("stretch", nullptr);
+    clip.setPitchSemis (3.0f, nullptr);
+    const CompiledSequence sequence = compileSong (*project, {{channel.getId(), {0, 0}}}, 0.0f);
+    REQUIRE (sequence.events.size() == 2);
+    CHECK (sequence.events[0].key == 63);
+    CHECK (sequence.events[1].key == 63);
+    CHECK_FALSE (sequence.events[0].stretch.isChanged());
+}
+
+TEST_CASE ("A pattern continues in the right place when its track is unmuted", "[engine][sampler]")
+{
+    const SoundFile file (kRate, 8.0, ramp);
+    PatternFixture song (file.getPath());
+    Track track = song.project->getTracks().front();
+    song.engine->play();
+    const double perSecond = song.getLast (1.0);
+    REQUIRE (perSecond > 0.01);
+
+    track.setMuted (true, nullptr);
+    song.engine->rebuildNow();
+    CHECK (isNear (song.getLast (0.5), 0.0, 1.0e-6));
+    track.setMuted (false, nullptr);
+    song.engine->rebuildNow();
+    CHECK (isNear (song.getLast (0.5), perSecond * 2.0, perSecond * 0.02));
+
+    song.clip.setMuted (true, nullptr);
+    song.engine->rebuildNow();
+    song.render (0.5);
+    song.clip.setMuted (false, nullptr);
+    song.engine->rebuildNow();
+    CHECK (isNear (song.getLast (0.5), perSecond * 3.0, perSecond * 0.02));
+}
+
+TEST_CASE ("Samples in patterns follow the playhead", "[engine][sampler]")
+{
+    const SoundFile file (kRate, 8.0, ramp);
+    PatternFixture song (file.getPath());
+    song.engine->play();
+    const double perSecond = song.getLast (1.0);
+    song.engine->setPositionTicks (kPpq * 5);
+    CHECK (isNear (song.getLast (0.5), perSecond * 3.0, perSecond * 0.02));
+    song.engine->stop();
+    song.engine->setPositionTicks (kPpq * 2);
+    song.engine->play();
+    CHECK (isNear (song.getLast (0.5), perSecond * 1.5, perSecond * 0.02));
+}
+
+TEST_CASE ("Audio clips fade in and out", "[engine][audioclips]")
+{
+    const SoundFile file (kRate, 4.0, [] (double) { return 0.5f; });
+    ClipFixture song (file.getPath(), 0, kPpq * 4);
+    song.clip.setFadeIn (kPpq, nullptr);
+    song.clip.setFadeOut (kPpq * 2, nullptr);
+    song.start();
+    const juce::AudioBuffer<float> audio = song.render (2.5);
+    CHECK (isNear (audio.getSample (0, kRate / 4), 0.25, 0.002));
+    CHECK (isNear (audio.getSample (0, kRate * 3 / 4), 0.5, 0.002));
+    CHECK (isNear (audio.getSample (0, kRate * 3 / 2), 0.25, 0.002));
+    CHECK (isNear (audio.getSample (0, kRate * 7 / 4), 0.125, 0.002));
+    CHECK (audio.getMagnitude (0, kRate * 2 + 1, kRate / 4) == 0.0f);
+}

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <set>
 
 namespace syntra
 {
@@ -193,11 +194,31 @@ namespace
             position = 0;
         }
 
+        const juce::String mode = clip.getStretchMode();
+        const int pitch = mode == "none" || mode == "resample" ? 0 : juce::jlimit (-48, 48, juce::roundToInt (clip.getPitchSemis()));
+        const bool movesNotesOnly = mode == "notes";
+        const NoteStretch stretch{(float) speed, NoteStretch::getMode (mode), (juce::int8) pitch};
+        std::set<int> recordings;
+        for (const ChannelPlayMap::value_type& channel : channels)
+        {
+            if (channel.second.playsRecordings && !movesNotesOnly)
+            {
+                recordings.insert (channel.second.index);
+            }
+        }
+
         const auto scale = [speed] (juce::int64 tick) { return (juce::int64) std::llround ((double) tick / speed); };
         for (SeqEvent event : events)
         {
             const juce::int64 tick = event.tick;
-            event.speed = (float) speed;
+            if (recordings.count (event.channel) > 0)
+            {
+                event.stretch = stretch;
+            }
+            else if (event.isNoteOn() || event.isNoteOff())
+            {
+                event.key = midiByte (event.key + pitch);
+            }
             event.tick = clip.getStart() + juce::jmin (scale (tick), clip.getLength());
             event.length = event.length > 0 ? juce::jmax ((juce::int64) 1, scale (tick + event.length) - scale (tick)) : 0;
             out.push_back (event);
@@ -242,7 +263,8 @@ CompiledSequence compileSong (const Project& project, const ChannelPlayMap& chan
         // The clip shows the pattern timeline from `offset` for `length` ticks; the pattern repeats to fill the clip.
         const auto patternLength = juce::jmax ((juce::int64) 1, it->second.getLengthTicks());
         const double speed = clip.getSpeed();
-        if (std::abs (speed - 1.0) > 1.0e-6)
+        const bool transposes = NoteStretch::getMode (clip.getStretchMode()) > 0 || clip.getStretchMode() == "notes";
+        if (std::abs (speed - 1.0) > 1.0e-6 || (transposes && juce::roundToInt (clip.getPitchSemis()) != 0))
         {
             addScaledClip (seq.events, it->second, channels, swing, clip, speed);
             continue;

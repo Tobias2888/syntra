@@ -61,7 +61,7 @@ double SongTime::secondsAt (double tick) const noexcept
 }
 
 void AudioClipRender::addTo (juce::AudioBuffer<float>& target, const SongTime& time, double sampleRate, double startTick,
-                             double ticksPerSample, int targetStart, int numSamples, bool fadeIn) noexcept
+                             double ticksPerSample, int targetStart, int numSamples, bool jumped) noexcept
 {
     const double endTick = startTick + ticksPerSample * numSamples;
     if (source == nullptr || endTick <= (double) start || startTick >= (double) end)
@@ -80,6 +80,8 @@ void AudioClipRender::addTo (juce::AudioBuffer<float>& target, const SongTime& t
     const float fadeSamples = (float) (kFadeSeconds * sampleRate);
     const float samplesToEnd = (float) (((double) end - startTick) / ticksPerSample);
     const float samplesFromStart = (float) ((startTick - (double) start) / ticksPerSample);
+    const float fadeInSamples = (float) ((double) fadeIn / ticksPerSample);
+    const float fadeOutSamples = (float) ((double) fadeOut / ticksPerSample);
     const int available = source->getNumSamples();
     const float* left = source->getReadPointer (0);
     const float* right = source->getReadPointer (1);
@@ -89,11 +91,19 @@ void AudioClipRender::addTo (juce::AudioBuffer<float>& target, const SongTime& t
     {
         float level = fromGain + gainStep * (float) i;
         level *= juce::jlimit (0.0f, 1.0f, (samplesToEnd - (float) i) / fadeSamples);
+        if (fadeInSamples > 1.0f)
+        {
+            level *= juce::jlimit (0.0f, 1.0f, (samplesFromStart + (float) i) / fadeInSamples);
+        }
+        if (fadeOutSamples > 1.0f)
+        {
+            level *= juce::jlimit (0.0f, 1.0f, (samplesToEnd - (float) i) / fadeOutSamples);
+        }
         if (offsetSeconds > 0.0)
         {
             level *= juce::jlimit (0.0f, 1.0f, (samplesFromStart + (float) i) / fadeSamples);
         }
-        if (fadeIn && (startTick > (double) start))
+        if (jumped && (startTick > (double) start))
         {
             level *= juce::jmin (1.0f, (float) (i - first) / juce::jmin (fadeSamples, (float) (last - first)));
         }
@@ -162,6 +172,8 @@ std::vector<AudioClipRender> compileAudioClips (const Project& project, const st
         render.idHash = clip.getId().hashCode64();
         render.start = clip.getStart();
         render.end = clip.getStart() + clip.getLength();
+        render.fadeIn = juce::jmin (clip.getFadeIn(), clip.getLength());
+        render.fadeOut = juce::jmin (clip.getFadeOut(), clip.getLength());
         render.startSeconds = time.secondsAt ((double) render.start);
         render.offsetSeconds = (double) clip.getOffset() * 60.0 / (project.getBpm() * kPpq);
         render.gain = juce::Decibels::decibelsToGain (clip.getGainDb());

@@ -2,6 +2,7 @@
 // Internal to Session A. Turns patterns and the playlist into flat, sorted event lists that the
 // audio thread can play without touching the model. Built on the message thread.
 
+#include "engine/NoteStretch.h"
 #include "model/Model.h"
 
 #include <map>
@@ -22,7 +23,7 @@ struct SeqEvent
     juce::uint8 key = 60;       // data byte 1 (key, controller number, pitch bend LSB)
     juce::uint8 velocity = 100; // data byte 2 (velocity, release velocity, controller value, pitch bend MSB)
     juce::int64 length = 0;     // note-ons only: ticks until the matching note-off (identifies the note across edits)
-    float speed = 1.0f;
+    NoteStretch stretch;
 
     bool isNoteOn() const noexcept { return (status & 0xf0) == 0x90; }
     bool isNoteOff() const noexcept { return (status & 0xf0) == 0x80; }
@@ -47,6 +48,7 @@ struct ChannelPlayInfo
 {
     int index = -1;
     int transpose = 0; // semitones (channel pitch)
+    bool playsRecordings = false;
 };
 using ChannelPlayMap = std::map<juce::String, ChannelPlayInfo>;
 

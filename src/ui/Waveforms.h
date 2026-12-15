@@ -15,7 +15,7 @@ public:
     ~Waveforms() override;
 
     bool isMissing (const juce::String& path);
-    void paint (juce::Graphics& g, const juce::String& path, juce::Rectangle<int> area, double startSeconds, double endSeconds);
+    void paint (juce::Graphics& g, const juce::String& path, juce::Rectangle<int> area, double startSeconds, double endSeconds, float zoom);
 
 private:
     struct Entry

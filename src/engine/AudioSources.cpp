@@ -124,7 +124,9 @@ void AudioSources::load (const Request& request)
     if (request.isStretched())
     {
         const juce::ScopedLock sl (lock);
-        if (wanted[request.owner] != key)
+        const bool isWanted = std::any_of (wanted.begin(), wanted.end(),
+                                           [&key] (const std::pair<const juce::String, juce::String>& item) { return item.second == key; });
+        if (!isWanted)
         {
             entries.erase (key);
             return;

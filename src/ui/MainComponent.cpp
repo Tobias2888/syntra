@@ -574,10 +574,12 @@ void MainComponent::setPreferences (const Preferences& newPreferences)
     context.followMode = preferences.followMode;
     context.scrolling = preferences.scrolling;
     context.matchesTempo = preferences.matchesTempo;
-    context.changeTempoMatching = [this] (bool matches)
+    context.stretching = preferences.stretching;
+    context.optionsChanged = [this]
     {
         Preferences changed = preferences;
-        changed.matchesTempo = matches;
+        changed.matchesTempo = context.matchesTempo;
+        changed.stretching = context.stretching;
         setPreferences (changed);
         juce::NullCheckedInvocation::invoke (onPreferencesChanged, changed);
     };
@@ -602,6 +604,7 @@ void MainComponent::showSettings()
     view->onChanged = [this] (Preferences changed)
     {
         changed.matchesTempo = preferences.matchesTempo;
+        changed.stretching = preferences.stretching;
         setPreferences (changed);
         juce::NullCheckedInvocation::invoke (onPreferencesChanged, changed);
     };

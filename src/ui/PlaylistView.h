@@ -1,6 +1,8 @@
 #pragma once
 
 #include "ui/Controls.h"
+#include "ui/Icons.h"
+#include "ui/PopupBox.h"
 
 namespace syntra
 {
@@ -36,6 +38,8 @@ private:
     juce::TextButton addPatternButton;
     juce::ComboBox snapBox;
     juce::TextButton stretchButton;
+    IconButton stretchArrow;
+    PopupBox stretchBox;
     std::unique_ptr<PlaylistCanvas> canvas;
     bool pickerKeys = false;
     bool pickerActive = true;

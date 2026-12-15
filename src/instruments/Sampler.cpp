@@ -86,6 +86,10 @@ Sampler::Sampler() : BuiltinProcessor (kTypeId, ProcessorKind::Instrument, defau
 bool Sampler::loadFile (const juce::File& file)
 {
     sampleFile = file;
+    if (publishedVariants.load() != nullptr)
+    {
+        publishVariants ({});
+    }
     juce::AudioFormatManager formats;
     formats.registerBasicFormats();
     const std::unique_ptr<juce::AudioFormatReader> reader (file.existsAsFile() ? formats.createReaderFor (file) : nullptr);
@@ -182,11 +186,26 @@ void Sampler::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& 
         return;
 
     const Settings settings = readSettings (*sample);
+    const Variants* variants = publishedVariants.load();
+    if (variants != variantsInUse.load (std::memory_order_relaxed))
+    {
+        variantsInUse.store (variants);
+        for (Voice& voice : voices)
+        {
+            if (voice.stage != Stage::Off)
+            {
+                chooseAudio (voice, *sample, settings);
+            }
+        }
+    }
     const auto render = [&] (int start, int end)
     {
         for (Voice& voice : voices)
         {
-            renderVoice (voice, *sample, settings, buffer, start, end - start);
+            if (voice.stage != Stage::Off)
+            {
+                renderVoice (voice, scaleSettings (settings, voice), buffer, start, end - start);
+            }
         }
     };
 
@@ -223,6 +242,16 @@ void Sampler::handleMidi (const juce::MidiMessage& message, const Sample& sample
     if (juce::isPositiveAndBelow (speedPart, static_cast<int> (speedParts.size())))
     {
         speedParts[static_cast<size_t> (speedPart)] = message.getControllerValue();
+        return;
+    }
+    if (message.isControllerOfType (kNoteStretchModeController))
+    {
+        stretchMode = message.getControllerValue();
+        return;
+    }
+    if (message.isControllerOfType (kNoteStretchPitchController))
+    {
+        stretchPitch = message.getControllerValue() - 64;
         return;
     }
     if (message.isControllerOfType (kNoteContinuesController))
@@ -296,7 +325,8 @@ void Sampler::startVoice (int key, int channel, float velocity, const Sample& sa
     target->bend = channelBend[static_cast<size_t> (channel)];
     target->pan = channelPan[static_cast<size_t> (channel)];
     target->position = settings.reverse ? settings.end - 1.0 : settings.start;
-    target->increment = getIncrement (key, sample, settings) * takeSpeed();
+    takeStretch (*target);
+    chooseAudio (*target, sample, settings);
     target->velocity = velocity;
     target->age = ++voiceCounter;
 
@@ -304,34 +334,139 @@ void Sampler::startVoice (int key, int channel, float velocity, const Sample& sa
     const int elapsedMs = parts[0] + (parts[1] << 7) + (parts[2] << 14);
     if (elapsedMs > 0)
     {
-        skipAhead (*target, elapsedMs * 0.001, settings);
+        skipAhead (*target, elapsedMs * 0.001, scaleSettings (settings, *target));
     }
 }
 
-double Sampler::takeSpeed() noexcept
+void Sampler::takeStretch (Voice& voice) noexcept
 {
     const std::array<int, 3> parts = std::exchange (speedParts, {});
-    const int value = parts[0] + (parts[1] << 7) + (parts[2] << 14);
-    return value > 0 ? std::exp2 (value / kNoteSpeedSteps - 4.0) : 1.0;
+    voice.speedCode = parts[0] + (parts[1] << 7) + (parts[2] << 14);
+    voice.mode = std::exchange (stretchMode, 0);
+    voice.stretchPitch = std::exchange (stretchPitch, 0);
 }
 
-double Sampler::getIncrement (int key, const Sample& sample, const Settings& settings) const noexcept
+void Sampler::chooseAudio (Voice& voice, const Sample& sample, const Settings& settings) const noexcept
 {
-    const float semitones = static_cast<float> (key - kRootKey) + parameterValue (pitchIndex);
-    const double increment = std::exp2 (static_cast<double> (semitones) / 12.0) * sample.sampleRate / sampleRate;
-    return settings.reverse ? -increment : increment;
+    const double speed = NoteStretch::getSpeedFromCode (voice.speedCode);
+    const double oldScale = voice.scale;
+    double semitones = static_cast<double> (static_cast<float> (voice.key - kRootKey) + parameterValue (pitchIndex));
+    double increment = speed * sample.sampleRate / sampleRate;
+    voice.audio = &sample.audio;
+    voice.scale = 1.0;
+
+    const Variants* variants = variantsInUse.load (std::memory_order_relaxed);
+    const Variant* match = nullptr;
+    for (size_t i = 0; voice.mode > 0 && variants != nullptr && i < variants->size() && match == nullptr; ++i)
+    {
+        const Variant& variant = (*variants)[i];
+        const bool fits =
+            variant.speedCode == voice.speedCode && variant.stretch.mode == voice.mode && variant.stretch.pitch == voice.stretchPitch;
+        match = fits ? &variant : nullptr;
+    }
+    if (match != nullptr)
+    {
+        voice.audio = match->audio.get();
+        voice.scale = match->sampleRate / sample.sampleRate / speed;
+        increment = match->sampleRate / sampleRate;
+    }
+    else
+    {
+        semitones += voice.mode > 0 ? voice.stretchPitch : 0;
+    }
+
+    voice.increment = increment * std::exp2 (semitones / 12.0) * (settings.reverse ? -1.0 : 1.0);
+    voice.position *= voice.scale / oldScale;
+}
+
+Sampler::Settings Sampler::scaleSettings (const Settings& settings, const Voice& voice) noexcept
+{
+    Settings scaled = settings;
+    scaled.start = settings.start * voice.scale;
+    scaled.end = juce::jmin (settings.end * voice.scale, static_cast<double> (voice.audio->getNumSamples()));
+    return scaled;
+}
+
+void Sampler::prepareNoteStretches (const std::vector<NoteStretch>& stretches, double rate, bool waitUntilReady)
+{
+    const Variants* current = publishedVariants.load();
+    if (stretches.empty() && (current == nullptr || current->empty()))
+        return;
+    if (sources == nullptr)
+    {
+        sources = std::make_unique<juce::SharedResourcePointer<AudioSources>>();
+    }
+
+    Variants next;
+    bool hasChanged = false;
+    const auto isIn = [] (const Variants& variants, const Variant& wanted, bool onlyRequested)
+    {
+        return std::any_of (
+            variants.begin(), variants.end(), [&wanted, onlyRequested] (const Variant& item)
+            { return item.audio == wanted.audio && item.stretch == wanted.stretch && (item.isRequested || !onlyRequested); });
+    };
+    for (size_t i = 0; published.load() != nullptr && i < stretches.size(); ++i)
+    {
+        AudioSources::Request request;
+        request.file = sampleFile;
+        request.sampleRate = rate;
+        request.speed = static_cast<double> (stretches[i].speed);
+        request.pitch = stretches[i].pitch;
+        request.algorithm = stretches[i].getAlgorithm();
+        request.owner = juce::String::toHexString (reinterpret_cast<juce::pointer_sized_int> (this)) + "#" + juce::String (i);
+        const std::shared_ptr<const AudioSource> audio = (*sources)->get (request, waitUntilReady);
+        if (audio == nullptr)
+            continue;
+
+        next.push_back ({stretches[i], stretches[i].getSpeedCode(), audio, rate, true});
+        hasChanged = hasChanged || current == nullptr || !isIn (*current, next.back(), true);
+    }
+    for (size_t i = 0; current != nullptr && i < current->size(); ++i)
+    {
+        Variant old = (*current)[i];
+        if (isIn (next, old, false))
+            continue;
+
+        hasChanged = true;
+        if (std::exchange (old.isRequested, false))
+        {
+            next.push_back (std::move (old));
+        }
+    }
+    if (hasChanged)
+    {
+        publishVariants (std::move (next));
+    }
+}
+
+void Sampler::publishVariants (Variants variants)
+{
+    const Variants* current = publishedVariants.load();
+    if (variantsInUse.load() == current)
+    {
+        variantSets.erase (std::remove_if (variantSets.begin(), variantSets.end(),
+                                           [current] (const std::unique_ptr<const Variants>& old) { return old.get() != current; }),
+                           variantSets.end());
+    }
+
+    variantSets.push_back (std::make_unique<const Variants> (std::move (variants)));
+    publishedVariants.store (variantSets.back().get());
 }
 
 void Sampler::continueVoice (int key, int channel, const Sample& sample, const Settings& settings) noexcept
 {
     const int oldKey = std::exchange (continuedKey, -1);
-    const double speed = takeSpeed();
+    Voice changed;
+    takeStretch (changed);
     for (Voice& voice : voices)
     {
         if (voice.stage != Stage::Off && voice.held && voice.key == oldKey && voice.channel == channel)
         {
             voice.key = key;
-            voice.increment = getIncrement (key, sample, settings) * speed;
+            voice.speedCode = changed.speedCode;
+            voice.mode = changed.mode;
+            voice.stretchPitch = changed.stretchPitch;
+            chooseAudio (voice, sample, settings);
         }
     }
 }
@@ -415,10 +550,10 @@ float Sampler::advanceEnvelope (Voice& voice, const Settings& settings) const no
     return 0.0f;
 }
 
-void Sampler::renderVoice (Voice& voice, const Sample& sample, const Settings& settings, juce::AudioBuffer<float>& buffer, int start,
-                           int numSamples) noexcept
+void Sampler::renderVoice (Voice& voice, const Settings& settings, juce::AudioBuffer<float>& buffer, int start, int numSamples) noexcept
 {
-    const int length = sample.audio.getNumSamples();
+    const juce::AudioBuffer<float>& audio = *voice.audio;
+    const int length = audio.getNumSamples();
     const double region = settings.end - settings.start;
     for (int i = 0; i < numSamples && voice.stage != Stage::Off; ++i)
     {
@@ -438,9 +573,9 @@ void Sampler::renderVoice (Voice& voice, const Sample& sample, const Settings& s
         const float gain = advanceEnvelope (voice, settings) * voice.velocity * settings.gain * voice.fade;
         for (int channel = 0; channel < buffer.getNumChannels(); ++channel)
         {
-            const int source = juce::jmin (channel, sample.audio.getNumChannels() - 1);
+            const int source = juce::jmin (channel, audio.getNumChannels() - 1);
             const float side = channel == 0 ? -voice.pan : voice.pan;
-            const float value = interpolate (sample.audio.getReadPointer (source), length, voice.position);
+            const float value = interpolate (audio.getReadPointer (source), length, voice.position);
             buffer.addSample (channel, start + i, value * gain * juce::jmin (1.0f, 1.0f + side));
         }
         voice.position += voice.increment * voice.bend;

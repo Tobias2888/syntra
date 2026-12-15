@@ -11,6 +11,8 @@
 #include "ui/NoteThumbnail.h"
 #include "ui/ObjectActions.h"
 #include "ui/PanGesture.h"
+#include "ui/PopupBox.h"
+#include "ui/StretchSettings.h"
 #include "ui/TimeGrid.h"
 #include "ui/Waveforms.h"
 
@@ -28,6 +30,13 @@ namespace
     constexpr float kClipHeaderHeight = 14.0f;
     constexpr float kResizeEdge = 7.0f;
     constexpr float kClipMenuWidth = 14.0f;
+    constexpr float kHandleSize = 9.0f;
+    constexpr float kHandleInset = 14.0f;
+    constexpr float kNarrowestHandleClip = 64.0f;
+    constexpr float kMuteWidth = 26.0f;
+    constexpr float kDecibelsPerPixel = 0.2f;
+    constexpr float kQuietestClip = -48.0f;
+    constexpr float kLoudestClip = 12.0f;
     constexpr float kNarrowestMenuClip = 36.0f;
     constexpr juce::int64 kShortestClip = 60;
     constexpr juce::int64 kFineNudge = 10;
@@ -289,6 +298,7 @@ private:
 
 class PlaylistCanvas final : public juce::Component,
                              public juce::DragAndDropTarget,
+                             public juce::FileDragAndDropTarget,
                              public juce::TooltipClient,
                              private juce::ScrollBar::Listener
 {
@@ -314,6 +324,7 @@ public:
             addAndMakeVisible (*bar);
         }
         addChildComponent (playhead);
+        addChildComponent (trackName);
     }
 
     std::function<void()> onPress;
@@ -324,6 +335,29 @@ public:
     }
 
     bool hasSelection() const { return !selection.empty(); }
+    bool renameSelectedTrack()
+    {
+        const int index = keyCursor.has_value() && keyCursor->tick < 0 && selection.empty() ? keyCursor->track : selectedTrack;
+        const Track track = findTrack (index);
+        if (!track.isValid())
+            return false;
+
+        const juce::Range<float> range = getTrackRange (index);
+        const juce::Rectangle<int> area (6, juce::roundToInt (range.getStart() + range.getLength() * 0.5f) - 11, kTrackHeaderWidth - 34,
+                                         22);
+        trackName.open (area, track.getName(), [this, track] (const juce::String& name)
+                        { Track (track).setName (name, context.beginEdit (TRANS ("Rename track"))); });
+        return true;
+    }
+
+    void deselectTrack()
+    {
+        if (std::exchange (selectedTrack, -1) >= 0)
+        {
+            repaint();
+        }
+    }
+
     void setStretching (bool shouldStretch) { stretching = shouldStretch; }
 
     void setSnap (juce::int64 ticks)
@@ -406,6 +440,16 @@ public:
         }
 
         const Clip clip = findClipAt (event.position);
+        if (std::exchange (hovered, clip) != clip)
+        {
+            repaint();
+        }
+        const std::optional<Drag> handle = findHandle (clip, event.position);
+        if (handle.has_value())
+        {
+            setMouseCursor (handle == Drag::Gain ? juce::MouseCursor::UpDownResizeCursor : juce::MouseCursor::LeftRightResizeCursor);
+            return;
+        }
         if (clip.isValid() && getClipMenuArea (clip).contains (event.position))
         {
             setMouseCursor (juce::MouseCursor::PointingHandCursor);
@@ -422,10 +466,19 @@ public:
         setMouseCursor (grabbable ? getOpenHandCursor() : juce::MouseCursor (juce::MouseCursor::NormalCursor));
     }
 
+    void mouseExit (const juce::MouseEvent&) override
+    {
+        if (drag == Drag::None && std::exchange (hovered, Clip()).isValid())
+        {
+            repaint();
+        }
+    }
+
     void mouseDown (const juce::MouseEvent& event) override
     {
         juce::NullCheckedInvocation::invoke (onPress);
         drag = Drag::None;
+        deselectTrack();
         dragged = {};
         if (event.mods.isMiddleButtonDown())
             return;
@@ -447,10 +500,16 @@ public:
             return;
         if (event.x < kTrackHeaderWidth)
         {
-            toggleTrackMute (track, event.mods.isCommandDown());
+            pressTrackHeader (track, event);
             return;
         }
         const Clip pressed = findClipAt (event.position);
+        const std::optional<Drag> handle = findHandle (pressed, event.position);
+        if (handle.has_value())
+        {
+            pressHandle (pressed, *handle, event);
+            return;
+        }
         if (pressed.isValid() && !event.mods.isCommandDown() && getClipMenuArea (pressed).contains (event.position))
         {
             showClipMenu (pressed);
@@ -519,6 +578,11 @@ public:
             return;
 
         juce::UndoManager* undo = context.continueEdit();
+        if (drag == Drag::FadeIn || drag == Drag::FadeOut || drag == Drag::Gain)
+        {
+            dragHandle (tick, position, undo);
+            return;
+        }
         if (drag == Drag::ResizeLeft)
         {
             const juce::int64 start = juce::jmax (static_cast<juce::int64> (0), free ? tick : grid.snapNearest (tick));
@@ -600,10 +664,44 @@ public:
         addAssetClip (context, *asset, track, getDropTick (details), context.beginEdit (TRANS ("Place clip")));
     }
 
+    bool isInterestedInFileDrag (const juce::StringArray& files) override { return !findSoundFiles (files).empty(); }
+    void fileDragMove (const juce::StringArray& files, int x, int y) override { itemDragMove (describeFile (files, {x, y})); }
+    void fileDragExit (const juce::StringArray& files) override { itemDragExit (describeFile (files, {})); }
+
+    void filesDropped (const juce::StringArray& files, int x, int y) override
+    {
+        const SourceDetails details = describeFile (files, {x, y});
+        const int track = getTrackAt (static_cast<float> (y));
+        itemDragExit (details);
+        if (track < 0 || !getClipArea().contains (x, y))
+            return;
+
+        juce::UndoManager* undo = context.beginEdit (TRANS ("Place clip"));
+        const int numTracks = static_cast<int> (context.project.getTracks().size());
+        const std::vector<Asset> sounds = findSoundFiles (files);
+        for (int i = 0; i < static_cast<int> (sounds.size()) && track + i < numTracks; ++i)
+        {
+            addAssetClip (context, sounds[static_cast<size_t> (i)], track + i, getDropTick (details), undo);
+        }
+    }
+
+    SourceDetails describeFile (const juce::StringArray& files, juce::Point<int> position)
+    {
+        const std::vector<Asset> sounds = findSoundFiles (files);
+        return {sounds.empty() ? juce::var() : sounds.front().toDescription(), this, position};
+    }
+
     void mouseDoubleClick (const juce::MouseEvent& event) override
     {
+        if (event.x < kTrackHeaderWidth && event.y >= kRulerHeight && !isOverMute (event.position))
+        {
+            selectedTrack = getTrackAt (event.position.y);
+            renameSelectedTrack();
+            return;
+        }
+
         const Clip clip = findClipAt (event.position);
-        if (clip.isValid() && getClipMenuArea (clip).contains (event.position))
+        if (clip.isValid() && (getClipMenuArea (clip).contains (event.position) || findHandle (clip, event.position).has_value()))
             return;
         if (clip.isValid() && clip.getKind() == "audio")
         {
@@ -894,6 +992,9 @@ private:
         int track;
         juce::int64 offset = 0;
         double speed = 1.0;
+        juce::int64 fadeIn = 0;
+        juce::int64 fadeOut = 0;
+        float gain = 0.0f;
     };
 
     enum class Drag
@@ -905,7 +1006,10 @@ private:
         Marquee,
         Move,
         Resize,
-        ResizeLeft
+        ResizeLeft,
+        FadeIn,
+        FadeOut,
+        Gain
     };
 
     juce::Rectangle<int> getContentArea() const
@@ -984,6 +1088,219 @@ private:
         return bounds.withHeight (kClipHeaderHeight).withWidth (kClipMenuWidth).translated (3.0f, 0.0f);
     }
 
+    static bool isOverMute (juce::Point<float> position)
+    {
+        return position.x > static_cast<float> (kTrackHeaderWidth) - kMuteWidth && position.x < static_cast<float> (kTrackHeaderWidth);
+    }
+
+    Track findTrack (int index) const
+    {
+        for (const Track& track : context.project.getTracks())
+        {
+            if (track.getIndex() == index)
+                return track;
+        }
+
+        return {};
+    }
+
+    void pressTrackHeader (int index, const juce::MouseEvent& event)
+    {
+        if (isOverMute (event.position) && !event.mods.isRightButtonDown())
+        {
+            toggleTrackMute (index, event.mods.isCommandDown());
+            return;
+        }
+
+        selection.clear();
+        hideKeyCursor();
+        selectedTrack = index;
+        if (event.mods.isRightButtonDown())
+        {
+            showTrackMenu (index);
+        }
+    }
+
+    void showTrackMenu (int index)
+    {
+        const juce::Component::SafePointer<PlaylistCanvas> safe (this);
+        const auto addItem =
+            [safe, index] (juce::PopupMenu& menu, const juce::String& text, bool ticked, std::function<void (PlaylistCanvas&, int)> action)
+        {
+            menu.addItem (text, true, ticked,
+                          [safe, index, action]
+                          {
+                              if (safe != nullptr)
+                              {
+                                  action (*safe, index);
+                              }
+                          });
+        };
+
+        juce::PopupMenu menu;
+        addItem (menu, TRANS ("Rename") + " (F2)", false,
+                 [] (PlaylistCanvas& canvas, int track)
+                 {
+                     canvas.selectedTrack = track;
+                     canvas.renameSelectedTrack();
+                 });
+        menu.addSubMenu (TRANS ("Colour"), createColourMenu ({kPatternColours.begin(), kPatternColours.end()},
+                                                             [safe, index] (juce::Colour colour)
+                                                             {
+                                                                 Track track = safe != nullptr ? safe->findTrack (index) : Track();
+                                                                 if (track.isValid())
+                                                                 {
+                                                                     track.setColour (colour,
+                                                                                      safe->context.beginEdit (TRANS ("Change colour")));
+                                                                 }
+                                                             }));
+        menu.addSeparator();
+        addItem (menu, TRANS ("Mute"), isTrackMuted (index),
+                 [] (PlaylistCanvas& canvas, int track) { canvas.toggleTrackMute (track, false); });
+        addItem (menu, TRANS ("Solo"), false, [] (PlaylistCanvas& canvas, int track) { canvas.toggleTrackMute (track, true); });
+        menu.showMenuAsync (juce::PopupMenu::Options().withMousePosition());
+    }
+
+    juce::Rectangle<float> getHandleArea (const Clip& clip, Drag handle) const
+    {
+        const juce::Rectangle<float> bounds = getClipBounds (clip).reduced (0.5f, 1.0f);
+        if (clip.getKind() != "audio" || bounds.getWidth() < kNarrowestHandleClip)
+            return {};
+
+        const float top = bounds.getY() + kClipHeaderHeight + kHandleSize * 0.5f + 2.0f;
+        const juce::Range<float> inside (bounds.getX() + kHandleInset, bounds.getRight() - kHandleInset);
+        const float fadeIn = inside.clipValue (bounds.getX() + grid.lengthToWidth (clip.getFadeIn()));
+        const float fadeOut = inside.clipValue (bounds.getRight() - grid.lengthToWidth (clip.getFadeOut()));
+        const juce::Rectangle<float> shape (kHandleSize, kHandleSize);
+        if (handle == Drag::FadeIn)
+            return shape.withCentre ({fadeIn, top});
+        if (handle == Drag::FadeOut)
+            return shape.withCentre ({fadeOut, top});
+
+        return juce::Rectangle<float> (22.0f, 6.0f).withCentre ({bounds.getCentreX(), bounds.getBottom() - 5.0f});
+    }
+
+    std::optional<Drag> findHandle (const Clip& clip, juce::Point<float> position) const
+    {
+        for (const Drag handle : {Drag::Gain, Drag::FadeOut, Drag::FadeIn})
+        {
+            const juce::Rectangle<float> area = clip.isValid() ? getHandleArea (clip, handle) : juce::Rectangle<float>();
+            if (!area.isEmpty() && area.expanded (2.0f).contains (position))
+                return handle;
+        }
+
+        return std::nullopt;
+    }
+
+    void pressHandle (const Clip& clip, Drag handle, const juce::MouseEvent& event)
+    {
+        dragged = clip;
+        juce::UndoManager* undo = context.beginEdit (handle == Drag::Gain ? TRANS ("Clip volume") : TRANS ("Fade"));
+        if (event.mods.isRightButtonDown())
+        {
+            setHandleValue (handle, 0.0, undo);
+            return;
+        }
+
+        grabSelection();
+        clickedInSelection = false;
+        drag = handle;
+        lastHandleY = event.position.y;
+        handleGain = grabbed.gain;
+        grabOffset = grid.xToTick (event.position.x - static_cast<float> (kTrackHeaderWidth));
+        showHandleTip (event.position);
+    }
+
+    void setHandleValue (Drag handle, double value, juce::UndoManager* undo)
+    {
+        if (handle == Drag::Gain)
+        {
+            dragged.setGainDb (static_cast<float> (value), undo);
+        }
+        else if (handle == Drag::FadeIn)
+        {
+            dragged.setFadeIn (std::llround (value), undo);
+        }
+        else
+        {
+            dragged.setFadeOut (std::llround (value), undo);
+        }
+    }
+
+    void dragHandle (juce::int64 tick, juce::Point<float> position, juce::UndoManager* undo)
+    {
+        if (drag == Drag::Gain)
+        {
+            const juce::ModifierKeys mods = juce::ModifierKeys::currentModifiers;
+            handleGain += (lastHandleY - position.y) * kDecibelsPerPixel * (mods.isShiftDown() ? 0.1f : 1.0f);
+            handleGain = juce::jlimit (kQuietestClip, kLoudestClip, handleGain);
+            lastHandleY = position.y;
+            setHandleValue (drag, static_cast<double> (mods.isCommandDown() ? std::round (handleGain) : handleGain), undo);
+        }
+        else
+        {
+            const bool isIn = drag == Drag::FadeIn;
+            const juce::int64 moved = isIn ? tick - grabOffset : grabOffset - tick;
+            const juce::int64 longest =
+                juce::jmax (static_cast<juce::int64> (0), grabbed.length - (isIn ? grabbed.fadeOut : grabbed.fadeIn));
+            const juce::int64 fade =
+                juce::jlimit (static_cast<juce::int64> (0), longest, (isIn ? grabbed.fadeIn : grabbed.fadeOut) + moved);
+            setHandleValue (drag, static_cast<double> (fade), undo);
+        }
+        showHandleTip (position);
+    }
+
+    void showHandleTip (juce::Point<float> position)
+    {
+        const float gain = dragged.getGainDb();
+        const juce::String text =
+            drag == Drag::Gain ? TRANS ("Volume") + "  " + (gain > 0.04f ? "+" : "") + juce::String (gain, 1) + " dB"
+                               : (drag == Drag::FadeIn ? TRANS ("Fade in") + "   " + formatLength (dragged.getFadeIn(), grid.beatTicks)
+                                                       : TRANS ("Fade out") + "   " + formatLength (dragged.getFadeOut(), grid.beatTicks));
+        showTip (position, text);
+    }
+
+    void paintFades (juce::Graphics& g, const Clip& clip, juce::Rectangle<float> body, juce::Colour colour) const
+    {
+        const float fadeIn = grid.lengthToWidth (clip.getFadeIn());
+        const float fadeOut = grid.lengthToWidth (clip.getFadeOut());
+        for (const bool isIn : {true, false})
+        {
+            const float width = isIn ? fadeIn : fadeOut;
+            if (width < 1.0f)
+                continue;
+
+            const float outside = isIn ? body.getX() : body.getRight();
+            const float inside = isIn ? outside + width : outside - width;
+            juce::Path shade;
+            shade.addTriangle (outside, body.getY(), inside, body.getY(), outside, body.getBottom());
+            g.setColour (findColour (themeCanvas).withAlpha (0.6f));
+            g.fillPath (shade);
+            g.setColour (colour);
+            g.drawLine (outside, body.getBottom(), inside, body.getY(), 1.4f);
+        }
+    }
+
+    void paintHandles (juce::Graphics& g, const Clip& clip) const
+    {
+        const bool isDragging = drag == Drag::FadeIn || drag == Drag::FadeOut || drag == Drag::Gain;
+        if (isDragging ? clip != dragged : clip != hovered || drag != Drag::None)
+            return;
+
+        for (const Drag handle : {Drag::FadeIn, Drag::FadeOut, Drag::Gain})
+        {
+            const juce::Rectangle<float> area = getHandleArea (clip, handle);
+            if (area.isEmpty())
+                return;
+
+            const float corner = area.getHeight() * 0.5f;
+            g.setColour (findColour (themeText));
+            g.fillRoundedRectangle (area, corner);
+            g.setColour (findColour (themeCanvas));
+            g.drawRoundedRectangle (area, corner, 1.2f);
+        }
+    }
+
     juce::int64 getDropTick (const SourceDetails& details) const
     {
         return grid.snapDown (grid.xToTick (static_cast<float> (details.localPosition.x - kTrackHeaderWidth)));
@@ -995,14 +1312,8 @@ private:
         const bool isPattern = asset.has_value() && asset->kind == Asset::Kind::Pattern;
         const Pattern pattern = isPattern ? context.project.findPattern (asset->value) : Pattern();
         if (asset.has_value() && asset->kind == Asset::Kind::Sound)
-        {
-            if (dropSound != asset->value)
-            {
-                dropSound = asset->value;
-                dropSoundLength = getSoundLength (context, juce::File (dropSound));
-            }
-            return std::llround (static_cast<double> (dropSoundLength) / getMatchingSpeed (context, juce::File (dropSound)));
-        }
+            return getSoundLength (context, juce::File (asset->value));
+
         return pattern.isValid() ? pattern.getLengthTicks() : grid.barTicks;
     }
 
@@ -1189,7 +1500,15 @@ private:
 
     static Original getOriginal (const Clip& clip)
     {
-        return {clip, clip.getStart(), clip.getLength(), clip.getTrack(), clip.getOffset(), clip.getSpeed()};
+        return {clip,
+                clip.getStart(),
+                clip.getLength(),
+                clip.getTrack(),
+                clip.getOffset(),
+                clip.getSpeed(),
+                clip.getFadeIn(),
+                clip.getFadeOut(),
+                clip.getGainDb()};
     }
 
     static bool canStretch (const Clip& clip) { return clip.getKind() != "automation"; }
@@ -1220,38 +1539,27 @@ private:
         const juce::int64 end = original.start + original.length;
         if (drag == Drag::ResizeLeft && newLength > end)
             return;
-        if (original.clip.getKind() == "audio" && original.clip.getStretchMode() == "none")
+        const juce::String mode = isPatternClip (original.clip) ? context.stretching.patterns : context.stretching.sounds;
+        if (original.clip.getStretchMode() != mode)
         {
-            setClipStretchMode (original.clip, "resample", undo);
+            setClipStretchMode (original.clip, mode, undo);
         }
 
         original.clip.setSpeed (limited, undo);
         original.clip.setLength (newLength, undo);
         original.clip.setOffset (std::llround (static_cast<double> (original.offset) * factor), undo);
+        original.clip.setFadeIn (std::llround (static_cast<double> (original.fadeIn) * factor), undo);
+        original.clip.setFadeOut (std::llround (static_cast<double> (original.fadeOut) * factor), undo);
         original.clip.setStart (drag == Drag::ResizeLeft ? end - newLength : original.start, undo);
     }
 
     void showProperties (const Clip& clip)
     {
-        juce::Component* parent = this;
-        while (parent->getParentComponent() != nullptr && dynamic_cast<juce::TopLevelWindow*> (parent->getParentComponent()) == nullptr)
-        {
-            parent = parent->getParentComponent();
-        }
-
-        propertiesBox.reset();
-        properties = std::make_unique<ClipProperties> (context, clip);
+        std::unique_ptr<ClipProperties> window = std::make_unique<ClipProperties> (context, clip);
+        window->onClipRemoved = [this] { propertiesBox.dismiss(); };
         const juce::Rectangle<int> shown = getClipBounds (clip).toNearestInt().getIntersection (getClipArea());
         const juce::Rectangle<int> header = shown.withHeight (juce::jmin (shown.getHeight(), juce::roundToInt (kClipHeaderHeight)));
-        propertiesBox = std::make_unique<juce::CallOutBox> (*properties, parent->getLocalArea (this, header), parent);
-        properties->onClipRemoved = [box = juce::Component::SafePointer<juce::CallOutBox> (propertiesBox.get())]
-        {
-            if (box != nullptr)
-            {
-                box->dismiss();
-            }
-        };
-        propertiesBox->enterModalState (true);
+        propertiesBox.show (*this, header, std::move (window));
     }
 
     void showClipMenu (const Clip& clip)
@@ -1271,19 +1579,21 @@ private:
         };
 
         juce::PopupMenu menu;
-        if (clip.getKind() == "audio")
+        if (canStretch (clip))
         {
             addItem (menu, TRANS ("Clip properties") + "...", true, false,
                      [] (PlaylistCanvas& canvas, Clip c) { canvas.showProperties (c); });
             juce::PopupMenu modes;
-            for (const StretchMode& mode : getStretchModes())
+            for (const StretchMode& mode : getStretchModes (isPatternClip (clip)))
             {
                 addItem (modes, TRANS (mode.name), true, getShownStretchMode (clip) == mode.id,
                          [id = mode.id] (PlaylistCanvas& canvas, Clip c)
                          { setClipStretchMode (c, id, canvas.context.beginEdit (TRANS ("Stretch mode"))); });
             }
             menu.addSubMenu (TRANS ("Stretch mode"), modes);
-
+        }
+        if (clip.getKind() == "audio")
+        {
             juce::PopupMenu tempos;
             addTempoItems (tempos, context, clip, getSoundSeconds (juce::File (context.project.findAudioFile (clip.getRefId()).getPath())));
             menu.addSubMenu (TRANS ("Fit to tempo"), tempos);
@@ -1468,6 +1778,13 @@ private:
             g.fillRect (row.withTrimmedBottom (1.0f));
             g.setColour (track.getColourValue());
             g.fillRect (row.withWidth (3.0f).withTrimmedBottom (1.0f));
+            if (track.getIndex() == selectedTrack)
+            {
+                g.setColour (findColour (themeAccent).withAlpha (0.16f));
+                g.fillRect (row.withTrimmedBottom (1.0f));
+                g.setColour (findColour (themeAccent));
+                g.drawRect (row.withTrimmedBottom (1.0f), 1.4f);
+            }
             g.setColour (findColour (track.isMuted() ? themeTextDim : themeText));
             g.setFont (juce::FontOptions (12.0f));
             g.drawText (track.getName(), row.reduced (10.0f, 0.0f).withTrimmedRight (14.0f), juce::Justification::centredLeft);
@@ -1539,13 +1856,18 @@ private:
             const double secondsPerTick =
                 60.0 / (context.project.getBpm() * kPpq) * (clip.getStretchMode() == "none" ? 1.0 : clip.getSpeed());
             const double from = static_cast<double> (clip.getOffset()) * secondsPerTick;
+            const float zoom = juce::Decibels::decibelsToGain (clip.getGainDb());
             g.setColour (colour.brighter (0.35f).withMultipliedAlpha (alpha));
-            waveforms.paint (g, sound.getPath(), body.toNearestInt(), from, from + static_cast<double> (clip.getLength()) * secondsPerTick);
+            waveforms.paint (g, sound.getPath(), body.toNearestInt(), from, from + static_cast<double> (clip.getLength()) * secondsPerTick,
+                             zoom);
+            paintFades (g, clip, body, colour.brighter (0.6f).withMultipliedAlpha (alpha));
         }
         else if (automation.isValid())
         {
             paintAutomation (g, automation, body, colour.withMultipliedAlpha (alpha));
         }
+
+        paintHandles (g, clip);
 
         const bool selected = isSelected (clip);
         g.setColour (selected ? findColour (themeText) : colour.darker (0.5f));
@@ -1622,11 +1944,13 @@ private:
     bool clickedInSelection = false;
     bool stretching = false;
     bool stretchesClips = false;
-    mutable juce::String dropSound;
-    mutable juce::int64 dropSoundLength = 0;
     mutable Waveforms waveforms{[this] { repaint(); }};
-    std::unique_ptr<ClipProperties> properties;
-    std::unique_ptr<juce::CallOutBox> propertiesBox;
+    Clip hovered;
+    int selectedTrack = -1;
+    float lastHandleY = 0.0f;
+    float handleGain = 0.0f;
+    NameEditor trackName;
+    PopupBox propertiesBox;
     juce::int64 grabOffset = 0;
     juce::String tipText;
     juce::Point<float> tipPosition;
@@ -1639,6 +1963,7 @@ PlaylistView::PlaylistView (UiContext& c)
     : ModelView (c)
     , picker (std::make_unique<PatternPicker> (c))
     , addPatternButton ("+  " + TRANS ("Pattern"))
+    , stretchArrow (Icon::Expand, TRANS ("Choose how sounds and patterns are stretched"))
     , canvas (std::make_unique<PlaylistCanvas> (c))
 {
     const juce::StringArray snapNames{TRANS ("Bar"), TRANS ("Beat"), "1/16"};
@@ -1657,6 +1982,8 @@ PlaylistView::PlaylistView (UiContext& c)
                               " (Shift+M)");
     stretchButton.setWantsKeyboardFocus (false);
     stretchButton.onClick = [this] { toggleStretch(); };
+    stretchArrow.onClick = [this]
+    { stretchBox.show (stretchArrow, stretchArrow.getLocalBounds(), std::make_unique<StretchSettings> (context)); };
     addPatternButton.setWantsKeyboardFocus (false);
     addPatternButton.onClick = [this]
     {
@@ -1671,11 +1998,15 @@ PlaylistView::PlaylistView (UiContext& c)
     pickerViewport.setViewedComponent (picker.get(), false);
     pickerViewport.setScrollBarsShown (true, false);
     pickerViewport.setWantsKeyboardFocus (false);
-    picker->onPress = [this] { pickerActive = true; };
+    picker->onPress = [this]
+    {
+        pickerActive = true;
+        canvas->deselectTrack();
+    };
     picker->isOverTimeline = [this] (juce::Point<int> position) { return canvas->getScreenBounds().contains (position); };
     canvas->onPress = [this] { pickerActive = false; };
     for (juce::Component* child :
-         std::initializer_list<juce::Component*>{&pickerViewport, &addPatternButton, &snapBox, &stretchButton, canvas.get()})
+         std::initializer_list<juce::Component*>{&pickerViewport, &addPatternButton, &snapBox, &stretchButton, &stretchArrow, canvas.get()})
     {
         addAndMakeVisible (child);
     }
@@ -1686,6 +2017,9 @@ PlaylistView::~PlaylistView() = default;
 
 void PlaylistView::renameSelectedPattern()
 {
+    if (canvas->renameSelectedTrack())
+        return;
+
     const juce::Rectangle<int> row = picker->renameSelected();
     scrollIntoView (pickerViewport, row);
 }
@@ -1816,6 +2150,8 @@ void PlaylistView::resized()
     juce::Rectangle<int> tools = header.reduced (8, 6);
     snapBox.setBounds (tools.removeFromRight (74));
     tools.removeFromRight (56);
+    stretchArrow.setBounds (tools.removeFromRight (20));
+    tools.removeFromRight (1);
     stretchButton.setBounds (tools.removeFromRight (74));
     pickerViewport.setBounds (area.removeFromLeft (kPickerWidth));
     picker->setSize (pickerViewport.getMaximumVisibleWidth(), picker->getHeight());

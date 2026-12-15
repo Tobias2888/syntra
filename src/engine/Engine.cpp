@@ -458,7 +458,7 @@ std::unique_ptr<RenderSnapshot> Engine::buildSnapshot()
                            kInternalBlockSize);
         r.midi.ensureSize (4096);
 
-        playMap[ch.getId()] = {(int) snap->channels.size(), juce::roundToInt (ch.getPitch())};
+        playMap[ch.getId()] = {(int) snap->channels.size(), juce::roundToInt (ch.getPitch()), r.startsInsideNotes};
         snap->channels.push_back (std::move (r));
     }
 
@@ -466,7 +466,61 @@ std::unique_ptr<RenderSnapshot> Engine::buildSnapshot()
     snap->songSequence = compileSong (view, playMap, view.getSwing());
     buildAutomations (view, playMap, insertPosForIndex, *snap);
     buildAudioClips (view, insertPosForIndex, *snap);
+    prepareStretches (*snap);
+    snap->resumesNotes = hasUnmutedClips (view);
     return snap;
+}
+
+void Engine::prepareStretches (const RenderSnapshot& snap)
+{
+    std::vector<std::vector<NoteStretch>> stretches (snap.channels.size());
+    for (const SeqEvent& event : snap.songSequence.events)
+    {
+        if (!event.isNoteOn() || event.stretch.mode == 0)
+            continue;
+
+        std::vector<NoteStretch>& used = stretches[(size_t) event.channel];
+        if (std::find (used.begin(), used.end(), event.stretch) == used.end())
+        {
+            used.push_back (event.stretch);
+        }
+    }
+
+    for (size_t i = 0; i < snap.channels.size(); ++i)
+    {
+        if (snap.channels[i].startsInsideNotes)
+        {
+            static_cast<BuiltinProcessor*> (snap.channels[i].processor.get())
+                ->prepareNoteStretches (stretches[i], snap.sampleRate, !options.openAudioDevice);
+        }
+    }
+}
+
+bool Engine::hasUnmutedClips (const Project& view)
+{
+    std::set<int> mutedTracks;
+    for (const Track& track : view.getTracks())
+    {
+        if (track.isMuted())
+        {
+            mutedTracks.insert (track.getIndex());
+        }
+    }
+
+    const std::set<juce::String> before = std::exchange (mutedClips, {});
+    bool hasUnmuted = false;
+    for (const Clip& clip : view.getClips())
+    {
+        if (clip.isMuted() || mutedTracks.count (clip.getTrack()) > 0)
+        {
+            mutedClips.insert (clip.getId());
+        }
+        else if (before.count (clip.getId()) > 0)
+        {
+            hasUnmuted = true;
+        }
+    }
+    return hasUnmuted;
 }
 
 void Engine::buildAudioClips (const Project& view, const std::map<int, int>& insertPos, RenderSnapshot& snap)

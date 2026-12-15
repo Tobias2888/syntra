@@ -25,6 +25,8 @@ add_library(syntra-core STATIC
     mcp/ToolRegistry.cpp
     mcp/McpServer.cpp
     mcp/CoreTools.cpp)
+set_source_files_properties(engine/AudioSources.cpp PROPERTIES COMPILE_OPTIONS
+    "$<$<AND:$<CONFIG:Debug>,$<NOT:$<CXX_COMPILER_ID:MSVC>>>:-O2>")
 target_include_directories(syntra-core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(syntra-core PUBLIC syntra-juce PRIVATE syntra-httplib syntra-clap syntra-stretch syntra-warnings)
 target_compile_definitions(syntra-core PUBLIC SYNTRA_VERSION="${PROJECT_VERSION}")
@@ -53,6 +55,7 @@ add_library(syntra-ui STATIC
     ui/Assets.cpp
     ui/ClipActions.cpp
     ui/ClipProperties.cpp
+    ui/StretchSettings.cpp
     ui/TempoDetection.cpp
     ui/Waveforms.cpp
     ui/BrowserPanel.cpp

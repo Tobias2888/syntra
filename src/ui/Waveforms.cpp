@@ -19,7 +19,8 @@ Waveforms::~Waveforms()
 
 bool Waveforms::isMissing (const juce::String& path) { return getEntry (path).missing; }
 
-void Waveforms::paint (juce::Graphics& g, const juce::String& path, juce::Rectangle<int> area, double startSeconds, double endSeconds)
+void Waveforms::paint (juce::Graphics& g, const juce::String& path, juce::Rectangle<int> area, double startSeconds, double endSeconds,
+                       float zoom)
 {
     Entry& entry = getEntry (path);
     if (entry.missing || area.isEmpty())
@@ -31,7 +32,7 @@ void Waveforms::paint (juce::Graphics& g, const juce::String& path, juce::Rectan
 
     const double secondsPerPixel = (endSeconds - startSeconds) / area.getWidth();
     const double from = startSeconds + (visible.getX() - area.getX()) * secondsPerPixel;
-    entry.thumbnail->drawChannel (g, visible, from, from + visible.getWidth() * secondsPerPixel, 0, 0.95f);
+    entry.thumbnail->drawChannel (g, visible, from, from + visible.getWidth() * secondsPerPixel, 0, 0.95f * zoom);
 }
 
 Waveforms::Entry& Waveforms::getEntry (const juce::String& path)

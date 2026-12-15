@@ -18,7 +18,9 @@ Renderer::~Renderer()
 
 void Renderer::publish (std::unique_ptr<RenderSnapshot> snapshot)
 {
-    auto* old = pending.exchange (snapshot.release(), std::memory_order_acq_rel);
+    auto* old = pending.exchange (nullptr, std::memory_order_acq_rel);
+    snapshot->resumesNotes = snapshot->resumesNotes || (old != nullptr && old->resumesNotes);
+    pending.store (snapshot.release(), std::memory_order_release);
     delete old; // never seen by the audio thread
 }
 
@@ -173,7 +175,8 @@ void Renderer::handleCommand (const EngineCommand& c) noexcept
         sendAllNotesOff();
         break;
     case EngineCommand::Type::Play:
-        playing.store (true);
+        if (!playing.exchange (true) && current != nullptr)
+            startNotesInside (nullptr, *current, true);
         break;
     case EngineCommand::Type::Stop:
         playing.store (false);
@@ -188,6 +191,8 @@ void Renderer::handleCommand (const EngineCommand& c) noexcept
             releaseActiveNotes (*current);
         playPos = (double) juce::jmax ((juce::int64) 0, c.a);
         tick.store ((juce::int64) playPos);
+        if (playing.load() && current != nullptr)
+            startNotesInside (nullptr, *current, true);
         break;
     case EngineCommand::Type::SetLoop:
         loopStart.store (c.a);
@@ -223,14 +228,14 @@ void Renderer::emitEvents (const CompiledSequence& seq, juce::int64 fromTick, ju
 
         const int sample = juce::jlimit (0, numSamples - 1, sampleBase + (int) std::floor (((double) e.tick - startTick) / ticksPerSample));
         const juce::uint8 data[] = {e.status, e.key, e.velocity};
-        sendNoteSpeed (ch, e, sample);
+        sendNoteStretch (ch, e, sample);
         ch.midi.addEvent (data, 3, sample);
 
         const auto ch0 = (juce::uint8) (e.status & 0x0f);
         if (e.isNoteOn())
         {
             if (numActiveNotes < kMaxActiveNotes)
-                activeNotes[(size_t) numActiveNotes++] = {ch.idHash, e.key, ch0, e.tick, e.length, e.speed};
+                activeNotes[(size_t) numActiveNotes++] = {ch.idHash, e.key, ch0, e.tick, e.length, e.stretch};
         }
         else if (e.isNoteOff())
         {
@@ -509,27 +514,82 @@ void Renderer::sendNoteValue (RenderSnapshot::ChannelRender& channel, const SeqE
     }
 }
 
-void Renderer::sendNoteSpeed (RenderSnapshot::ChannelRender& channel, const SeqEvent& event, int sample) noexcept
+void Renderer::sendNoteStretch (RenderSnapshot::ChannelRender& channel, const SeqEvent& event, int sample) noexcept
 {
-    if (!channel.startsInsideNotes || !event.isNoteOn() || juce::exactlyEqual (event.speed, 1.0f))
+    if (!channel.startsInsideNotes || !event.isNoteOn() || !event.stretch.isChanged())
         return;
 
-    const double value = (std::log2 ((double) event.speed) + 4.0) * kNoteSpeedSteps;
-    sendNoteValue (channel, event, kNoteSpeedController, (int) juce::jlimit (0.0, (double) ((1 << 21) - 1), value + 0.5), sample);
+    sendNoteValue (channel, event, kNoteSpeedController, event.stretch.getSpeedCode(), sample);
+    const juce::uint8 status = (juce::uint8) (0xb0 | (event.status & 0x0f));
+    const juce::uint8 stretchMode[] = {status, (juce::uint8) kNoteStretchModeController, event.stretch.mode};
+    const juce::uint8 pitch[] = {status, (juce::uint8) kNoteStretchPitchController, (juce::uint8) (64 + event.stretch.pitch)};
+    channel.midi.addEvent (stretchMode, 3, sample);
+    channel.midi.addEvent (pitch, 3, sample);
 }
 
-void Renderer::continueAt (RenderSnapshot::ChannelRender& channel, const SeqEvent& event, double tempo) noexcept
+void Renderer::continueAt (RenderSnapshot& snapshot, const SeqEvent& event) noexcept
 {
+    const bool isPattern = mode.load() == 0;
+    RenderSnapshot::ChannelRender& channel = snapshot.channels[(size_t) event.channel];
     if (channel.startsInsideNotes)
     {
-        const double milliseconds = (playPos - (double) event.tick) * 60000.0 / (tempo * kPpq);
-        const int elapsed = (int) juce::jlimit (0.0, (double) (1 << 21) - 1.0, milliseconds);
+        const double seconds = isPattern ? (playPos - (double) event.tick) * 60.0 / (snapshot.bpm * kPpq)
+                                         : snapshot.songTime.secondsAt (playPos) - snapshot.songTime.secondsAt ((double) event.tick);
+        const int elapsed = (int) juce::jlimit (0.0, (double) (1 << 21) - 1.0, seconds * 1000.0);
         sendNoteValue (channel, event, kNoteElapsedController, elapsed, 0);
-        sendNoteSpeed (channel, event, 0);
+        sendNoteStretch (channel, event, 0);
+    }
+
+    const CompiledSequence& sequence = isPattern ? snapshot.patternSequence : snapshot.songSequence;
+    const int midiChannel0 = event.status & 0x0f;
+    for (size_t i = sequence.lowerBound (event.tick); midiChannel0 > 0 && i < sequence.events.size(); ++i)
+    {
+        const SeqEvent& expression = sequence.events[i];
+        if ((double) expression.tick > playPos)
+            break;
+        if (expression.isNoteOn() || expression.isNoteOff() || expression.channel != event.channel ||
+            (expression.status & 0x0f) != midiChannel0)
+            continue;
+
+        const juce::uint8 data[] = {expression.status, expression.key, expression.velocity};
+        channel.midi.addEvent (data, 3, 0);
     }
 
     const juce::uint8 on[] = {event.status, event.key, event.velocity};
     channel.midi.addEvent (on, 3, 0);
+}
+
+void Renderer::startNotesInside (const RenderSnapshot* from, RenderSnapshot& to, bool onlyRecordings) noexcept
+{
+    const bool isPattern = mode.load() == 0;
+    const CompiledSequence& sequence = isPattern ? to.patternSequence : to.songSequence;
+    for (const SeqEvent& event : sequence.events)
+    {
+        if ((double) event.tick >= playPos)
+            return;
+        if (!event.isNoteOn() || (double) (event.tick + event.length) <= playPos || numActiveNotes >= kMaxActiveNotes ||
+            !juce::isPositiveAndBelow (event.channel, (int) to.channels.size()))
+            continue;
+
+        const RenderSnapshot::ChannelRender& channel = to.channels[(size_t) event.channel];
+        const juce::uint8 midiChannel0 = (juce::uint8) (event.status & 0x0f);
+        if ((onlyRecordings && !channel.startsInsideNotes) || isSequenceNoteDown (channel.idHash, event.key, midiChannel0))
+            continue;
+
+        bool isNew = true;
+        const CompiledSequence* before = from == nullptr ? nullptr : (isPattern ? &from->patternSequence : &from->songSequence);
+        for (size_t i = before == nullptr ? 0 : before->lowerBound (event.tick);
+             before != nullptr && i < before->events.size() && before->events[i].tick == event.tick && isNew; ++i)
+        {
+            const SeqEvent& old = before->events[i];
+            isNew = !(old.status == event.status && old.key == event.key && old.channel == event.channel);
+        }
+        if (isNew)
+        {
+            continueAt (to, event);
+            activeNotes[(size_t) numActiveNotes++] = {channel.idHash, event.key, midiChannel0, event.tick, event.length, event.stretch};
+        }
+    }
 }
 
 const SeqEvent* Renderer::findReplacement (const RenderSnapshot& from, const RenderSnapshot& to, int oldChannel, int newChannel,
@@ -550,7 +610,7 @@ const SeqEvent* Renderer::findReplacement (const RenderSnapshot& from, const Ren
         {
             const SeqEvent& old = before.events[e];
             isNew = !(old.isNoteOn() && old.channel == oldChannel && old.key == event.key && old.status == event.status &&
-                      (!to.channels[(size_t) newChannel].startsInsideNotes || juce::exactlyEqual (old.speed, event.speed)));
+                      old.stretch == event.stretch);
         }
         if (isNew && !isSequenceNoteDown (to.channels[(size_t) newChannel].idHash, event.key, event.status & 0x0f, replaced))
             return &event;
@@ -589,12 +649,11 @@ void Renderer::releaseChangedNotes (const RenderSnapshot& from, RenderSnapshot& 
             {
                 const auto& ev = seq.events[e];
                 keep = ev.isNoteOn() && ev.channel == newIndex && ev.key == a.key && (ev.status & 0x0f) == a.midiChannel0 &&
-                       (!to.channels[(size_t) newIndex].startsInsideNotes || juce::exactlyEqual (ev.speed, a.speed)) &&
-                       (ev.length == a.length || (double) (ev.tick + ev.length) > playPos);
+                       ev.stretch == a.stretch && (ev.length == a.length || (double) (ev.tick + ev.length) > playPos);
                 if (keep)
                 {
                     a.length = ev.length;
-                    a.speed = ev.speed;
+                    a.stretch = ev.stretch;
                 }
             }
         }
@@ -608,16 +667,16 @@ void Renderer::releaseChangedNotes (const RenderSnapshot& from, RenderSnapshot& 
         {
             const juce::uint8 off[] = {(juce::uint8) (0x80 | a.midiChannel0), a.key, 0};
             const SeqEvent* moved = playing.load() ? findReplacement (from, to, oldIndex, newIndex, i) : nullptr;
-            const bool samePlace = moved != nullptr && moved->tick == a.onTick && (moved->status & 0x0f) == a.midiChannel0 &&
-                                   juce::exactlyEqual (moved->speed, a.speed);
+            const bool samePlace =
+                moved != nullptr && moved->tick == a.onTick && (moved->status & 0x0f) == a.midiChannel0 && moved->stretch == a.stretch;
             if (samePlace && to.channels[(size_t) newIndex].startsInsideNotes)
             {
                 const juce::uint8 continues[] = {(juce::uint8) (0xb0 | a.midiChannel0), (juce::uint8) kNoteContinuesController, a.key};
                 const juce::uint8 on[] = {moved->status, moved->key, moved->velocity};
                 to.channels[(size_t) newIndex].midi.addEvent (continues, 3, 0);
-                sendNoteSpeed (to.channels[(size_t) newIndex], *moved, 0);
+                sendNoteStretch (to.channels[(size_t) newIndex], *moved, 0);
                 to.channels[(size_t) newIndex].midi.addEvent (on, 3, 0);
-                a = {a.channelHash, moved->key, a.midiChannel0, moved->tick, moved->length, moved->speed};
+                a = {a.channelHash, moved->key, a.midiChannel0, moved->tick, moved->length, moved->stretch};
                 ++i;
                 continue;
             }
@@ -632,8 +691,8 @@ void Renderer::releaseChangedNotes (const RenderSnapshot& from, RenderSnapshot& 
             if (moved != nullptr)
             {
                 to.channels[(size_t) newIndex].midi.addEvent (off, 3, 0);
-                continueAt (to.channels[(size_t) newIndex], *moved, to.bpm);
-                a = {a.channelHash, moved->key, (juce::uint8) (moved->status & 0x0f), moved->tick, moved->length, moved->speed};
+                continueAt (to, *moved);
+                a = {a.channelHash, moved->key, (juce::uint8) (moved->status & 0x0f), moved->tick, moved->length, moved->stretch};
                 ++i;
                 continue;
             }
@@ -662,6 +721,8 @@ void Renderer::swapInPendingSnapshot() noexcept
         carryOverState (*current, *next);
         if (numActiveNotes > 0)
             releaseChangedNotes (*current, *next);
+        if (next->resumesNotes && playing.load())
+            startNotesInside (current, *next, false);
         retired.push (current); // after this the message thread may delete it
     }
 

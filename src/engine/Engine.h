@@ -6,6 +6,7 @@
 #include "hosting/PluginManager.h"
 
 #include <map>
+#include <set>
 
 namespace syntra
 {
@@ -70,6 +71,8 @@ private:
     void syncEntry (PoolEntry&, const juce::String& processorType, const juce::String& state, double rate);
     std::unique_ptr<RenderSnapshot> buildSnapshot();
     void buildMixer (const Project&, RenderSnapshot&);
+    void prepareStretches (const RenderSnapshot& snap);
+    bool hasUnmutedClips (const Project& view);
     void buildAudioClips (const Project&, const std::map<int, int>& insertPos, RenderSnapshot&);
     void changeListenerCallback (juce::ChangeBroadcaster*) override { triggerAsyncUpdate(); }
     void buildAutomations (const Project&, const ChannelPlayMap&, const std::map<int, int>& insertPos, RenderSnapshot&);
@@ -107,6 +110,7 @@ private:
     EngineOptions options;
 
     juce::SharedResourcePointer<AudioSources> audioSources;
+    std::set<juce::String> mutedClips;
     juce::AudioDeviceManager deviceManager;
     Renderer renderer;
     // ---- recording knob movements into automation (message thread) ----

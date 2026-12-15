@@ -88,6 +88,21 @@ juce::String getSoundWildcard()
     return formats.getWildcardForAllFormats();
 }
 
+std::vector<Asset> findSoundFiles (const juce::StringArray& paths)
+{
+    static const juce::String extensions = getSoundWildcard().removeCharacters ("*");
+    std::vector<Asset> sounds;
+    for (const juce::String& path : paths)
+    {
+        const juce::File file = juce::File::isAbsolutePath (path) ? juce::File (path) : juce::File();
+        if (file.hasFileExtension (extensions))
+        {
+            sounds.push_back ({Asset::Kind::Sound, path, file.getFileNameWithoutExtension()});
+        }
+    }
+    return sounds;
+}
+
 juce::Array<juce::File> loadUserFolders()
 {
     juce::Array<juce::File> folders;
@@ -118,9 +133,10 @@ void removeUserFolder (const juce::File& folder)
     saveUserFolders (folders);
 }
 
-juce::int64 getSoundLength (const UiContext& context, const juce::File& file)
+juce::int64 getSoundLength (UiContext& context, const juce::File& file)
 {
-    const juce::int64 ticks = secondsToTicks (getSoundSeconds (file), context.project.getBpm());
+    const juce::Range<double> range = getImportedRange (getSoundInfo (context, file));
+    const juce::int64 ticks = secondsToTicks (range.getLength() / getMatchingSpeed (context, file), context.project.getBpm());
     return ticks > 0 ? ticks : kStepTicks;
 }
 
@@ -162,11 +178,19 @@ Clip addAssetClip (UiContext& context, const Asset& asset, int track, juce::int6
     {
         const AudioFile file = context.project.addAudioFile (asset.value, undo);
         const juce::File sound (asset.value);
-        const Clip clip = context.project.addClip ("audio", file.getId(), track, start, getSoundLength (context, sound), undo);
+        const juce::Range<double> range = getImportedRange (getSoundInfo (context, sound));
+        const double bpm = context.project.getBpm();
+        const juce::int64 length = range.isEmpty() ? kStepTicks : juce::jmax ((juce::int64) 1, secondsToTicks (range.getLength(), bpm));
+        Clip clip = context.project.addClip ("audio", file.getId(), track, start, length, undo);
+        if (range.getStart() > 0.0)
+        {
+            clip.setOffset (secondsToTicks (range.getStart(), bpm), undo);
+        }
+
         const double speed = getMatchingSpeed (context, sound);
         if (std::abs (speed - 1.0) > 1.0e-6)
         {
-            setClipStretchMode (clip, "stretch", undo);
+            setClipStretchMode (clip, context.stretching.sounds == "resample" ? juce::String ("stretch") : context.stretching.sounds, undo);
             setClipSpeed (clip, speed, undo);
         }
         return clip;

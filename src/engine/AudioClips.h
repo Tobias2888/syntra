@@ -21,6 +21,8 @@ struct AudioClipRender
     juce::int64 idHash = 0;
     juce::int64 start = 0;
     juce::int64 end = 0;
+    juce::int64 fadeIn = 0;
+    juce::int64 fadeOut = 0;
     double startSeconds = 0.0;
     double offsetSeconds = 0.0;
     double rate = 1.0;
@@ -30,7 +32,7 @@ struct AudioClipRender
     std::shared_ptr<const AudioSource> source;
 
     void addTo (juce::AudioBuffer<float>& target, const SongTime& time, double sampleRate, double startTick, double ticksPerSample,
-                int targetStart, int numSamples, bool fadeIn) noexcept;
+                int targetStart, int numSamples, bool jumped) noexcept;
 };
 
 std::vector<AudioClipRender> compileAudioClips (const Project& project, const std::map<int, int>& insertPositions, const SongTime& time,

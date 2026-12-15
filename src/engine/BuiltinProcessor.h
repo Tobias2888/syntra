@@ -20,6 +20,7 @@
 //  Easiest with JUCE: juce::MPESynthesiser with a lower MPE zone of 15 member channels, pitch bend range 48,
 //  plus a voice that also follows channel 1 (legacy mode for channel 1 notes is fine).
 
+#include "engine/NoteStretch.h"
 #include "engine/ProcessorRegistry.h"
 
 #include <juce_audio_processors/juce_audio_processors.h>
@@ -78,7 +79,8 @@ private:
 inline constexpr int kNoteElapsedController = 102;
 inline constexpr int kNoteContinuesController = 105;
 inline constexpr int kNoteSpeedController = 106;
-inline constexpr double kNoteSpeedSteps = 262144.0;
+inline constexpr int kNoteStretchModeController = 109;
+inline constexpr int kNoteStretchPitchController = 110;
 
 class BuiltinProcessor : public juce::AudioProcessor
 {
@@ -93,6 +95,10 @@ public:
     ParamRef paramRef (const juce::String& id) const;
 
     virtual bool canStartInsideNote() const noexcept { return false; }
+    virtual void prepareNoteStretches (const std::vector<NoteStretch>& stretches, double rate, bool waitUntilReady)
+    {
+        juce::ignoreUnused (stretches, rate, waitUntilReady);
+    }
 
     /** Default buses: instruments = stereo out; effects = stereo in/out; MIDI FX = no audio. */
     static BusesProperties defaultBuses (ProcessorKind);

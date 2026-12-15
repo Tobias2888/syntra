@@ -14,6 +14,7 @@ class DeletionEffect;
 
 class ChannelRack final : public ModelView,
                           public juce::DragAndDropTarget,
+                          public juce::FileDragAndDropTarget,
                           public juce::TooltipClient,
                           private juce::ScrollBar::Listener,
                           private juce::Timer
@@ -41,6 +42,10 @@ public:
     void itemDragMove (const SourceDetails& details) override;
     void itemDragExit (const SourceDetails& details) override;
     void itemDropped (const SourceDetails& details) override;
+    bool isInterestedInFileDrag (const juce::StringArray& files) override;
+    void fileDragMove (const juce::StringArray& files, int x, int y) override;
+    void fileDragExit (const juce::StringArray& files) override;
+    void filesDropped (const juce::StringArray& files, int x, int y) override;
 
 private:
     class LengthHandle;
@@ -88,6 +93,7 @@ private:
     };
 
     juce::Rectangle<int> getPatternNameArea() const;
+    void dropAsset (const Asset& asset, Drop target, juce::UndoManager* undo);
     void modelChanged() override;
     void valuesChanged() override;
     bool showsValue (const juce::ValueTree& tree, const juce::Identifier& property) const override;
