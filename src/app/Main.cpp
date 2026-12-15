@@ -1,6 +1,7 @@
 #include "content/StarterKit.h"
 #include "engine/EngineFacade.h"
 #include "engine/ProcessorRegistry.h"
+#include "hosting/PluginManager.h"
 #include "instruments/Instruments.h"
 #include "io/AppSettings.h"
 #include "io/ProjectFile.h"
@@ -156,6 +157,7 @@ public:
         }
         setLanguage (preferences.getLanguage());
         juce::Desktop::getInstance().setGlobalScaleFactor (static_cast<float> (preferences.scalePercent) / 100.0f);
+        PluginManager::getInstance().loadFrom (*settings); // known plugins (scan results)
         horizontalScroll = std::make_unique<HorizontalScroll>();
         mainWindow = std::make_unique<MainWindow> ("SYNTRA");
         createShell();
@@ -176,6 +178,8 @@ public:
 
     void shutdown() override
     {
+        if (settings != nullptr)
+            PluginManager::getInstance().saveTo (*settings);
         mcpServer.stop();
         mcp::setHost (nullptr);
         saveDeviceState();

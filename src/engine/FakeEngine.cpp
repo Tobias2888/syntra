@@ -114,7 +114,7 @@ namespace
 
         juce::AudioProcessor* getSlotProcessor (int, int) override { return nullptr; }
         juce::AudioDeviceManager& getDeviceManager() override { return deviceManager; }
-        PluginManager& getPluginManager() override { return pluginManager; }
+        PluginManager& getPluginManager() override { return PluginManager::getInstance(); }
         void startMidiLearn (const juce::String& target) override
         {
             juce::ignoreUnused (target);
@@ -143,7 +143,6 @@ namespace
 
         juce::ValueTree project;
         juce::AudioDeviceManager deviceManager;
-        PluginManager pluginManager;
         std::map<juce::String, Entry> processors;
         bool playing = false, recordArmed = false;
         PlayMode mode = PlayMode::Pattern;

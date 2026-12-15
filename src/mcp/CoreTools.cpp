@@ -4,6 +4,7 @@
 #include "engine/EngineFacade.h"
 #include "engine/ProcessorRegistry.h"
 #include "engine/Sequence.h"
+#include "hosting/PluginManager.h"
 #include "io/MidiFile.h"
 #include "io/ProjectFile.h"
 #include "io/Render.h"
@@ -373,8 +374,36 @@ namespace
                                    .set ("kind", info.kind == ProcessorKind::Instrument ? "instrument"
                                                  : info.kind == ProcessorKind::Effect   ? "effect"
                                                                                         : "midi_fx"));
+                 for (auto& d : PluginManager::getInstance().getKnownPluginList().getTypes())
+                     list.add (O().set ("processorType", PluginManager::processorTypeFor (d))
+                                   .set ("name", d.name)
+                                   .set ("category", d.category)
+                                   .set ("vendor", d.manufacturerName)
+                                   .set ("format", d.pluginFormatName)
+                                   .set ("kind", d.isInstrument ? "instrument" : "effect"));
                  return ToolResult::json (
-                     O().set ("processors", list).set ("note", "Plugins (VST3/CLAP/LV2) will appear here once hosting is available."));
+                     O().set ("processors", list).set ("note", "Plugins appear after scan_plugins (VST3, LV2; CLAP soon)."));
+             });
+
+        add ("scan_plugins",
+             "Scan the standard plugin folders (VST3, LV2) for new or changed plugins. Each plugin is checked in a separate "
+             "process, so a broken plugin cannot crash SYNTRA. Can take a while the first time.",
+             schemaObject ({{"folders", schemaArray (schemaString ("Folder"), "Extra folders to search (absolute paths)")}}), false,
+             [] (const juce::var& args)
+             {
+                 juce::StringArray extra;
+                 if (auto* folders = args["folders"].getArray())
+                     for (auto& f : *folders)
+                     {
+                         if (!juce::File::isAbsolutePath (f.toString()))
+                             fail ("folders must be absolute paths");
+                         extra.add (f.toString());
+                     }
+                 auto& pm = PluginManager::getInstance();
+                 const int added = pm.scanAll (extra);
+                 return ToolResult::json (O().set ("newPlugins", added)
+                                              .set ("knownPlugins", pm.getKnownPluginList().getNumTypes())
+                                              .set ("failedFiles", pm.getKnownPluginList().getBlacklistedFiles().size()));
              });
 
         add ("new_project",
