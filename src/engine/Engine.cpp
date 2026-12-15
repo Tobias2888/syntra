@@ -340,7 +340,13 @@ void Engine::syncEntry (PoolEntry& entry, const juce::String& processorType, con
             restoreProcessorState (*created, state);
             created->setPlayHead (&renderer.getPlayHead());
             created->addListener (&paramListener);
-            entry.processor = std::shared_ptr<juce::AudioProcessor> (created.release());
+            // release resources before deleting (plugins expect it); deletion happens on the message thread
+            entry.processor = std::shared_ptr<juce::AudioProcessor> (created.release(),
+                                                                     [] (juce::AudioProcessor* p)
+                                                                     {
+                                                                         p->releaseResources();
+                                                                         delete p;
+                                                                     });
             entry.appliedState = state;
         }
     }

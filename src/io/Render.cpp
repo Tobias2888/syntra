@@ -79,19 +79,21 @@ juce::Result renderToBuffer (const Project& source, const RenderOptions& options
         out.setSize (2, (int) numSamples);
         out.clear();
         bool stopped = false;
-        for (juce::int64 pos = 0; pos < numSamples; pos += block)
+        for (juce::int64 pos = 0; pos < numSamples;)
         {
-            // stop after the musical part so the tail does not loop back to the start
+            // stop exactly at the end of the musical part so the tail does not loop back to the start
             if (!stopped && pos >= musical)
             {
                 engine.stop();
                 stopped = true;
             }
-            const int n = (int) juce::jmin ((juce::int64) block, numSamples - pos);
+            const auto limit = stopped ? numSamples : musical;
+            const int n = (int) juce::jmin ((juce::int64) block, limit - pos);
             juce::AudioBuffer<float> view (scratch.getArrayOfWritePointers(), 2, n);
             engine.renderOffline (view);
             for (int ch = 0; ch < 2; ++ch)
                 out.copyFrom (ch, (int) pos, view, ch, 0, n);
+            pos += n;
         }
         return juce::Result::ok();
     }

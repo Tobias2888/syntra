@@ -77,7 +77,7 @@ int main (int argc, char* argv[])
 
     httplib::Client client ("127.0.0.1", port);
     client.set_connection_timeout (3, 0);
-    client.set_read_timeout (120, 0); // renders can take a while
+    client.set_read_timeout (310, 0); // renders and plugin scans can take a while
     client.set_write_timeout (30, 0);
 
     juce::String sessionId, legacyVersion;

@@ -104,3 +104,14 @@ target_link_libraries(syntra-cli PRIVATE syntra-instruments syntra-core syntra-w
 juce_add_console_app(syntra-mcp PRODUCT_NAME "syntra-mcp" NEEDS_CURL TRUE)
 target_sources(syntra-mcp PRIVATE cli/McpBridge.cpp)
 target_link_libraries(syntra-mcp PRIVATE syntra-core syntra-httplib syntra-warnings)
+
+# ---- syntra-scanner: scans one plugin per process (crash protection), copied next to the app and CLI --------
+juce_add_console_app(syntra-scanner PRODUCT_NAME "syntra-scanner" NEEDS_CURL TRUE)
+target_sources(syntra-scanner PRIVATE cli/Scanner.cpp)
+target_link_libraries(syntra-scanner PRIVATE syntra-juce syntra-warnings)
+foreach(host syntra syntra-cli)
+    add_dependencies(${host} syntra-scanner)
+    add_custom_command(TARGET ${host} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:syntra-scanner> $<TARGET_FILE_DIR:${host}>
+        VERBATIM)
+endforeach()

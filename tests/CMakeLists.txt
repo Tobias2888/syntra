@@ -14,9 +14,11 @@ add_executable(syntra-tests
     ui/LookAndFeelTests.cpp
     ui/MetronomeTests.cpp
     ui/PanelTests.cpp
-    fx/EffectsTests.cpp)
+    fx/EffectsTests.cpp
+    hosting/HostingTests.cpp)
 target_link_libraries(syntra-tests PRIVATE syntra-ui syntra-core Catch2::Catch2 syntra-warnings)
-target_compile_definitions(syntra-tests PRIVATE SYNTRA_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+target_compile_definitions(syntra-tests PRIVATE SYNTRA_SOURCE_DIR="${PROJECT_SOURCE_DIR}" SYNTRA_SCANNER_PATH="$<TARGET_FILE:syntra-scanner>")
+add_dependencies(syntra-tests syntra-scanner)
 
 include(${Catch2_SOURCE_DIR}/extras/Catch.cmake)
 catch_discover_tests(syntra-tests DISCOVERY_MODE PRE_TEST)

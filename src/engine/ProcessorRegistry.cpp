@@ -2,6 +2,7 @@
 
 #include "engine/TestToneInstrument.h"
 #include "fx/Effects.h"
+#include "hosting/PluginManager.h"
 
 namespace syntra
 {
@@ -58,7 +59,15 @@ std::unique_ptr<juce::AudioProcessor> createProcessorForType (const juce::String
     auto typeId = builtinTypeIdFrom (processorType);
     if (typeId.isNotEmpty())
         return createBuiltin (typeId);
-    return nullptr; // plugin hosting: M4
+    if (processorType.startsWith ("plugin:"))
+    {
+        juce::String error;
+        auto instance = PluginManager::getInstance().createInstance (processorType, error);
+        if (instance == nullptr)
+            DBG ("Could not load " << processorType << ": " << error);
+        return instance;
+    }
+    return nullptr;
 }
 
 void registerCoreBuiltins()

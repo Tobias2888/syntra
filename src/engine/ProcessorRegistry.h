@@ -43,7 +43,7 @@ void registerCoreBuiltins();
 juce::String builtinTypeIdFrom (const juce::String& processorType);
 inline juce::String makeBuiltinProcessorType (const juce::String& typeId) { return "builtin:" + typeId; }
 
-/** Creates a processor for a model processorType string. Built-ins only for now; plugin types
-    return nullptr until hosting lands (M4). */
+/** Creates a processor for a model processorType string: built-ins and plugins ("plugin:...", via PluginManager).
+    nullptr if it cannot be created (unknown type, missing plugin). Message thread. */
 std::unique_ptr<juce::AudioProcessor> createProcessorForType (const juce::String& processorType);
 } // namespace syntra

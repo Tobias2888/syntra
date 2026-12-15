@@ -41,7 +41,7 @@ public:
     juce::AudioProcessor* getChannelProcessor (const juce::String& channelId) override;
     juce::AudioProcessor* getSlotProcessor (int insert, int slot) override;
     juce::AudioDeviceManager& getDeviceManager() override { return deviceManager; }
-    PluginManager& getPluginManager() override { return pluginManager; }
+    PluginManager& getPluginManager() override { return PluginManager::getInstance(); }
     void startMidiLearn (const juce::String& target) override;
 
     // ---- extras for CLI / tests / MCP
@@ -104,7 +104,6 @@ private:
     EngineOptions options;
 
     juce::AudioDeviceManager deviceManager;
-    PluginManager pluginManager;
     Renderer renderer;
     // ---- recording knob movements into automation (message thread) ----
     struct ParamListener final : juce::AudioProcessorListener

@@ -2,6 +2,7 @@
 
 #include "engine/EngineFacade.h"
 #include "engine/ProcessorRegistry.h"
+#include "hosting/PluginManager.h"
 #include "instruments/Instruments.h"
 #include "io/AppSettings.h"
 #include "io/Json.h"
@@ -143,6 +144,7 @@ int serveMcp (const juce::StringArray& args)
     }
 
     syntra::mcp::setHost (&host);
+    syntra::PluginManager::getInstance().loadFrom (*settings);
     syntra::mcp::registerCoreTools();
 
     syntra::mcp::Server server;
@@ -162,6 +164,8 @@ int serveMcp (const juce::StringArray& args)
     juce::MessageManager::getInstance()->runDispatchLoop();
 
     server.stop();
+    syntra::PluginManager::getInstance().saveTo (*settings);
+    settings->save();
     syntra::mcp::setHost (nullptr);
     std::cout << "Stopped" << std::endl;
     return 0;

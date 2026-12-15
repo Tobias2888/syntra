@@ -28,9 +28,16 @@
 - Recording knob movements: while armed + playing in song mode, changes to channel/insert volume and pan, main volume,
   tempo and any processor parameter (UI or MCP, message thread) become automation points in a new clip per target and take.
 
+## M4 part 1 (PR a/m4-hosting)
+- VST3 + LV2 hosting (JUCE), `PluginManager::getInstance()` (process-wide, deleted at JUCE shutdown), processorType
+  `plugin:<format>:<fileOrIdentifier>:<uid>`, out-of-process scanning via `syntra-scanner` (copied next to app/CLI),
+  LV2 bundles remembered by URI, known-plugin list saved in settings, missing plugins keep their state.
+- MCP: `list_processors` includes scanned plugins, `scan_plugins`.
+- Fix: pattern renders stop exactly at the end (no retrigger of the first note in the last block).
+- CI downloads Dragonfly Reverb on Linux for a real VST3/LV2 test.
+
 ## Next
-- M4: plugin hosting (VST3, LV2, CLAP), plugin delay compensation (built-ins have no latency, so it lands with hosting),
-  audio clips + recording, MIDI learn.
+- M4 part 2: CLAP hosting (own wrapper), plugin delay compensation, audio clips + recording, MIDI learn.
 - Later: automation in pattern mode, time-signature changes in the song.
 
 ## Notes for Session B

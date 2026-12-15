@@ -519,7 +519,7 @@ juce::String Server::start (int portToUse, const juce::String& bearerToken)
         auto promise = std::make_shared<std::promise<HttpResponse>>();
         auto future = promise->get_future();
         juce::MessageManager::callAsync ([fn = std::move (fn), promise] { promise->set_value (fn()); });
-        for (int waited = 0; waited < 30000; waited += 50)
+        for (int waited = 0; waited < 300000; waited += 50) // up to 5 min (plugin scans, long renders)
         {
             if (implPtr->shuttingDown.load())
                 return false;

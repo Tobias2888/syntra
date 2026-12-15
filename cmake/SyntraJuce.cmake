@@ -36,8 +36,8 @@ target_compile_definitions(syntra-juce
         JUCE_USE_OGGVORBIS=1
         $<$<PLATFORM_ID:Linux>:JUCE_JACK=1>
         $<$<PLATFORM_ID:Linux>:JUCE_ALSA=1>
-        JUCE_PLUGINHOST_VST3=0
-        JUCE_PLUGINHOST_LV2=0
+        JUCE_PLUGINHOST_VST3=1
+        JUCE_PLUGINHOST_LV2=1
         JUCE_PLUGINHOST_AU=0
         JUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1
     INTERFACE
