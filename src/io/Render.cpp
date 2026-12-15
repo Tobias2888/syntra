@@ -44,12 +44,8 @@ juce::Result renderToBuffer (const Project& source, const RenderOptions& options
     }
 
     const auto ticks = renderLengthTicks (project, options);
-    const double samplesPerTick = options.sampleRate * 60.0 / (project.getBpm() * kPpq);
-    const int numSamples = (int) std::ceil ((double) ticks * samplesPerTick + options.tailSeconds * options.sampleRate);
-    if (numSamples <= 0)
+    if (ticks <= 0 && options.tailSeconds <= 0.0)
         return juce::Result::fail ("Nothing to render");
-    if (numSamples > (int) (options.sampleRate * 60 * 60))
-        return juce::Result::fail ("Render longer than one hour");
 
     Engine engine (project.getState(), project.getUndoManager(), {false, options.sampleRate, Engine::kInternalBlockSize});
     engine.setPlayMode (options.mode);
@@ -57,25 +53,77 @@ juce::Result renderToBuffer (const Project& source, const RenderOptions& options
         engine.setPositionTicks (options.startTick);
     engine.play();
 
-    out.setSize (2, numSamples);
-    out.clear();
+    const auto maxSamples = (juce::int64) (options.sampleRate * 60 * 60);
+    const int tailSamples = (int) std::ceil (options.tailSeconds * options.sampleRate);
     constexpr int block = 512;
     juce::AudioBuffer<float> scratch (2, block);
-    bool stopped = false;
-    for (int pos = 0; pos < numSamples; pos += block)
+
+    // Tempo automation makes the length depend on the tempo curve: then follow the transport until it reaches
+    // the end; otherwise compute the exact length from the constant tempo.
+    bool tempoAutomated = false;
+    for (auto& a : project.getAutomations())
+        if (a.getTarget() == "tempo")
+            for (auto& c : project.getClips())
+                tempoAutomated |= c.getKind() == "automation" && c.getRefId() == a.getId();
+
+    if (!tempoAutomated || options.mode == PlayMode::Pattern)
     {
-        // stop the transport after the musical part so the tail does not loop back to the start
-        if (!stopped && pos >= (int) ((double) ticks * samplesPerTick))
+        const double samplesPerTick = options.sampleRate * 60.0 / (project.getBpm() * kPpq);
+        const auto musical = (juce::int64) std::ceil ((double) ticks * samplesPerTick);
+        const auto numSamples = musical + tailSamples;
+        if (numSamples <= 0)
+            return juce::Result::fail ("Nothing to render");
+        if (numSamples > maxSamples)
+            return juce::Result::fail ("Render longer than one hour");
+
+        out.setSize (2, (int) numSamples);
+        out.clear();
+        bool stopped = false;
+        for (juce::int64 pos = 0; pos < numSamples; pos += block)
         {
-            engine.stop();
-            stopped = true;
+            // stop after the musical part so the tail does not loop back to the start
+            if (!stopped && pos >= musical)
+            {
+                engine.stop();
+                stopped = true;
+            }
+            const int n = (int) juce::jmin ((juce::int64) block, numSamples - pos);
+            juce::AudioBuffer<float> view (scratch.getArrayOfWritePointers(), 2, n);
+            engine.renderOffline (view);
+            for (int ch = 0; ch < 2; ++ch)
+                out.copyFrom (ch, (int) pos, view, ch, 0, n);
         }
-        const int n = juce::jmin (block, numSamples - pos);
+        return juce::Result::ok();
+    }
+
+    const auto endTick = juce::jmax ((juce::int64) 0, options.startTick) + ticks;
+    std::vector<float> left, right;
+    auto append = [&] (int n)
+    {
         juce::AudioBuffer<float> view (scratch.getArrayOfWritePointers(), 2, n);
         engine.renderOffline (view);
-        for (int ch = 0; ch < 2; ++ch)
-            out.copyFrom (ch, pos, view, ch, 0, n);
+        left.insert (left.end(), view.getReadPointer (0), view.getReadPointer (0) + n);
+        right.insert (right.end(), view.getReadPointer (1), view.getReadPointer (1) + n);
+    };
+
+    auto last = engine.getTransportState().tick;
+    for (;;)
+    {
+        append (block);
+        const auto now = engine.getTransportState().tick;
+        if (now >= endTick || now < last) // reached the end (or wrapped to the loop start)
+            break;
+        last = now;
+        if ((juce::int64) left.size() > maxSamples)
+            return juce::Result::fail ("Render longer than one hour");
     }
+    engine.stop();
+    for (int done = 0; done < tailSamples; done += block)
+        append (juce::jmin (block, tailSamples - done));
+
+    out.setSize (2, (int) left.size());
+    out.copyFrom (0, 0, left.data(), (int) left.size());
+    out.copyFrom (1, 0, right.data(), (int) right.size());
     return juce::Result::ok();
 }
 
