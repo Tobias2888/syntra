@@ -214,3 +214,51 @@ TEST_CASE ("Effects in a mixer slot change what the engine plays", "[fx][engine]
     engine.rebuildNow();
     CHECK (engine.getSlotProcessor (1, 0) == nullptr);
 }
+
+TEST_CASE ("Sidechain routes duck the target insert", "[fx][engine]")
+{
+    registerCoreBuiltins();
+    auto project = Project::createDefault();
+    auto kick = project->addChannel ("Kick", "builtin:testtone", nullptr);
+    kick.setMixerInsert (1, nullptr);
+    auto bass = project->addChannel ("Bass", "builtin:testtone", nullptr);
+    bass.setMixerInsert (2, nullptr);
+    project->getInsert (2).setSlotProcessor (0, "builtin:compressor", nullptr);
+    Engine engine (project->getState(), project->getUndoManager(), {false, kRate, 512});
+    engine.rebuildNow();
+    auto* comp = engine.getSlotProcessor (2, 0);
+    REQUIRE (comp != nullptr);
+    setParam (*comp, "sidechain", 1.0f);
+    setParam (*comp, "threshold", -40.0f);
+    setParam (*comp, "ratio", 20.0f);
+    setParam (*comp, "attack", 1.0f);
+
+    auto bassLevel = [&] (bool kickPlaying)
+    {
+        engine.rebuildNow();
+        juce::AudioBuffer<float> b (2, 512);
+        engine.renderOffline (b);
+        engine.previewNote (bass.getId(), 45, 1.0f, true);
+        if (kickPlaying)
+            engine.previewNote (kick.getId(), 69, 1.0f, true);
+        juce::AudioBuffer<float> out (2, 9600);
+        engine.renderOffline (out);
+        engine.getInsertMeter (2);
+        engine.renderOffline (out);
+        const float level = engine.getInsertMeter (2).rmsL;
+        engine.previewNote (bass.getId(), 45, 0.0f, false);
+        engine.previewNote (kick.getId(), 69, 0.0f, false);
+        juce::AudioBuffer<float> tail (2, 48000);
+        engine.renderOffline (tail);
+        return juce::Decibels::gainToDecibels (level, -120.0f);
+    };
+
+    const float alone = bassLevel (false);
+    const float noRouteWithKick = bassLevel (true);
+    CHECK (std::abs (alone - noRouteWithKick) < 0.5f); // without a sidechain route the kick does not matter
+
+    project->getInsert (1).addRoute (2, 0.8f, true, nullptr);
+    const float ducked = bassLevel (true);
+    CHECK (ducked < alone - 6.0f);
+    CHECK (std::abs (bassLevel (false) - alone) < 0.5f); // no kick, no ducking
+}

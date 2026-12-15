@@ -45,9 +45,11 @@ struct RenderSnapshot
         std::vector<SlotRender> slots; // in slot order, bypassed slots left out
         float gainL = 1.0f, gainR = 1.0f;
         bool muted = false;
-        float rampL = -1.0f, rampR = -1.0f;       // gains applied last (audio thread); < 0 = none yet
-        std::vector<std::pair<int, float>> sends; // (target position, gain); empty for the master
-        juce::AudioBuffer<float> buffer;          // preallocated to maxBlockSize
+        float rampL = -1.0f, rampR = -1.0f;                  // gains applied last (audio thread); < 0 = none yet
+        std::vector<std::pair<int, float>> sends;            // (target position, gain); empty for the master
+        std::vector<std::pair<int, float>> sidechainSources; // (source position, gain) feeding the slots' sidechain input
+        juce::AudioBuffer<float> sidechain;                  // preallocated when there are sidechain sources
+        juce::AudioBuffer<float> buffer;                     // preallocated to maxBlockSize
     };
 
     double sampleRate = 48000.0;

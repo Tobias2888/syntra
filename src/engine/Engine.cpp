@@ -447,7 +447,7 @@ void Engine::buildMixer (const Project& view, RenderSnapshot& snap)
     // Routing: explicit ROUTE children (non-sidechain) or, without any, the master.
     // Edges that would create a cycle are dropped (that insert then also feeds the master).
     const int n = (int) snap.inserts.size();
-    std::vector<std::vector<std::pair<int, float>>> edges ((size_t) n);
+    std::vector<std::vector<std::pair<int, float>>> edges ((size_t) n), sidechainEdges ((size_t) n);
     for (auto& ins : inserts)
     {
         const int from = posForIndex[ins.getIndex()];
@@ -455,11 +455,12 @@ void Engine::buildMixer (const Project& view, RenderSnapshot& snap)
             continue;
         for (auto& route : ins.getRoutes())
         {
-            if (route.isSidechain())
-                continue; // sidechain inputs: M3
             auto it = posForIndex.find (route.getTargetInsert());
-            if (it != posForIndex.end() && it->second != from)
-                edges[(size_t) from].push_back ({it->second, faderToGain (route.getLevel())});
+            if (it == posForIndex.end() || it->second == from)
+                continue;
+            // sidechain routes only order processing (source before target); the audio goes to the target's
+            // sidechain input instead of its mix
+            (route.isSidechain() ? sidechainEdges : edges)[(size_t) from].push_back ({it->second, faderToGain (route.getLevel())});
         }
     }
 
@@ -469,17 +470,20 @@ void Engine::buildMixer (const Project& view, RenderSnapshot& snap)
     std::function<void (int)> visit = [&] (int v)
     {
         state[(size_t) v] = 1;
-        auto& out = edges[(size_t) v];
-        for (auto it = out.begin(); it != out.end();)
+        for (auto* list : {&edges[(size_t) v], &sidechainEdges[(size_t) v]})
         {
-            if (state[(size_t) it->first] == 1)
+            auto& out = *list;
+            for (auto it = out.begin(); it != out.end();)
             {
-                it = out.erase (it); // back edge -> cycle
-                continue;
+                if (state[(size_t) it->first] == 1)
+                {
+                    it = out.erase (it); // back edge -> cycle
+                    continue;
+                }
+                if (state[(size_t) it->first] == 0)
+                    visit (it->first);
+                ++it;
             }
-            if (state[(size_t) it->first] == 0)
-                visit (it->first);
-            ++it;
         }
         state[(size_t) v] = 2;
         order.push_back (v); // post-order: targets before sources
@@ -493,7 +497,12 @@ void Engine::buildMixer (const Project& view, RenderSnapshot& snap)
         if (edges[(size_t) v].empty())
             edges[(size_t) v].push_back ({0, 1.0f});
         snap.inserts[(size_t) v].sends = edges[(size_t) v];
+        for (auto& [target, gain] : sidechainEdges[(size_t) v])
+            snap.inserts[(size_t) target].sidechainSources.push_back ({v, gain});
     }
+    for (auto& ins : snap.inserts)
+        if (!ins.sidechainSources.empty())
+            ins.sidechain.setSize (2, kInternalBlockSize);
 
     std::reverse (order.begin(), order.end()); // sources before targets
     order.erase (std::remove (order.begin(), order.end(), 0), order.end());

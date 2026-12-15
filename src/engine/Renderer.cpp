@@ -557,11 +557,15 @@ void Renderer::processSlots (RenderSnapshot::InsertRender& ins, int numSamples) 
             for (int c = 0; c < 2; ++c)
                 slot.dry.copyFrom (c, 0, ins.buffer, c, 0, numSamples);
 
-        // the effect works in place on a view of its own buffer (extra channels, e.g. sidechain, are silent for now)
+        // the effect works in place on a view of its own buffer (channels 2-3 carry the sidechain input when the insert has sidechain
+        // sources)
         juce::AudioBuffer<float> view (slot.work.getArrayOfWritePointers(), channels, numSamples);
         view.clear();
         for (int c = 0; c < juce::jmin (2, channels); ++c)
             view.copyFrom (c, 0, ins.buffer, c, 0, numSamples);
+        if (channels >= 4 && !ins.sidechainSources.empty()) // sidechain input bus = channels 2-3
+            for (int c = 0; c < 2; ++c)
+                view.copyFrom (2 + c, 0, ins.sidechain, c, 0, numSamples);
         proc->processBlock (view, slot.midi);
         slot.midi.clear();
 
@@ -620,6 +624,13 @@ void Renderer::processChunk (float* const* output, int numOutputChannels, int of
     for (int pos : current->insertOrder)
     {
         auto& ins = current->inserts[(size_t) pos];
+        if (!ins.sidechainSources.empty())
+        {
+            ins.sidechain.clear (0, numSamples);
+            for (auto& [source, gain] : ins.sidechainSources) // sources were processed earlier (dependency order)
+                for (int c = 0; c < 2; ++c)
+                    ins.sidechain.addFrom (c, 0, current->inserts[(size_t) source].buffer, c, 0, numSamples, gain);
+        }
         processSlots (ins, numSamples); // effects are pre-fader
         const float toL = ins.muted ? 0.0f : ins.gainL, toR = ins.muted ? 0.0f : ins.gainR;
         const float fromL = ins.rampL < 0.0f ? toL : ins.rampL, fromR = ins.rampR < 0.0f ? toR : ins.rampR;
