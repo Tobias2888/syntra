@@ -60,6 +60,28 @@ CompiledSequence compilePattern (const Pattern&, const ChannelPlayMap&, float sw
     The length is the end of the last clip rounded up to a whole bar (at least one bar). */
 CompiledSequence compileSong (const Project&, const ChannelPlayMap&, float swing);
 
+/** One piece of an automation curve on the song timeline. */
+struct AutomationSegment
+{
+    juce::int64 start = 0, end = 0; // [start, end)
+    float from = 0.0f, to = 0.0f;   // normalized values
+    float tension = 0.0f;           // -1..1, bends the curve
+    int shape = 0;                  // 0 linear, 1 hold (stay at `from`), 2 smooth (S-curve)
+};
+
+/** A compiled automation clip set for one target. Values are normalized 0..1. */
+struct AutomationLane
+{
+    std::vector<AutomationSegment> segments; // sorted, non-overlapping
+
+    /** Value at `tick`; false if the tick is before the first segment (automation not active yet).
+        After a segment ends the value holds until the next one starts. */
+    bool valueAt (double tick, float& value) const noexcept;
+};
+
+/** Builds a lane from an automation's points and the playlist clips that use it (kind "automation"). */
+AutomationLane compileAutomation (const Automation&, const std::vector<Clip>& clips);
+
 /** Applies swing to a tick position. */
 juce::int64 applySwing (juce::int64 tick, float swing) noexcept;
 } // namespace syntra

@@ -42,6 +42,12 @@ juce::Result renderToWavFile (const Project&, const RenderOptions&, const juce::
 
 AudioStats analyse (const juce::AudioBuffer<float>&, double sampleRate);
 
+/** Average level per octave band (centres 31.5 Hz .. 16 kHz) in dBFS of the mono sum, from an FFT. */
+std::vector<std::pair<double, double>> octaveSpectrum (const juce::AudioBuffer<float>&, double sampleRate);
+
+/** Reads an audio file (WAV, AIFF, FLAC, OGG, MP3) into a stereo buffer; at most `maxSeconds`. */
+juce::Result readAudioFile (const juce::File&, juce::AudioBuffer<float>& out, double& sampleRate, double maxSeconds = 600.0);
+
 /** Integrated loudness in LUFS (ITU-R BS.1770-4, gated). Returns -100 for silence. */
 double integratedLoudness (const juce::AudioBuffer<float>&, double sampleRate);
 

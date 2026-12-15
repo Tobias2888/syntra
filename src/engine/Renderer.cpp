@@ -180,6 +180,7 @@ void Renderer::handleCommand (const EngineCommand& c) noexcept
         tick.store ((juce::int64) playPos);
         break;
     case EngineCommand::Type::SetPosition:
+        samplePosition = 0;
         if (current != nullptr)
             releaseActiveNotes (*current);
         playPos = (double) juce::jmax ((juce::int64) 0, c.a);
@@ -260,13 +261,30 @@ void Renderer::handleLiveMidi() noexcept
     {
         if (current == nullptr)
             continue;
+
+        // A note-off goes to the channel its note-on went to, even if the selection changed meanwhile (issue #14).
+        juce::int64 target = current->liveChannelHash;
+        const auto type = m.data[0] & 0xf0;
+        const bool isNote = m.size == 3 && (type == 0x90 || type == 0x80);
+        if (isNote)
+        {
+            auto& held = liveNoteChannel[(size_t) (m.data[0] & 0x0f)][(size_t) (m.data[1] & 0x7f)];
+            if (type == 0x90 && m.data[2] > 0)
+                held = target;
+            else
+            {
+                if (held != 0)
+                    target = held;
+                held = 0;
+            }
+        }
+
         for (auto& ch : current->channels)
         {
-            if (ch.idHash != current->liveChannelHash)
+            if (ch.idHash != target)
                 continue;
             ch.midi.addEvent (m.data, m.size, 0);
-            const auto type = m.data[0] & 0xf0;
-            if (playing.load() && recordArmed.load() && m.size == 3 && (type == 0x90 || type == 0x80))
+            if (playing.load() && recordArmed.load() && isNote)
                 recorded.push ({(juce::int64) playPos, ch.idHash, m.data[0], m.data[1], m.data[2]});
             break;
         }
@@ -514,15 +532,130 @@ void Renderer::process (float* const* output, int numOutputChannels, int numSamp
     if (!ready)
         return;
 
-    const int chunk = juce::jmax (1, current->maxBlockSize);
+    // with automation the chunks are short so values update every kAutomationBlockSize samples
+    const int chunk =
+        juce::jmax (1, current->automations.empty() ? current->maxBlockSize : juce::jmin (current->maxBlockSize, kAutomationBlockSize));
     for (int offset = 0; offset < numSamples; offset += chunk)
         processChunk (output, numOutputChannels, offset, juce::jmin (chunk, numSamples - offset));
 
     mixPreview (output, numOutputChannels, numSamples);
 }
 
+void Renderer::updatePlayHead() noexcept
+{
+    juce::AudioPlayHead::PositionInfo p;
+    p.setBpm (current->bpm);
+    p.setTimeSignature (
+        juce::AudioPlayHead::TimeSignature{current->beatsPerBar, (int) (kPpq * 4 / juce::jmax ((juce::int64) 1, current->beatTicks))});
+    p.setIsPlaying (playing.load());
+    p.setIsRecording (playing.load() && recordArmed.load());
+    const double ppq = playPos / kPpq;
+    p.setPpqPosition (ppq);
+    const double beatsPerBar = current->beatsPerBar * (double) current->beatTicks / kPpq;
+    p.setPpqPositionOfLastBarStart (std::floor (ppq / beatsPerBar) * beatsPerBar);
+    p.setTimeInSeconds (ppq * 60.0 / current->bpm);
+    p.setTimeInSamples (samplePosition);
+    p.setIsLooping (loopEnd.load() > loopStart.load());
+    if (loopEnd.load() > loopStart.load())
+        p.setLoopPoints (juce::AudioPlayHead::LoopPoints{(double) loopStart.load() / kPpq, (double) loopEnd.load() / kPpq});
+    playHead.info = p;
+}
+
+void Renderer::processSlots (RenderSnapshot::InsertRender& ins, int numSamples) noexcept
+{
+    for (auto& slot : ins.slots)
+    {
+        auto* proc = slot.processor.get();
+        const int channels =
+            juce::jmin (slot.work.getNumChannels(), juce::jmax (proc->getTotalNumInputChannels(), proc->getTotalNumOutputChannels()));
+        if (channels <= 0)
+            continue;
+
+        const bool mixDry = slot.mix < 0.999f;
+        if (mixDry)
+            for (int c = 0; c < 2; ++c)
+                slot.dry.copyFrom (c, 0, ins.buffer, c, 0, numSamples);
+
+        // the effect works in place on a view of its own buffer (channels 2-3 carry the sidechain input when the insert has sidechain
+        // sources)
+        juce::AudioBuffer<float> view (slot.work.getArrayOfWritePointers(), channels, numSamples);
+        view.clear();
+        for (int c = 0; c < juce::jmin (2, channels); ++c)
+            view.copyFrom (c, 0, ins.buffer, c, 0, numSamples);
+        if (channels >= 4 && !ins.sidechainSources.empty()) // sidechain input bus = channels 2-3
+            for (int c = 0; c < 2; ++c)
+                view.copyFrom (2 + c, 0, ins.sidechain, c, 0, numSamples);
+        proc->processBlock (view, slot.midi);
+        slot.midi.clear();
+
+        const int outChannels = juce::jmax (1, juce::jmin (channels, proc->getTotalNumOutputChannels()));
+        for (int c = 0; c < 2; ++c)
+            ins.buffer.copyFrom (c, 0, view, juce::jmin (c, outChannels - 1), 0, numSamples);
+
+        if (mixDry)
+            for (int c = 0; c < 2; ++c)
+            {
+                ins.buffer.applyGain (c, 0, numSamples, slot.mix);
+                ins.buffer.addFrom (c, 0, slot.dry, c, 0, numSamples, 1.0f - slot.mix);
+            }
+    }
+}
+
+namespace
+{
+    void panGains (float volume, float pan, float& l, float& r) noexcept
+    {
+        const float g = faderToGain (volume);
+        l = g * juce::jmin (1.0f, 1.0f - pan);
+        r = g * juce::jmin (1.0f, 1.0f + pan);
+    }
+} // namespace
+
+void Renderer::applyAutomation() noexcept
+{
+    using Kind = RenderSnapshot::AutomationRender::Kind;
+    for (auto& a : current->automations)
+    {
+        float v = 0.0f;
+        if (!a.lane.valueAt (playPos, v))
+            continue;
+        switch (a.kind)
+        {
+        case Kind::ChannelVolume:
+        case Kind::ChannelPan:
+        {
+            auto& ch = current->channels[(size_t) a.index];
+            (a.kind == Kind::ChannelVolume ? ch.volume : ch.pan) = a.kind == Kind::ChannelVolume ? v : v * 2.0f - 1.0f;
+            panGains (ch.volume, ch.pan, ch.gainL, ch.gainR);
+            break;
+        }
+        case Kind::InsertVolume:
+        case Kind::InsertPan:
+        {
+            auto& ins = current->inserts[(size_t) a.index];
+            (a.kind == Kind::InsertVolume ? ins.volume : ins.pan) = a.kind == Kind::InsertVolume ? v : v * 2.0f - 1.0f;
+            panGains (ins.volume, ins.pan, ins.gainL, ins.gainR);
+            break;
+        }
+        case Kind::MasterVolume:
+            current->mainGain = faderToGain (v);
+            break;
+        case Kind::Tempo:
+            current->bpm = kAutomationMinBpm + (double) v * (kAutomationMaxBpm - kAutomationMinBpm);
+            bpm.store (current->bpm);
+            break;
+        case Kind::Param:
+            a.param.setFromAutomation (v);
+            break;
+        }
+    }
+}
+
 void Renderer::processChunk (float* const* output, int numOutputChannels, int offset, int numSamples) noexcept
 {
+    if (playing.load() && mode.load() == 1 && !current->automations.empty())
+        applyAutomation();
+    updatePlayHead();
     if (playing.load())
         scheduleSequence (numSamples);
 
@@ -562,6 +695,14 @@ void Renderer::processChunk (float* const* output, int numOutputChannels, int of
     for (int pos : current->insertOrder)
     {
         auto& ins = current->inserts[(size_t) pos];
+        if (!ins.sidechainSources.empty())
+        {
+            ins.sidechain.clear (0, numSamples);
+            for (auto& [source, gain] : ins.sidechainSources) // sources were processed earlier (dependency order)
+                for (int c = 0; c < 2; ++c)
+                    ins.sidechain.addFrom (c, 0, current->inserts[(size_t) source].buffer, c, 0, numSamples, gain);
+        }
+        processSlots (ins, numSamples); // effects are pre-fader
         const float toL = ins.muted ? 0.0f : ins.gainL, toR = ins.muted ? 0.0f : ins.gainR;
         const float fromL = ins.rampL < 0.0f ? toL : ins.rampL, fromR = ins.rampR < 0.0f ? toR : ins.rampR;
         ins.rampL = toL;
@@ -600,5 +741,8 @@ void Renderer::processChunk (float* const* output, int numOutputChannels, int of
 
     if (numClicks > 0 || clickRemaining > 0)
         renderClicks (output, numOutputChannels, offset, numSamples);
+
+    if (playing.load())
+        samplePosition += numSamples;
 }
 } // namespace syntra

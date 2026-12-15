@@ -2,6 +2,35 @@
 
 namespace syntra
 {
+ParamRef::ParamRef (juce::RangedAudioParameter* p)
+    : param (p)
+    , asFloat (dynamic_cast<juce::AudioParameterFloat*> (p))
+    , asChoice (dynamic_cast<juce::AudioParameterChoice*> (p))
+    , asBool (dynamic_cast<juce::AudioParameterBool*> (p))
+    , asInt (dynamic_cast<juce::AudioParameterInt*> (p))
+{
+}
+
+float ParamRef::load() const noexcept
+{
+    if (asFloat != nullptr)
+        return asFloat->get();
+    if (asChoice != nullptr)
+        return (float) asChoice->getIndex();
+    if (asBool != nullptr)
+        return asBool->get() ? 1.0f : 0.0f;
+    if (asInt != nullptr)
+        return (float) asInt->get();
+    return param != nullptr ? param->convertFrom0to1 (param->getValue()) : 0.0f;
+}
+
+ParamRef BuiltinProcessor::paramRef (const juce::String& id) const
+{
+    auto* p = apvts.getParameter (id);
+    jassert (p != nullptr);
+    return ParamRef (p);
+}
+
 BuiltinProcessor::BuiltinProcessor (juce::String id, ProcessorKind k, const BusesProperties& buses,
                                     juce::AudioProcessorValueTreeState::ParameterLayout layout)
     : juce::AudioProcessor (buses), apvts (*this, nullptr, "PARAMS", std::move (layout)), typeId (std::move (id)), kind (k)

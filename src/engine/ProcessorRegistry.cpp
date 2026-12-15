@@ -1,6 +1,7 @@
 #include "engine/ProcessorRegistry.h"
 
 #include "engine/TestToneInstrument.h"
+#include "fx/Effects.h"
 
 namespace syntra
 {
@@ -62,6 +63,7 @@ std::unique_ptr<juce::AudioProcessor> createProcessorForType (const juce::String
 
 void registerCoreBuiltins()
 {
+    fx::registerFxBuiltins();
     registerBuiltin ({TestToneInstrument::kTypeId, "Test Tone", "Utility", ProcessorKind::Instrument,
                       [] { return std::make_unique<TestToneInstrument>(); }});
 }

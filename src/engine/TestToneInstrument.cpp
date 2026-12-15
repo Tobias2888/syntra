@@ -22,9 +22,9 @@ namespace
 TestToneInstrument::TestToneInstrument()
     : BuiltinProcessor (kTypeId, ProcessorKind::Instrument, defaultBuses (ProcessorKind::Instrument), createLayout())
 {
-    gainParam = apvts.getRawParameterValue ("gain");
-    attackParam = apvts.getRawParameterValue ("attack");
-    releaseParam = apvts.getRawParameterValue ("release");
+    gainParam = paramRef ("gain");
+    attackParam = paramRef ("attack");
+    releaseParam = paramRef ("release");
 }
 
 void TestToneInstrument::prepareToPlay (double sr, int)
@@ -74,9 +74,9 @@ void TestToneInstrument::handleMidi (const juce::MidiMessage& m) noexcept
 
 void TestToneInstrument::renderVoices (juce::AudioBuffer<float>& buffer, int start, int num) noexcept
 {
-    const float gain = gainParam->load();
-    const float attackStep = 1.0f / (float) juce::jmax (1.0, attackParam->load() * 0.001 * sampleRate);
-    const float releaseStep = 1.0f / (float) juce::jmax (1.0, releaseParam->load() * 0.001 * sampleRate);
+    const float gain = gainParam.load();
+    const float attackStep = 1.0f / (float) juce::jmax (1.0, attackParam.load() * 0.001 * sampleRate);
+    const float releaseStep = 1.0f / (float) juce::jmax (1.0, releaseParam.load() * 0.001 * sampleRate);
     const int numChannels = buffer.getNumChannels();
 
     for (auto& v : voices)
