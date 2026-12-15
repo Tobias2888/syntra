@@ -58,6 +58,7 @@ add_library(syntra-ui STATIC
     ui/DeletionEffect.cpp
     ui/DemoProject.cpp
     ui/DockLayout.cpp
+    ui/EndlessDrag.cpp
     ui/HorizontalScroll.cpp
     ui/Icons.cpp
     ui/InstrumentPanel.cpp

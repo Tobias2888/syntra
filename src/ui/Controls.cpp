@@ -49,6 +49,7 @@ void ParameterSlider::mouseDown (const juce::MouseEvent& event)
     {
         lastPosition = event.position;
         scaledPosition = event.position;
+        endlessDrag.start (localPointToGlobal (event.position));
         const float thumb = getSliderStyle() == LinearVertical ? getPositionOfValue (getValue()) : event.position.y;
         if (event.mods.isShiftDown() || std::abs (thumb - event.position.y) < kThumbGrabDistance)
         {
@@ -68,19 +69,33 @@ void ParameterSlider::mouseDrag (const juce::MouseEvent& event)
     if (event.mods.isPopupMenu() || event.mods.isMiddleButtonDown())
         return;
 
-    if (dragging && getSliderStyle() != LinearVertical && event.mouseWasDraggedSinceMouseDown())
-    {
-        event.source.enableUnboundedMouseMovement (true, false);
-    }
-    const juce::Point<float> delta = getScaledDrag (event, lastPosition);
     if (getSliderStyle() == LinearVertical)
     {
-        scaledPosition += delta;
+        scaledPosition += getScaledDrag (event, lastPosition);
         Slider::mouseDrag (event.withNewPosition (scaledPosition));
         return;
     }
-    if (!dragging)
-        return;
+    if (dragging)
+    {
+        dragEndlessly (event);
+    }
+}
+
+void ParameterSlider::dragEndlessly (const juce::MouseEvent& event)
+{
+    juce::MouseInputSource source = event.source;
+    const bool movesCursor = isShowing() && source.isMouse() && event.mouseWasDraggedSinceMouseDown();
+    if (movesCursor && !std::exchange (cursorHidden, true))
+    {
+        setMouseCursor (juce::MouseCursor::NoCursor);
+    }
+
+    const juce::Displays::Display* display =
+        movesCursor ? juce::Desktop::getInstance().getDisplays().getDisplayForRect (getScreenBounds()) : nullptr;
+    const juce::Rectangle<float> screen = display != nullptr ? display->logicalBounds.toFloat() : juce::Rectangle<float>();
+    juce::Point<float> delta = endlessDrag.move (localPointToGlobal (event.position), screen,
+                                                 [&source] (juce::Point<float> position) { source.setScreenPosition (position); });
+    delta *= event.mods.isShiftDown() ? kFineFactor : 1.0f;
 
     const float distance = getSliderStyle() == RotaryHorizontalVerticalDrag ? delta.x - delta.y : -delta.y;
     exactProportion = juce::jlimit (0.0, 1.0, exactProportion + static_cast<double> (distance) / getMouseDragSensitivity());
@@ -92,10 +107,10 @@ void ParameterSlider::mouseUp (const juce::MouseEvent& event)
     if (!dragging && (event.mods.isPopupMenu() || event.mods.isMiddleButtonDown()))
         return;
 
-    if (event.source.isUnboundedMouseMovementEnabled())
+    if (std::exchange (cursorHidden, false))
     {
         juce::MouseInputSource source = event.source;
-        source.enableUnboundedMouseMovement (false);
+        setMouseCursor (juce::MouseCursor::UpDownResizeCursor);
         source.setScreenPosition (source.getLastMouseDownPosition());
     }
     Slider::mouseUp (event);

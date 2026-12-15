@@ -516,6 +516,38 @@ TEST_CASE ("Shift makes value changes much finer", "[ui][controls]")
     CHECK (fader.getValue() < 0.2);
 }
 
+TEST_CASE ("Endless dragging counts every movement once", "[ui][controls]")
+{
+    const juce::Rectangle<float> screen (0.0f, 0.0f, 1200.0f, 900.0f);
+    EndlessDrag drag;
+    juce::Point<float> cursor (400.0f, 160.0f);
+    drag.start (cursor);
+
+    std::optional<juce::Point<float>> requested;
+    int delay = 0;
+    int numMoves = 0;
+    float total = 0.0f;
+    for (int i = 0; i < 300; ++i)
+    {
+        cursor.y -= 12.0f;
+        total += drag.move (cursor, screen,
+                            [&] (juce::Point<float> position)
+                            {
+                                requested = position;
+                                delay = 5;
+                                ++numMoves;
+                            })
+                     .y;
+        if (requested.has_value() && --delay == 0)
+        {
+            cursor = *requested;
+            requested.reset();
+        }
+    }
+    CHECK (numMoves > 3);
+    CHECK (std::abs (total + 3600.0f) < 0.5f);
+}
+
 TEST_CASE ("The tempo can be dragged, scrolled and typed", "[ui][controls]")
 {
     UiFixture ui;

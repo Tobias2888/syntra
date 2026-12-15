@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ui/EndlessDrag.h"
 #include "ui/Theme.h"
 #include "ui/UiContext.h"
 
@@ -30,6 +31,7 @@ protected:
     void changeValue (double value, bool continuesEdit);
 
 private:
+    void dragEndlessly (const juce::MouseEvent& event);
     void startedDragging() override;
     void stoppedDragging() override;
     void valueChanged() override;
@@ -39,7 +41,9 @@ private:
     double initialValue;
     juce::Point<float> lastPosition;
     juce::Point<float> scaledPosition;
+    EndlessDrag endlessDrag;
     double exactProportion = 0.0;
+    bool cursorHidden = false;
     bool dragging = false;
     bool continuing = false;
 };
