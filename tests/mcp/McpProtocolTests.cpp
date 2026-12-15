@@ -124,21 +124,21 @@ TEST_CASE ("Modern requests are validated", "[mcp]")
     CHECK (discover["supportedVersions"][0].toString() == "2026-07-28");
     CHECK (discover["resultType"].toString() == "complete");
     CHECK (discover["cacheScope"].toString() == "public");
-    CHECK ((int)discover["ttlMs"] > 0);
+    CHECK ((int) discover["ttlMs"] > 0);
 
     HttpRequest r;
     r.body = R"({"jsonrpc":"2.0","id":1,"method":"tools/list","params":{)" + meta() + "}}";
     r.protocolVersionHeader = kModernVersion; // Mcp-Method missing
     auto bad = d.handle (r);
     CHECK (bad.status == 400);
-    CHECK ((int)juce::JSON::parse (bad.body)["error"]["code"] == -32020);
+    CHECK ((int) juce::JSON::parse (bad.body)["error"]["code"] == -32020);
 
     r.body =
         R"({"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2030-01-01","io.modelcontextprotocol/clientCapabilities":{}}}})";
     r.methodHeader = "tools/list";
     auto unsupported = d.handle (r);
     CHECK (unsupported.status == 400);
-    CHECK ((int)juce::JSON::parse (unsupported.body)["error"]["code"] == -32022);
+    CHECK ((int) juce::JSON::parse (unsupported.body)["error"]["code"] == -32022);
 
     auto unknown = modernCall (d, "does/not/exist", "");
     CHECK (unknown.status == 404);
@@ -157,12 +157,12 @@ TEST_CASE ("Composition tools edit the project with one undo step each", "[mcp]"
     auto& um = host.project->getUndoManager();
 
     auto added = callTool (d, "add_channel", R"({"name":"Kick","processorType":"builtin:testtone"})");
-    CHECK_FALSE ((bool)added["isError"]);
+    CHECK_FALSE ((bool) added["isError"]);
     REQUIRE (host.project->getChannels().size() == 1);
     CHECK (um.getUndoDescription() == "AI: add_channel");
 
     auto steps = callTool (d, "set_steps", R"({"channel":"kick","steps":"x---x---x--- X---","key":"C3"})");
-    CHECK_FALSE ((bool)steps["isError"]);
+    CHECK_FALSE ((bool) steps["isError"]);
     auto notes = host.project->getCurrentPattern().getNoteList (host.project->getChannels()[0].getId(), false, nullptr).getNotes();
     REQUIRE (notes.size() == 4);
     CHECK (notes[0].getKey() == 48);
@@ -173,7 +173,7 @@ TEST_CASE ("Composition tools edit the project with one undo step each", "[mcp]"
     CHECK (host.project->getCurrentPattern().getLengthTicks() == 24 * kPpq); // extended to whole bars
 
     auto pattern = callTool (d, "get_pattern", "{}");
-    CHECK ((int)pattern["structuredContent"]["noteCount"] == 5);
+    CHECK ((int) pattern["structuredContent"]["noteCount"] == 5);
 
     um.undo(); // add_notes
     CHECK (host.project->getCurrentPattern().getLengthTicks() == 16 * kPpq);
@@ -191,15 +191,15 @@ TEST_CASE ("Tool errors are reported and leave no partial edits", "[mcp]")
 
     // second note has an invalid key -> whole call fails, first note must not remain
     auto r = callTool (d, "add_notes", R"({"channel":"Lead","notes":[{"start":0,"key":60},{"start":1,"key":"H9"}]})");
-    CHECK ((bool)r["isError"]);
+    CHECK ((bool) r["isError"]);
     CHECK (host.project->toXmlString() == before);
 
-    CHECK ((bool)callTool (d, "add_channel", R"({"name":"X","processorType":"builtin:nope"})")["isError"]);
-    CHECK ((bool)callTool (d, "remove_notes", "{}")["isError"]); // needs all=true
-    CHECK ((bool)callTool (d, "open_project", R"({"path":"/etc/passwd"})")["isError"]);
+    CHECK ((bool) callTool (d, "add_channel", R"({"name":"X","processorType":"builtin:nope"})")["isError"]);
+    CHECK ((bool) callTool (d, "remove_notes", "{}")["isError"]); // needs all=true
+    CHECK ((bool) callTool (d, "open_project", R"({"path":"/etc/passwd"})")["isError"]);
 
     auto unknownTool = modernCall (d, "tools/call", R"("name":"nope","arguments":{})", "nope");
-    CHECK ((int)juce::JSON::parse (unknownTool.body)["error"]["code"] == -32602);
+    CHECK ((int) juce::JSON::parse (unknownTool.body)["error"]["code"] == -32602);
 
     CHECK (getAiLog().back().isError);
 }
@@ -212,10 +212,10 @@ TEST_CASE ("Render tool reports audio statistics", "[mcp][render]")
     callTool (d, "add_channel", R"({"name":"Tone","processorType":"builtin:testtone"})");
     callTool (d, "set_steps", R"({"channel":"Tone","steps":"x-x-x-x-","key":69})");
     auto r = callTool (d, "render", R"({"mode":"pattern","tailSeconds":0.5,"fileName":"test"})");
-    REQUIRE_FALSE ((bool)r["isError"]);
+    REQUIRE_FALSE ((bool) r["isError"]);
     const auto stats = r["structuredContent"];
-    CHECK_FALSE ((bool)stats["silent"]);
-    CHECK ((double)stats["durationSeconds"] > 8.0);
+    CHECK_FALSE ((bool) stats["silent"]);
+    CHECK ((double) stats["durationSeconds"] > 8.0);
     CHECK (juce::File (stats["file"].toString()).existsAsFile());
     juce::File (stats["file"].toString()).deleteFile();
 }
@@ -231,7 +231,7 @@ TEST_CASE ("Resources list and read", "[mcp]")
     CHECK (juce::JSON::parse (project.body)["result"]["contents"][0]["text"].toString().contains ("<PROJECT"));
 
     auto missing = modernCall (d, "resources/read", R"("uri":"syntra://nope")", "syntra://nope");
-    CHECK ((int)juce::JSON::parse (missing.body)["error"]["code"] == -32602);
+    CHECK ((int) juce::JSON::parse (missing.body)["error"]["code"] == -32602);
 }
 
 TEST_CASE ("Key names parse like C4 = 60", "[mcp]")

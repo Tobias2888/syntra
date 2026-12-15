@@ -47,16 +47,16 @@ namespace
     juce::UndoManager* um() { return &project().getUndoManager(); }
 
     double round3 (double x) { return std::round (x * 1000.0) / 1000.0; }
-    double ticksToBeats (juce::int64 t) { return round3 ((double)t / kPpq); }
+    double ticksToBeats (juce::int64 t) { return round3 ((double) t / kPpq); }
 
     juce::int64 beatsToTicks (const juce::var& v, const juce::String& what)
     {
         if (!(v.isDouble() || v.isInt() || v.isInt64()))
             fail (what + " must be a number of beats");
-        const double beats = (double)v;
+        const double beats = (double) v;
         if (!std::isfinite (beats) || std::abs (beats) > 100000.0)
             fail (what + " is out of range");
-        return (juce::int64)std::llround (beats * kPpq);
+        return (juce::int64) std::llround (beats * kPpq);
     }
 
     bool has (const juce::var& args, const char* name)
@@ -71,7 +71,7 @@ namespace
         const auto v = args[name];
         if (!(v.isDouble() || v.isInt() || v.isInt64() || v.isBool()))
             fail (juce::String (name) + " must be a number");
-        return (double)v;
+        return (double) v;
     }
 
     juce::String text (const juce::var& args, const char* name, const juce::String& fallback = {})
@@ -88,7 +88,7 @@ namespace
     {
         if (v.isInt() || v.isInt64() || v.isDouble())
         {
-            const int k = juce::roundToInt ((double)v);
+            const int k = juce::roundToInt ((double) v);
             if (k < 0 || k > 127)
                 fail ("key must be 0..127");
             return k;
@@ -180,7 +180,7 @@ namespace
             if (channelFilter.isNotEmpty() && list.getChannelId() != channelFilter)
                 continue;
             auto notes = list.getNotes();
-            count += (int)notes.size();
+            count += (int) notes.size();
             if (!withNotes)
                 continue;
             std::sort (notes.begin(), notes.end(), [] (const Note& a, const Note& b)
@@ -259,7 +259,7 @@ namespace
                          .set ("currentPatternId", p.getCurrentPattern().getId())
                          .set ("channels", channels)
                          .set ("patterns", patterns)
-                         .set ("clipCount", (int)p.getClips().size())
+                         .set ("clipCount", (int) p.getClips().size())
                          .set ("songLengthBeats", ticksToBeats (compileSong (p, {}, 0.0f).length))
                          .set ("transport", transportToVar()));
              });
@@ -312,7 +312,7 @@ namespace
                      if (t.isMuted() || t.getName() != "Track " + juce::String (t.getIndex() + 1))
                          tracks.add (O().set ("track", t.getIndex() + 1).set ("name", t.getName()).set ("muted", t.isMuted()));
                  return ToolResult::json (
-                     O().set ("clips", clips).set ("customTracks", tracks).set ("numTracks", (int)project().getTracks().size()));
+                     O().set ("clips", clips).set ("customTracks", tracks).set ("numTracks", (int) project().getTracks().size()));
              });
 
         add ("list_mixer", "Mixer inserts that are in use or changed: volume, pan, mute, routing and effect slots. Insert 0 is the master.",
@@ -327,7 +327,7 @@ namespace
                  {
                      const bool changed = ins.getVolume() != 0.8f || ins.getPan() != 0.0f || ins.isMuted() || !ins.getSlots().empty() ||
                                           !ins.getRoutes().empty();
-                     if (!(bool)args["all"] && used.count (ins.getIndex()) == 0 && !changed)
+                     if (!(bool) args["all"] && used.count (ins.getIndex()) == 0 && !changed)
                          continue;
                      juce::Array<juce::var> routes, slots;
                      for (auto& r : ins.getRoutes())
@@ -477,7 +477,7 @@ namespace
                      fail ("Unknown processorType '" + type + "' (see list_processors)");
                  auto ch = project().addChannel (text (args, "name"), type, um());
                  if (has (args, "insert"))
-                     ch.setMixerInsert ((int)number (args, "insert", 0), um());
+                     ch.setMixerInsert ((int) number (args, "insert", 0), um());
                  return ToolResult::json (channelToVar (ch));
              });
 
@@ -501,19 +501,19 @@ namespace
                  if (has (args, "name"))
                      ch.setName (text (args, "name"), um());
                  if (has (args, "volume"))
-                     ch.setVolume ((float)number (args, "volume", 0.8), um());
+                     ch.setVolume ((float) number (args, "volume", 0.8), um());
                  if (has (args, "volumeDb"))
-                     ch.setVolume (gainToFader (juce::Decibels::decibelsToGain ((float)number (args, "volumeDb", 0.0), -100.0f)), um());
+                     ch.setVolume (gainToFader (juce::Decibels::decibelsToGain ((float) number (args, "volumeDb", 0.0), -100.0f)), um());
                  if (has (args, "pan"))
-                     ch.setPan ((float)number (args, "pan", 0.0), um());
+                     ch.setPan ((float) number (args, "pan", 0.0), um());
                  if (has (args, "pitch"))
-                     ch.setPitch ((float)number (args, "pitch", 0.0), um());
+                     ch.setPitch ((float) number (args, "pitch", 0.0), um());
                  if (has (args, "mute"))
-                     ch.setMuted ((bool)args["mute"], um());
+                     ch.setMuted ((bool) args["mute"], um());
                  if (has (args, "solo"))
-                     ch.setSolo ((bool)args["solo"], um());
+                     ch.setSolo ((bool) args["solo"], um());
                  if (has (args, "insert"))
-                     ch.setMixerInsert ((int)number (args, "insert", 0), um());
+                     ch.setMixerInsert ((int) number (args, "insert", 0), um());
                  if (has (args, "colour"))
                      ch.setColour (juce::Colour::fromString (text (args, "colour").removeCharacters ("#").paddedLeft ('f', 8)), um());
                  return ToolResult::json (channelToVar (ch));
@@ -555,13 +555,13 @@ namespace
                      const auto length = has (n, "length") ? beatsToTicks (n["length"], "length") : kPpq / 4;
                      if (start < 0 || length <= 0)
                          fail ("start must be >= 0 and length > 0");
-                     const float velocity = has (n, "velocity") ? (float)(double)n["velocity"] : 0.8f;
+                     const float velocity = has (n, "velocity") ? (float) (double) n["velocity"] : 0.8f;
                      list.addNote (start, length, parseKey (n["key"]), velocity, um());
                      maxEnd = juce::jmax (maxEnd, start + length);
                  }
                  if (maxEnd > p.getLengthTicks())
                  {
-                     const juce::int64 bar = (juce::int64)kPpq * 4;
+                     const juce::int64 bar = (juce::int64) kPpq * 4;
                      p.setLengthTicks (((maxEnd + bar - 1) / bar) * bar, um());
                  }
                  return ToolResult::json (
@@ -580,7 +580,7 @@ namespace
              {
                  auto p = findPattern (args);
                  const bool filtered = has (args, "channel") || has (args, "key") || has (args, "fromBeat") || has (args, "toBeat");
-                 if (!filtered && !(bool)args["all"])
+                 if (!filtered && !(bool) args["all"])
                      fail ("No filter given; pass all=true to remove every note of the pattern");
                  const auto channelId = has (args, "channel") ? findChannel (args["channel"]).getId() : juce::String();
                  const int key = has (args, "key") ? parseKey (args["key"]) : -1;
@@ -611,7 +611,7 @@ namespace
              [] (const juce::var& args)
              {
                  auto p = findPattern (args);
-                 const int semis = (int)number (args, "semitones", 0);
+                 const int semis = (int) number (args, "semitones", 0);
                  const auto channelId = has (args, "channel") ? findChannel (args["channel"]).getId() : juce::String();
                  int count = 0;
                  for (auto& list : p.getNoteLists())
@@ -645,8 +645,8 @@ namespace
                          for (auto& n : list.getNotes())
                          {
                              const auto snapped = ((n.getStart() + grid / 2) / grid) * grid;
-                             n.setStart (n.getStart() + (juce::int64)std::llround ((double)(snapped - n.getStart()) * strength), um());
-                             if ((bool)args["lengths"])
+                             n.setStart (n.getStart() + (juce::int64) std::llround ((double) (snapped - n.getStart()) * strength), um());
+                             if ((bool) args["lengths"])
                                  n.setLength (juce::jmax (grid, ((n.getLength() + grid / 2) / grid) * grid), um());
                              ++count;
                          }
@@ -678,7 +678,7 @@ namespace
                      fail ("stepBeats must be > 0");
                  const auto startTick = has (args, "startBeat") ? beatsToTicks (args["startBeat"], "startBeat") : 0;
                  const int key = has (args, "key") ? parseKey (args["key"]) : 72;
-                 const float velocity = (float)juce::jlimit (0.0, 1.0, number (args, "velocity", 0.78));
+                 const float velocity = (float) juce::jlimit (0.0, 1.0, number (args, "velocity", 0.78));
                  const auto endTick = startTick + stepTicks * steps.length();
 
                  auto list = p.getNoteList (ch.getId(), true, um());
@@ -712,7 +712,7 @@ namespace
              [] (const juce::var& args)
              {
                  auto p = findPattern (args);
-                 const int track = (int)number (args, "track", 1);
+                 const int track = (int) number (args, "track", 1);
                  if (track < 1 || track > 500)
                      fail ("track must be 1..500");
                  const auto start = beatsToTicks (args["startBeat"], "startBeat");
@@ -735,13 +735,13 @@ namespace
              {
                  auto c = findClip (args["clip"]);
                  if (has (args, "track"))
-                     c.setTrack ((int)number (args, "track", 1) - 1, um());
+                     c.setTrack ((int) number (args, "track", 1) - 1, um());
                  if (has (args, "startBeat"))
                      c.setStart (beatsToTicks (args["startBeat"], "startBeat"), um());
                  if (has (args, "lengthBeats"))
                      c.setLength (beatsToTicks (args["lengthBeats"], "lengthBeats"), um());
                  if (has (args, "muted"))
-                     c.setMuted ((bool)args["muted"], um());
+                     c.setMuted ((bool) args["muted"], um());
                  return ToolResult::json (
                      O().set ("id", c.getId()).set ("track", c.getTrack() + 1).set ("start", ticksToBeats (c.getStart())));
              });
@@ -768,7 +768,7 @@ namespace
              true,
              [] (const juce::var& args)
              {
-                 project().setTimeSig ((int)number (args, "numerator", 4), (int)number (args, "denominator", 4), um());
+                 project().setTimeSig ((int) number (args, "numerator", 4), (int) number (args, "denominator", 4), um());
                  return ToolResult::text ("Time signature " + juce::String (project().getTimeSigNumerator()) + "/" +
                                           juce::String (project().getTimeSigDenominator()));
              });
@@ -777,7 +777,7 @@ namespace
              schemaObject ({{"swing", schemaNumber ("0..1")}}, {"swing"}), true,
              [] (const juce::var& args)
              {
-                 project().setSwing ((float)number (args, "swing", 0.0), um());
+                 project().setSwing ((float) number (args, "swing", 0.0), um());
                  return ToolResult::json (O().set ("swing", round3 (project().getSwing())));
              });
     }
@@ -812,7 +812,7 @@ namespace
              schemaObject ({{"beat", schemaNumber ("Position in beats")}}, {"beat"}), false,
              [] (const juce::var& args)
              {
-                 host().getEngine().setPositionTicks (juce::jmax ((juce::int64)0, beatsToTicks (args["beat"], "beat")));
+                 host().getEngine().setPositionTicks (juce::jmax ((juce::int64) 0, beatsToTicks (args["beat"], "beat")));
                  return ToolResult::text ("Moved");
              });
 
@@ -823,7 +823,7 @@ namespace
              false,
              [] (const juce::var& args)
              {
-                 if ((bool)args["off"])
+                 if ((bool) args["off"])
                  {
                      host().getEngine().setLoop (0, 0);
                      return ToolResult::text ("Loop off");
@@ -849,8 +849,8 @@ namespace
              {
                  const auto id = findChannel (args["channel"]).getId();
                  const int key = has (args, "key") ? parseKey (args["key"]) : 72;
-                 const int ms = juce::jlimit (10, 10000, (int)number (args, "durationMs", 500));
-                 host().getEngine().previewNote (id, key, (float)number (args, "velocity", 0.8), true);
+                 const int ms = juce::jlimit (10, 10000, (int) number (args, "durationMs", 500));
+                 host().getEngine().previewNote (id, key, (float) number (args, "velocity", 0.8), true);
                  juce::Timer::callAfterDelay (ms,
                                               [id, key]
                                               {
@@ -889,10 +889,10 @@ namespace
              schemaObject ({{"limit", schemaInteger ("Max entries, default 20")}}), false,
              [] (const juce::var& args)
              {
-                 const int limit = juce::jlimit (1, 200, (int)number (args, "limit", 20));
+                 const int limit = juce::jlimit (1, 200, (int) number (args, "limit", 20));
                  const auto& log = getAiLog();
                  juce::Array<juce::var> list;
-                 for (size_t i = log.size() > (size_t)limit ? log.size() - (size_t)limit : 0; i < log.size(); ++i)
+                 for (size_t i = log.size() > (size_t) limit ? log.size() - (size_t) limit : 0; i < log.size(); ++i)
                      list.add (O().set ("time", log[i].time.toISO8601 (true))
                                    .set ("tool", log[i].tool)
                                    .set ("summary", log[i].summary)
@@ -918,7 +918,7 @@ namespace
                  options.mode = mode == "pattern" ? PlayMode::Pattern : PlayMode::Song;
                  if (options.mode == PlayMode::Pattern)
                      options.patternId = findPattern (args).getId();
-                 options.patternLoops = juce::jlimit (1, 64, (int)number (args, "loops", 1));
+                 options.patternLoops = juce::jlimit (1, 64, (int) number (args, "loops", 1));
                  options.tailSeconds = juce::jlimit (0.0, 30.0, number (args, "tailSeconds", 1.0));
 
                  auto name = juce::File::createLegalFileName (text (args, "fileName"));

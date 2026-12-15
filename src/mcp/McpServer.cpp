@@ -189,7 +189,7 @@ HttpResponse Dispatcher::handle (const HttpRequest& request)
     auto result = handleMethod (method, params, modern, httpStatus, response.sessionId, error);
 
     if (!error.isVoid())
-        return fail (modern && (int)error["code"] == -32601 ? 404 : httpStatus, (int)error["code"], error["message"].toString(),
+        return fail (modern && (int) error["code"] == -32601 ? 404 : httpStatus, (int) error["code"], error["message"].toString(),
                      error["data"]);
 
     if (modern && result.isObject())
@@ -475,7 +475,7 @@ namespace
             return false;
         unsigned char diff = 0;
         for (size_t i = 0; i < a.size(); ++i)
-            diff |= (unsigned char)(a[i] ^ b[i]);
+            diff |= (unsigned char) (a[i] ^ b[i]);
         return diff == 0;
     }
 
@@ -541,7 +541,7 @@ juce::String Server::start (int portToUse, const juce::String& bearerToken)
                              return;
 
                          HttpRequest r;
-                         r.body = juce::String::fromUTF8 (req.body.data(), (int)req.body.size());
+                         r.body = juce::String::fromUTF8 (req.body.data(), (int) req.body.size());
                          r.protocolVersionHeader = req.get_header_value ("MCP-Protocol-Version");
                          r.methodHeader = req.get_header_value ("Mcp-Method");
                          r.nameHeader = req.get_header_value ("Mcp-Name");

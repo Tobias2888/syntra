@@ -41,14 +41,14 @@ public:
     bool operator== (const TreeWrapper& other) const noexcept { return tree == other.tree; }
 
 protected:
-    int getInt (const juce::Identifier& p, int def = 0) const { return tree.hasProperty (p) ? (int)tree[p] : def; }
+    int getInt (const juce::Identifier& p, int def = 0) const { return tree.hasProperty (p) ? (int) tree[p] : def; }
     juce::int64 getInt64 (const juce::Identifier& p, juce::int64 def = 0) const
     {
-        return tree.hasProperty (p) ? (juce::int64)tree[p] : def;
+        return tree.hasProperty (p) ? (juce::int64) tree[p] : def;
     }
-    float getFloat (const juce::Identifier& p, float def = 0.0f) const { return tree.hasProperty (p) ? (float)tree[p] : def; }
-    double getDouble (const juce::Identifier& p, double def = 0.0) const { return tree.hasProperty (p) ? (double)tree[p] : def; }
-    bool getBool (const juce::Identifier& p, bool def = false) const { return tree.hasProperty (p) ? (bool)tree[p] : def; }
+    float getFloat (const juce::Identifier& p, float def = 0.0f) const { return tree.hasProperty (p) ? (float) tree[p] : def; }
+    double getDouble (const juce::Identifier& p, double def = 0.0) const { return tree.hasProperty (p) ? (double) tree[p] : def; }
+    bool getBool (const juce::Identifier& p, bool def = false) const { return tree.hasProperty (p) ? (bool) tree[p] : def; }
     juce::String getString (const juce::Identifier& p, const juce::String& def = {}) const { return tree.getProperty (p, def).toString(); }
     juce::Colour getColour (juce::Colour def = juce::Colours::grey) const { return colourFromString (getString (ids::colour), def); }
 
@@ -74,8 +74,8 @@ public:
     bool isSlide() const { return getBool (ids::slide); }
     int getColourIndex() const { return getInt (ids::colour); }
 
-    void setStart (juce::int64 v, juce::UndoManager* um) { set (ids::start, juce::jmax ((juce::int64)0, v), um); }
-    void setLength (juce::int64 v, juce::UndoManager* um) { set (ids::length, juce::jmax ((juce::int64)1, v), um); }
+    void setStart (juce::int64 v, juce::UndoManager* um) { set (ids::start, juce::jmax ((juce::int64) 0, v), um); }
+    void setLength (juce::int64 v, juce::UndoManager* um) { set (ids::length, juce::jmax ((juce::int64) 1, v), um); }
     void setKey (int v, juce::UndoManager* um) { set (ids::key, juce::jlimit (0, 127, v), um); }
     void setVelocity (float v, juce::UndoManager* um) { set (ids::velocity, juce::jlimit (0.0f, 1.0f, v), um); }
     void setPan (float v, juce::UndoManager* um) { set (ids::pan, juce::jlimit (-1.0f, 1.0f, v), um); }
@@ -114,7 +114,7 @@ public:
 
     void setName (const juce::String& v, juce::UndoManager* um) { set (ids::name, v, um); }
     void setColour (juce::Colour v, juce::UndoManager* um) { set (ids::colour, colourToString (v), um); }
-    void setLengthTicks (juce::int64 v, juce::UndoManager* um) { set (ids::lengthTicks, juce::jmax ((juce::int64)1, v), um); }
+    void setLengthTicks (juce::int64 v, juce::UndoManager* um) { set (ids::lengthTicks, juce::jmax ((juce::int64) 1, v), um); }
 
     std::vector<NoteList> getNoteLists() const;
     /** Returns the note list for a channel; creates it when `create` is true. Invalid if missing. */
@@ -182,9 +182,9 @@ public:
     juce::String getStretchMode() const { return getString (ids::stretchMode, "none"); }
 
     void setTrack (int v, juce::UndoManager* um) { set (ids::track, juce::jmax (0, v), um); }
-    void setStart (juce::int64 v, juce::UndoManager* um) { set (ids::start, juce::jmax ((juce::int64)0, v), um); }
-    void setLength (juce::int64 v, juce::UndoManager* um) { set (ids::length, juce::jmax ((juce::int64)1, v), um); }
-    void setOffset (juce::int64 v, juce::UndoManager* um) { set (ids::offset, juce::jmax ((juce::int64)0, v), um); }
+    void setStart (juce::int64 v, juce::UndoManager* um) { set (ids::start, juce::jmax ((juce::int64) 0, v), um); }
+    void setLength (juce::int64 v, juce::UndoManager* um) { set (ids::length, juce::jmax ((juce::int64) 1, v), um); }
+    void setOffset (juce::int64 v, juce::UndoManager* um) { set (ids::offset, juce::jmax ((juce::int64) 0, v), um); }
     void setMuted (bool v, juce::UndoManager* um) { set (ids::muted, v, um); }
     void setGainDb (float v, juce::UndoManager* um) { set (ids::gainDb, v, um); }
     void setPitchSemis (float v, juce::UndoManager* um) { set (ids::pitchSemis, v, um); }
@@ -199,7 +199,7 @@ public:
     float getValue() const { return getFloat (ids::value); }
     float getTension() const { return getFloat (ids::tension); }
     juce::String getShape() const { return getString (ids::shape, "linear"); }
-    void setTick (juce::int64 v, juce::UndoManager* um) { set (ids::tick, juce::jmax ((juce::int64)0, v), um); }
+    void setTick (juce::int64 v, juce::UndoManager* um) { set (ids::tick, juce::jmax ((juce::int64) 0, v), um); }
     void setValue (float v, juce::UndoManager* um) { set (ids::value, juce::jlimit (0.0f, 1.0f, v), um); }
     void setTension (float v, juce::UndoManager* um) { set (ids::tension, juce::jlimit (-1.0f, 1.0f, v), um); }
     void setShape (const juce::String& v, juce::UndoManager* um) { set (ids::shape, v, um); }

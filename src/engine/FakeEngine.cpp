@@ -37,7 +37,7 @@ namespace
 
         void setPositionTicks (int64_t t) override
         {
-            tick = juce::jmax ((int64_t)0, t);
+            tick = juce::jmax ((int64_t) 0, t);
             startTick = tick;
             startMs = juce::Time::getMillisecondCounterHiRes();
         }
@@ -82,7 +82,7 @@ namespace
             if (!playing)
                 return {};
             const double t = juce::Time::getMillisecondCounterHiRes() * 0.001;
-            const float v = 0.35f + 0.3f * (float)std::sin (t * 3.0 + insert);
+            const float v = 0.35f + 0.3f * (float) std::sin (t * 3.0 + insert);
             return {v, v * 0.9f, v * 0.6f, v * 0.55f};
         }
 
@@ -129,7 +129,7 @@ namespace
             if (!playing)
                 return tick;
             const double elapsedSec = (juce::Time::getMillisecondCounterHiRes() - startMs) * 0.001;
-            auto t = startTick + (int64_t)(elapsedSec * bpm() / 60.0 * kPpq);
+            auto t = startTick + (int64_t) (elapsedSec * bpm() / 60.0 * kPpq);
             if (loopEnd > loopStart && t >= loopEnd)
                 t = loopStart + (t - loopStart) % (loopEnd - loopStart);
             return t;

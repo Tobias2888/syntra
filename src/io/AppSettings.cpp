@@ -53,7 +53,7 @@ juce::String AppSettings::regenerateMcpToken()
     std::random_device rd;
     juce::String token;
     for (int i = 0; i < 8; ++i)
-        token << juce::String::toHexString ((int)rd()).paddedLeft ('0', 8);
+        token << juce::String::toHexString ((int) rd()).paddedLeft ('0', 8);
     props->setValue ("mcpToken", token);
     props->saveIfNeeded();
     return token;

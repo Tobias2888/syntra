@@ -17,7 +17,7 @@ public:
         fifo.prepareToWrite (1, start1, size1, start2, size2);
         if (size1 + size2 == 0)
             return false;
-        buffer[(size_t)(size1 > 0 ? start1 : start2)] = value;
+        buffer[(size_t) (size1 > 0 ? start1 : start2)] = value;
         fifo.finishedWrite (1);
         return true;
     }
@@ -28,7 +28,7 @@ public:
         fifo.prepareToRead (1, start1, size1, start2, size2);
         if (size1 + size2 == 0)
             return false;
-        value = buffer[(size_t)(size1 > 0 ? start1 : start2)];
+        value = buffer[(size_t) (size1 > 0 ? start1 : start2)];
         fifo.finishedRead (1);
         return true;
     }
@@ -37,6 +37,6 @@ public:
 
 private:
     juce::AbstractFifo fifo{Capacity};
-    std::array<T, (size_t)Capacity> buffer{};
+    std::array<T, (size_t) Capacity> buffer{};
 };
 } // namespace syntra

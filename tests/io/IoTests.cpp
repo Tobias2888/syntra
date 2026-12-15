@@ -179,10 +179,10 @@ TEST_CASE ("Rendering the song and to a WAV file", "[io][render]")
 TEST_CASE ("Integrated loudness matches BS.1770 reference values", "[io][loudness]")
 {
     const double fs = 48000.0;
-    juce::AudioBuffer<float> sine (2, (int)fs * 5);
+    juce::AudioBuffer<float> sine (2, (int) fs * 5);
     for (int i = 0; i < sine.getNumSamples(); ++i)
     {
-        const float v = (float)std::sin (juce::MathConstants<double>::twoPi * 997.0 * i / fs);
+        const float v = (float) std::sin (juce::MathConstants<double>::twoPi * 997.0 * i / fs);
         sine.setSample (0, i, v);
         sine.setSample (1, i, v);
     }

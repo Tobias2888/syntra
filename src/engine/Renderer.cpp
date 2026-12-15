@@ -102,7 +102,7 @@ MeterReading Renderer::readMeter (int insert) const noexcept
 {
     if (!juce::isPositiveAndBelow (insert, kMaxInserts))
         return {};
-    auto& m = meters[(size_t)insert];
+    auto& m = meters[(size_t) insert];
     MeterReading r;
     r.peakL = m.peakL.exchange (0.0f);
     r.peakR = m.peakR.exchange (0.0f);
@@ -132,9 +132,9 @@ void Renderer::releaseActiveNotes (RenderSnapshot& target) noexcept
     {
         for (auto& ch : target.channels)
         {
-            if (ch.idHash == activeNotes[(size_t)i].channelHash)
+            if (ch.idHash == activeNotes[(size_t) i].channelHash)
             {
-                const juce::uint8 off[] = {0x80, activeNotes[(size_t)i].key, 0};
+                const juce::uint8 off[] = {0x80, activeNotes[(size_t) i].key, 0};
                 ch.midi.addEvent (off, 3, 0);
                 break;
             }
@@ -156,10 +156,10 @@ void Renderer::handleCommand (const EngineCommand& c) noexcept
         {
             if (ch.idHash != c.channelHash)
                 continue;
-            const auto status = (juce::uint8)(c.type == EngineCommand::Type::NoteOn ? 0x90 : 0x80);
+            const auto status = (juce::uint8) (c.type == EngineCommand::Type::NoteOn ? 0x90 : 0x80);
             const auto vel =
-                (juce::uint8)juce::jlimit (c.type == EngineCommand::Type::NoteOn ? 1 : 0, 127, juce::roundToInt (c.velocity * 127.0f));
-            const juce::uint8 data[] = {status, (juce::uint8)juce::jlimit (0, 127, c.key), vel};
+                (juce::uint8) juce::jlimit (c.type == EngineCommand::Type::NoteOn ? 1 : 0, 127, juce::roundToInt (c.velocity * 127.0f));
+            const juce::uint8 data[] = {status, (juce::uint8) juce::jlimit (0, 127, c.key), vel};
             ch.midi.addEvent (data, 3, 0);
         }
         break;
@@ -173,14 +173,14 @@ void Renderer::handleCommand (const EngineCommand& c) noexcept
     case EngineCommand::Type::Stop:
         playing.store (false);
         sendAllNotesOff();
-        playPos = loopEnd.load() > loopStart.load() ? (double)loopStart.load() : 0.0;
-        tick.store ((juce::int64)playPos);
+        playPos = loopEnd.load() > loopStart.load() ? (double) loopStart.load() : 0.0;
+        tick.store ((juce::int64) playPos);
         break;
     case EngineCommand::Type::SetPosition:
         if (current != nullptr)
             releaseActiveNotes (*current);
-        playPos = (double)juce::jmax ((juce::int64)0, c.a);
-        tick.store ((juce::int64)playPos);
+        playPos = (double) juce::jmax ((juce::int64) 0, c.a);
+        tick.store ((juce::int64) playPos);
         break;
     case EngineCommand::Type::SetLoop:
         loopStart.store (c.a);
@@ -193,7 +193,7 @@ void Renderer::handleCommand (const EngineCommand& c) noexcept
     case EngineCommand::Type::SetMode:
         if (current != nullptr)
             releaseActiveNotes (*current);
-        mode.store ((int)c.a);
+        mode.store ((int) c.a);
         playPos = 0.0;
         tick.store (0);
         break;
@@ -210,26 +210,26 @@ void Renderer::emitEvents (const CompiledSequence& seq, juce::int64 fromTick, ju
         if (e.tick > toTick || (e.tick == toTick && !(includeOffsAtTo && !e.isNoteOn())))
             break;
 
-        if (!juce::isPositiveAndBelow (e.channel, (int)current->channels.size()))
+        if (!juce::isPositiveAndBelow (e.channel, (int) current->channels.size()))
             continue;
-        auto& ch = current->channels[(size_t)e.channel];
+        auto& ch = current->channels[(size_t) e.channel];
 
-        const int sample = juce::jlimit (0, numSamples - 1, sampleBase + (int)std::floor (((double)e.tick - startTick) / ticksPerSample));
+        const int sample = juce::jlimit (0, numSamples - 1, sampleBase + (int) std::floor (((double) e.tick - startTick) / ticksPerSample));
         const juce::uint8 data[] = {e.status, e.key, e.velocity};
         ch.midi.addEvent (data, 3, sample);
 
         if (e.isNoteOn())
         {
             if (numActiveNotes < kMaxActiveNotes)
-                activeNotes[(size_t)numActiveNotes++] = {ch.idHash, e.key};
+                activeNotes[(size_t) numActiveNotes++] = {ch.idHash, e.key};
         }
         else
         {
             for (int n = 0; n < numActiveNotes; ++n)
             {
-                if (activeNotes[(size_t)n].channelHash == ch.idHash && activeNotes[(size_t)n].key == e.key)
+                if (activeNotes[(size_t) n].channelHash == ch.idHash && activeNotes[(size_t) n].key == e.key)
                 {
-                    activeNotes[(size_t)n] = activeNotes[(size_t)--numActiveNotes];
+                    activeNotes[(size_t) n] = activeNotes[(size_t) --numActiveNotes];
                     break;
                 }
             }
@@ -252,12 +252,12 @@ void Renderer::scheduleSequence (int numSamples) noexcept
     if (regionEnd <= regionStart)
     {
         playPos += ticksPerSample * numSamples;
-        tick.store ((juce::int64)playPos);
+        tick.store ((juce::int64) playPos);
         return;
     }
 
-    if (playPos < (double)regionStart || playPos >= (double)regionEnd)
-        playPos = (double)regionStart;
+    if (playPos < (double) regionStart || playPos >= (double) regionEnd)
+        playPos = (double) regionStart;
 
     double start = playPos;
     double end = start + ticksPerSample * numSamples;
@@ -265,9 +265,9 @@ void Renderer::scheduleSequence (int numSamples) noexcept
 
     for (int guard = 0; guard < 64; ++guard)
     {
-        if (end < (double)regionEnd)
+        if (end < (double) regionEnd)
         {
-            emitEvents (seq, (juce::int64)std::ceil (start), (juce::int64)std::ceil (end), false, start, ticksPerSample, sampleBase,
+            emitEvents (seq, (juce::int64) std::ceil (start), (juce::int64) std::ceil (end), false, start, ticksPerSample, sampleBase,
                         numSamples);
             playPos = end;
             break;
@@ -275,15 +275,15 @@ void Renderer::scheduleSequence (int numSamples) noexcept
 
         // The chunk crosses the region end: play up to it (including note-offs exactly at the end),
         // release anything still sounding, then continue from the region start.
-        emitEvents (seq, (juce::int64)std::ceil (start), regionEnd, true, start, ticksPerSample, sampleBase, numSamples);
-        sampleBase = juce::jlimit (0, numSamples - 1, sampleBase + (int)std::floor (((double)regionEnd - start) / ticksPerSample));
+        emitEvents (seq, (juce::int64) std::ceil (start), regionEnd, true, start, ticksPerSample, sampleBase, numSamples);
+        sampleBase = juce::jlimit (0, numSamples - 1, sampleBase + (int) std::floor (((double) regionEnd - start) / ticksPerSample));
         for (int i = 0; i < numActiveNotes; ++i)
         {
             for (auto& ch : current->channels)
             {
-                if (ch.idHash == activeNotes[(size_t)i].channelHash)
+                if (ch.idHash == activeNotes[(size_t) i].channelHash)
                 {
-                    const juce::uint8 off[] = {0x80, activeNotes[(size_t)i].key, 0};
+                    const juce::uint8 off[] = {0x80, activeNotes[(size_t) i].key, 0};
                     ch.midi.addEvent (off, 3, sampleBase);
                     break;
                 }
@@ -291,13 +291,13 @@ void Renderer::scheduleSequence (int numSamples) noexcept
         }
         numActiveNotes = 0;
 
-        const double remaining = end - (double)regionEnd;
-        start = (double)regionStart;
+        const double remaining = end - (double) regionEnd;
+        start = (double) regionStart;
         end = start + remaining;
         playPos = end;
     }
 
-    tick.store ((juce::int64)playPos);
+    tick.store ((juce::int64) playPos);
 }
 
 // ---- processing ----------------------------------------------------------------------------------
@@ -313,19 +313,19 @@ void Renderer::updateMeter (int insert, const float* l, const float* r, int numS
         const float a = std::abs (l[i]), b = std::abs (r[i]);
         peakL = juce::jmax (peakL, a);
         peakR = juce::jmax (peakR, b);
-        sumL += (double)a * a;
-        sumR += (double)b * b;
+        sumL += (double) a * a;
+        sumR += (double) b * b;
     }
 
-    auto& m = meters[(size_t)insert];
+    auto& m = meters[(size_t) insert];
     if (peakL > m.peakL.load (std::memory_order_relaxed))
         m.peakL.store (peakL, std::memory_order_relaxed);
     if (peakR > m.peakR.load (std::memory_order_relaxed))
         m.peakR.store (peakR, std::memory_order_relaxed);
     if (numSamples > 0)
     {
-        m.rmsL.store ((float)std::sqrt (sumL / numSamples), std::memory_order_relaxed);
-        m.rmsR.store ((float)std::sqrt (sumR / numSamples), std::memory_order_relaxed);
+        m.rmsL.store ((float) std::sqrt (sumL / numSamples), std::memory_order_relaxed);
+        m.rmsR.store ((float) std::sqrt (sumR / numSamples), std::memory_order_relaxed);
     }
 }
 
@@ -403,7 +403,7 @@ void Renderer::processChunk (float* const* output, int numOutputChannels, int of
         if (ch.muted)
             continue;
 
-        auto& target = current->inserts[(size_t)ch.insertPos].buffer;
+        auto& target = current->inserts[(size_t) ch.insertPos].buffer;
         target.addFrom (0, 0, view, 0, 0, numSamples, ch.gainL);
         target.addFrom (1, 0, view, procChannels > 1 ? 1 : 0, 0, numSamples, ch.gainR);
     }
@@ -411,7 +411,7 @@ void Renderer::processChunk (float* const* output, int numOutputChannels, int of
     // Inserts in dependency order; the master comes last and goes to the output
     for (int pos : current->insertOrder)
     {
-        auto& ins = current->inserts[(size_t)pos];
+        auto& ins = current->inserts[(size_t) pos];
         if (ins.muted)
             ins.buffer.clear (0, numSamples);
         else
@@ -426,7 +426,7 @@ void Renderer::processChunk (float* const* output, int numOutputChannels, int of
         if (!ins.muted)
             for (auto& [targetPos, gain] : ins.sends)
                 for (int chn = 0; chn < 2; ++chn)
-                    current->inserts[(size_t)targetPos].buffer.addFrom (chn, 0, ins.buffer, chn, 0, numSamples, gain);
+                    current->inserts[(size_t) targetPos].buffer.addFrom (chn, 0, ins.buffer, chn, 0, numSamples, gain);
     }
 
     const auto& master = current->inserts[0].buffer;

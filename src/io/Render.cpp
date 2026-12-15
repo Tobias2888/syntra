@@ -29,7 +29,7 @@ juce::int64 renderLengthTicks (const Project& project, const RenderOptions& opti
 
     const auto songEnd = compileSong (project, {}, 0.0f).length;
     const auto end = options.endTick >= 0 ? juce::jmin (options.endTick, songEnd) : songEnd;
-    return juce::jmax ((juce::int64)0, end - juce::jmax ((juce::int64)0, options.startTick));
+    return juce::jmax ((juce::int64) 0, end - juce::jmax ((juce::int64) 0, options.startTick));
 }
 
 juce::Result renderToBuffer (const Project& source, const RenderOptions& options, juce::AudioBuffer<float>& out)
@@ -44,10 +44,10 @@ juce::Result renderToBuffer (const Project& source, const RenderOptions& options
 
     const auto ticks = renderLengthTicks (project, options);
     const double samplesPerTick = options.sampleRate * 60.0 / (project.getBpm() * kPpq);
-    const int numSamples = (int)std::ceil ((double)ticks * samplesPerTick + options.tailSeconds * options.sampleRate);
+    const int numSamples = (int) std::ceil ((double) ticks * samplesPerTick + options.tailSeconds * options.sampleRate);
     if (numSamples <= 0)
         return juce::Result::fail ("Nothing to render");
-    if (numSamples > (int)(options.sampleRate * 60 * 60))
+    if (numSamples > (int) (options.sampleRate * 60 * 60))
         return juce::Result::fail ("Render longer than one hour");
 
     Engine engine (project.getState(), project.getUndoManager(), {false, options.sampleRate, Engine::kInternalBlockSize});
@@ -64,7 +64,7 @@ juce::Result renderToBuffer (const Project& source, const RenderOptions& options
     for (int pos = 0; pos < numSamples; pos += block)
     {
         // stop the transport after the musical part so the tail does not loop back to the start
-        if (!stopped && pos >= (int)((double)ticks * samplesPerTick))
+        if (!stopped && pos >= (int) ((double) ticks * samplesPerTick))
         {
             engine.stop();
             stopped = true;
@@ -163,13 +163,13 @@ namespace
 double integratedLoudness (const juce::AudioBuffer<float>& buffer, double fs)
 {
     const int numSamples = buffer.getNumSamples();
-    const int blockLen = (int)std::round (0.4 * fs);
-    const int hop = (int)std::round (0.1 * fs);
+    const int blockLen = (int) std::round (0.4 * fs);
+    const int hop = (int) std::round (0.1 * fs);
     if (numSamples < blockLen || buffer.getNumChannels() == 0)
         return -100.0;
 
     // K-weighted squared signal summed over channels (L/R weight 1.0)
-    std::vector<double> power ((size_t)numSamples, 0.0);
+    std::vector<double> power ((size_t) numSamples, 0.0);
     for (int ch = 0; ch < juce::jmin (2, buffer.getNumChannels()); ++ch)
     {
         auto [shelf, hp] = kWeighting (fs);
@@ -177,18 +177,18 @@ double integratedLoudness (const juce::AudioBuffer<float>& buffer, double fs)
         for (int i = 0; i < numSamples; ++i)
         {
             const double y = hp.process (shelf.process (x[i]));
-            power[(size_t)i] += y * y;
+            power[(size_t) i] += y * y;
         }
     }
 
     // prefix sums for fast block means
-    std::vector<double> prefix ((size_t)numSamples + 1, 0.0);
+    std::vector<double> prefix ((size_t) numSamples + 1, 0.0);
     for (int i = 0; i < numSamples; ++i)
-        prefix[(size_t)i + 1] = prefix[(size_t)i] + power[(size_t)i];
+        prefix[(size_t) i + 1] = prefix[(size_t) i] + power[(size_t) i];
 
     std::vector<double> blocks;
     for (int start = 0; start + blockLen <= numSamples; start += hop)
-        blocks.push_back ((prefix[(size_t)(start + blockLen)] - prefix[(size_t)start]) / blockLen);
+        blocks.push_back ((prefix[(size_t) (start + blockLen)] - prefix[(size_t) start]) / blockLen);
 
     auto loudness = [] (double z) { return -0.691 + 10.0 * std::log10 (z); };
 
@@ -227,13 +227,13 @@ AudioStats analyse (const juce::AudioBuffer<float>& buffer, double sampleRate)
         {
             const float a = std::abs (x[i]);
             s.peak = juce::jmax (s.peak, a);
-            sumSquares += (double)a * a;
+            sumSquares += (double) a * a;
             if (a >= 1.0f)
                 ++s.clippedSamples;
         }
     }
-    const auto total = (double)buffer.getNumSamples() * juce::jmax (1, buffer.getNumChannels());
-    s.rms = (float)std::sqrt (sumSquares / total);
+    const auto total = (double) buffer.getNumSamples() * juce::jmax (1, buffer.getNumChannels());
+    s.rms = (float) std::sqrt (sumSquares / total);
     s.silent = s.peak < 1.0e-5f;
     s.lufs = integratedLoudness (buffer, sampleRate);
     return s;

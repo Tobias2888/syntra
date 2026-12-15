@@ -88,7 +88,7 @@ int main (int argc, char* argv[])
             continue;
 
         juce::var msg;
-        if (juce::JSON::parse (juce::String::fromUTF8 (line.data(), (int)line.size()), msg).failed() || msg.isArray() ||
+        if (juce::JSON::parse (juce::String::fromUTF8 (line.data(), (int) line.size()), msg).failed() || msg.isArray() ||
             msg.getDynamicObject() == nullptr)
         {
             writeError ({}, -32700, "Parse error");
@@ -144,7 +144,7 @@ int main (int argc, char* argv[])
         if (method == "initialize" && res->status == 200)
         {
             juce::var reply;
-            if (juce::JSON::parse (juce::String::fromUTF8 (res->body.data(), (int)res->body.size()), reply).wasOk())
+            if (juce::JSON::parse (juce::String::fromUTF8 (res->body.data(), (int) res->body.size()), reply).wasOk())
                 legacyVersion = reply["result"]["protocolVersion"].toString();
         }
 

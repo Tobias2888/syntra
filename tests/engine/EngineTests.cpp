@@ -243,7 +243,7 @@ TEST_CASE ("File preview plays at the device rate and can be stopped", "[engine]
     {
         juce::AudioBuffer<float> tone (1, 22050);
         for (int i = 0; i < tone.getNumSamples(); ++i)
-            tone.setSample (0, i, 0.5f * (float)std::sin (juce::MathConstants<double>::twoPi * 440.0 * i / 44100.0));
+            tone.setSample (0, i, 0.5f * (float) std::sin (juce::MathConstants<double>::twoPi * 440.0 * i / 44100.0));
         std::unique_ptr<juce::OutputStream> out = std::make_unique<juce::FileOutputStream> (file);
         juce::WavAudioFormat wav;
         auto writer =

@@ -92,7 +92,7 @@ bool restoreProcessorState (juce::AudioProcessor& p, const juce::String& base64)
     juce::MemoryBlock block;
     if (!block.fromBase64Encoding (base64))
         return false;
-    p.setStateInformation (block.getData(), (int)block.getSize());
+    p.setStateInformation (block.getData(), (int) block.getSize());
     return true;
 }
 } // namespace syntra

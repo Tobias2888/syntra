@@ -7,7 +7,7 @@ namespace syntra
 size_t CompiledSequence::lowerBound (juce::int64 t) const noexcept
 {
     auto it = std::lower_bound (events.begin(), events.end(), t, [] (const SeqEvent& e, juce::int64 v) { return e.tick < v; });
-    return (size_t)std::distance (events.begin(), it);
+    return (size_t) std::distance (events.begin(), it);
 }
 
 juce::int64 applySwing (juce::int64 tick, float swing) noexcept
@@ -20,8 +20,8 @@ juce::int64 applySwing (juce::int64 tick, float swing) noexcept
         return tick; // first 16th of each pair is never moved
     // Second 16th: shift by up to kMaxSwingTicks, scaled down linearly towards the end of the 16th
     const auto intoStep = posInPair - sixteenth;
-    const double factor = 1.0 - (double)intoStep / (double)sixteenth;
-    return tick + (juce::int64)std::llround (swing * (float)kMaxSwingTicks * factor);
+    const double factor = 1.0 - (double) intoStep / (double) sixteenth;
+    return tick + (juce::int64) std::llround (swing * (float) kMaxSwingTicks * factor);
 }
 
 namespace
@@ -30,8 +30,8 @@ namespace
     {
         if (end <= start)
             return;
-        const auto k = (juce::uint8)juce::jlimit (0, 127, key);
-        const auto v = (juce::uint8)juce::jlimit (1, 127, juce::roundToInt (velocity * 127.0f));
+        const auto k = (juce::uint8) juce::jlimit (0, 127, key);
+        const auto v = (juce::uint8) juce::jlimit (1, 127, juce::roundToInt (velocity * 127.0f));
         out.push_back ({start, channel, 0x90, k, v});
         out.push_back ({end, channel, 0x80, k, 0});
     }
@@ -110,7 +110,7 @@ CompiledSequence compileSong (const Project& project, const ChannelPlayMap& chan
         addPatternNotes (seq.events, it->second, channels, swing, from, to, clip.getStart() - from);
     }
 
-    const juce::int64 bar = (juce::int64)kPpq * project.getTimeSigNumerator() * 4 / juce::jmax (1, project.getTimeSigDenominator());
+    const juce::int64 bar = (juce::int64) kPpq * project.getTimeSigNumerator() * 4 / juce::jmax (1, project.getTimeSigDenominator());
     seq.length = juce::jmax (bar, ((songEnd + bar - 1) / bar) * bar);
     sortEvents (seq.events);
     return seq;
