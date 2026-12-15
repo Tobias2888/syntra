@@ -12,18 +12,48 @@ concurrency:
 
 env:
   CPM_SOURCE_CACHE: ${{ github.workspace }}/.cache/cpm
+  # JUCE uses __DATE__/__TIME__; without this every file would miss the cache
+  CCACHE_SLOPPINESS: time_macros,include_file_mtime,include_file_ctime
+  CCACHE_COMPILERCHECK: content
+  # Caches are written only by builds of main; PRs restore main's cache (keeps the 10 GB cache budget useful)
+  SAVE_CACHE: ${{ github.ref == 'refs/heads/main' }}
 
 jobs:
+  # Skips the build jobs for changes that cannot affect the build (docs, status files, README).
+  # Skipped jobs count as passed for the required checks.
+  changes:
+    name: Detect changes
+    runs-on: ubuntu-24.04
+    outputs:
+      code: ${{ steps.filter.outputs.code }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            code:
+              - '**'
+              - '!**/*.md'
+              - '!docs/**'
+              - '!LICENSE'
+          predicate-quantifier: every
+
   build-test:
     name: ${{ matrix.name }}
+    needs: changes
+    if: needs.changes.outputs.code == 'true' || github.event_name == 'workflow_dispatch'
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { name: Linux (GCC), os: ubuntu-24.04 }
-          - { name: Windows (MSVC), os: windows-2022 }
-          - { name: macOS (Clang), os: macos-15-intel } # arm64 runners are often out of capacity
+          - { name: Linux (GCC), os: ubuntu-24.04, cache: ccache }
+          - { name: Windows (MSVC), os: windows-2022, cache: sccache }
+          # Intel macOS: the Apple Silicon (arm64) runners often wait 20+ minutes for capacity
+          - { name: macOS (Clang), os: macos-15-intel, cache: ccache }
+
     steps:
       - uses: actions/checkout@v4
 
@@ -31,9 +61,9 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y ninja-build libasound2-dev libjack-jackd2-dev libfreetype-dev libfontconfig1-dev \
-            libx11-dev libxcomposite-dev libxcursor-dev libxext-dev libxinerama-dev libxrandr-dev libxrender-dev libxi-dev \
-            libgl1-mesa-dev libcurl4-openssl-dev xvfb
+          sudo apt-get install -y --no-install-recommends ninja-build mold libasound2-dev libjack-jackd2-dev libfreetype-dev \
+            libfontconfig1-dev libx11-dev libxcomposite-dev libxcursor-dev libxext-dev libxinerama-dev libxrandr-dev \
+            libxrender-dev libxi-dev libgl1-mesa-dev libcurl4-openssl-dev xvfb
 
       - name: Install macOS dependencies
         if: runner.os == 'macOS'
@@ -49,39 +79,46 @@ jobs:
           path: .cache/cpm
           key: cpm-${{ runner.os }}-${{ hashFiles('cmake/Dependencies.cmake') }}
 
-      - name: ccache
-        if: runner.os != 'Windows'
+      # Not on macOS: the action runs `brew install ccache`, which on the Intel runners now builds LLVM and
+      # other dependencies from source and can hang for hours (issue #11). The macOS build works without a cache.
+      - name: Compiler cache
+        if: runner.os != 'macOS'
         uses: hendrikmuhs/ccache-action@v1.2
         with:
-          key: ${{ runner.os }}-release
-          max-size: 1G
+          key: ${{ runner.os }}-ci
+          variant: ${{ matrix.cache }}
+          max-size: 2G
+          save: ${{ env.SAVE_CACHE }}
 
       - name: Configure
-        run: cmake --preset release
+        run: cmake --preset ci
 
       - name: Build
-        run: cmake --build --preset release
+        run: cmake --build --preset ci
 
       - name: Test (Linux)
         if: runner.os == 'Linux'
-        run: xvfb-run -a ctest --preset release
+        run: xvfb-run -a ctest --preset ci
 
       - name: Test
         if: runner.os != 'Linux'
-        run: ctest --preset release
+        run: ctest --preset ci
 
   rtsan:
     name: Linux (RealtimeSanitizer)
+    needs: changes
+    if: needs.changes.outputs.code == 'true' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
       - name: Install dependencies and clang 20
         run: |
           sudo apt-get update
-          sudo apt-get install -y ninja-build libasound2-dev libjack-jackd2-dev libfreetype-dev libfontconfig1-dev \
-            libx11-dev libxcomposite-dev libxcursor-dev libxext-dev libxinerama-dev libxrandr-dev libxrender-dev libxi-dev \
-            libgl1-mesa-dev libcurl4-openssl-dev xvfb
+          sudo apt-get install -y --no-install-recommends ninja-build mold libasound2-dev libjack-jackd2-dev libfreetype-dev \
+            libfontconfig1-dev libx11-dev libxcomposite-dev libxcursor-dev libxext-dev libxinerama-dev libxrandr-dev \
+            libxrender-dev libxi-dev libgl1-mesa-dev libcurl4-openssl-dev xvfb
           wget -qO llvm.sh https://apt.llvm.org/llvm.sh
           chmod +x llvm.sh
           sudo ./llvm.sh 20
@@ -94,11 +131,12 @@ jobs:
           path: .cache/cpm
           key: cpm-${{ runner.os }}-${{ hashFiles('cmake/Dependencies.cmake') }}
 
-      - name: ccache
+      - name: Compiler cache
         uses: hendrikmuhs/ccache-action@v1.2
         with:
           key: rtsan
-          max-size: 1G
+          max-size: 2G
+          save: ${{ env.SAVE_CACHE }}
 
       - name: Configure
         run: cmake --preset rtsan
