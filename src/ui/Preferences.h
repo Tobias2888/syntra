@@ -2,6 +2,7 @@
 
 #include "ui/Localisation.h"
 #include "ui/Recording.h"
+#include "ui/ScrollOptions.h"
 #include "ui/TimeGrid.h"
 
 #include <juce_data_structures/juce_data_structures.h>
@@ -21,7 +22,7 @@ struct Preferences
     FollowMode followMode = FollowMode::Centre;
     bool playsSelectedPanel = true;
     bool hidesInactiveWindows = true;
-    bool scrollChangesValues = true;
+    ScrollOptions scrolling;
     int scalePercent = 100;
     bool spacePauses = false;
     juce::File projectFolder = getDefaultProjectFolder();

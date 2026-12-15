@@ -16,7 +16,7 @@
 - `b/recording-and-slides`: recording options (count-in, metronome, other channels, timing correction, replace), pause, configurable space bar, shortcuts for all transport buttons, scale highlighting, slide notes, panning with the middle mouse button, views stay on the loop, single-step selection in the rack, project folder setting (default `Music/SYNTRA`).
 - `b/start-page`: start page with new/open tiles, favorites, recent songs and covers (`StartPage`, `ProjectLibrary`); cover image stored as `COVER` inside `UI_STATE` (`CoverImage`, 320 px JPEG); several songs in tabs (`SongTabs`), each with its own project, engine, layout and undocked windows. Only the selected song holds the audio device and MIDI inputs. The MCP host serves the selected song, or the last one while the start page is open; `replaceProject` opens a new tab.
 - Same branch: tabs sit between the menu bar and the toolbar and can be dragged to reorder; the start page has the same menu bar; Help > About (`AboutView`, the icon is a placeholder).
-- Same branch: every value control (`ParameterSlider`) reacts to the mouse wheel (setting `scrollChangesValues`), Shift is slow and Ctrl snaps, for dragging and scrolling. Endless dragging is our own (`EndlessDrag`), because JUCE's unbounded mouse mode miscounts. The tempo can be typed after a double click.
+- Same branch: every value control (`ParameterSlider`) reacts to the mouse wheel (settings: `ScrollOptions`, separately for numbers, knobs and sliders), Shift is slow and Ctrl snaps, for dragging and scrolling. Endless dragging is our own (`EndlessDrag`), because JUCE's unbounded mouse mode miscounts. The tempo can be typed after a double click.
 
 ## Next
 - M1: MCP UI tools on top of the `UiBridge` (already implemented by `MainComponent`).

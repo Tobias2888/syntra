@@ -36,6 +36,7 @@ protected:
     void changeValue (double value, bool continuesEdit);
 
 private:
+    bool reactsToScrolling() const;
     double limitToRange (double proportion);
     void showPopup (const juce::MouseEvent& event);
     void dragEndlessly (const juce::MouseEvent& event);

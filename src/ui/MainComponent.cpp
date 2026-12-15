@@ -526,7 +526,7 @@ void MainComponent::setPreferences (const Preferences& newPreferences)
 {
     preferences = newPreferences;
     context.followMode = preferences.followMode;
-    context.scrollChangesValues = preferences.scrollChangesValues;
+    context.scrolling = preferences.scrolling;
     context.recording.setOptions (preferences.recording);
     toolbar.setSpacePauses (preferences.spacePauses);
     if (std::exchange (context.playsSelectedPanel, preferences.playsSelectedPanel) != preferences.playsSelectedPanel)

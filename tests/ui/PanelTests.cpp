@@ -586,7 +586,7 @@ TEST_CASE ("Knobs and faders scroll, snap and slow down", "[ui][controls]")
     knob.mouseWheelMove (makeEvent (knob, centre, centre, none), down);
     CHECK (std::abs (knob.getValue() + 0.04) < 0.0001);
 
-    ui.context.scrollChangesValues = false;
+    ui.context.scrolling.knobs = false;
     knob.mouseWheelMove (makeEvent (knob, centre, centre, none), up);
     CHECK (std::abs (knob.getValue() + 0.04) < 0.0001);
 
@@ -597,6 +597,13 @@ TEST_CASE ("Knobs and faders scroll, snap and slow down", "[ui][controls]")
 
     ParameterSlider fader (ui.context, "Volume", juce::Slider::LinearVertical, {0.0, 1.0}, 0.8);
     fader.setSize (24, 220);
+    hover (fader);
+    fader.mouseWheelMove (makeEvent (fader, centre, centre, none), up);
+    CHECK (std::abs (fader.getValue() - 0.82) < 0.0001);
+    ui.context.scrolling.sliders = false;
+    fader.mouseWheelMove (makeEvent (fader, centre, centre, none), up);
+    CHECK (std::abs (fader.getValue() - 0.82) < 0.0001);
+    fader.setValue (0.8, juce::dontSendNotification);
     const juce::Point<int> thumb (12, juce::roundToInt (fader.getPositionOfValue (0.8)));
     drag (fader, thumb, thumb.translated (0, 57), dragControl);
     CHECK (fader.getValue() < 0.7);
@@ -1554,7 +1561,8 @@ TEST_CASE ("Recording settings and the project folder are stored", "[ui][setting
     Preferences changed;
     changed.projectFolder = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("songs");
     changed.spacePauses = true;
-    changed.scrollChangesValues = false;
+    changed.scrolling.enabled = false;
+    changed.scrolling.sliders = false;
     changed.recording.countInBars = 2;
     changed.recording.metronome = false;
     changed.recording.quantizeTicks = 240;
@@ -1562,7 +1570,9 @@ TEST_CASE ("Recording settings and the project folder are stored", "[ui][setting
     const Preferences loaded = Preferences::load (file);
     CHECK (loaded.projectFolder == changed.projectFolder);
     CHECK (loaded.spacePauses);
-    CHECK_FALSE (loaded.scrollChangesValues);
+    CHECK_FALSE (loaded.scrolling.enabled);
+    CHECK_FALSE (loaded.scrolling.sliders);
+    CHECK (loaded.scrolling.knobs);
     CHECK (loaded.recording.countInBars == 2);
     CHECK_FALSE (loaded.recording.metronome);
     CHECK (loaded.recording.quantizeTicks == 240);

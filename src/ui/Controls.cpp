@@ -201,10 +201,21 @@ void ParameterSlider::mouseMove (const juce::MouseEvent& event)
     Slider::mouseMove (event);
 }
 
+bool ParameterSlider::reactsToScrolling() const
+{
+    const ScrollOptions& options = context.scrolling;
+    if (!options.enabled)
+        return false;
+    if (getSliderStyle() == LinearVertical)
+        return options.sliders;
+
+    return getSliderStyle() == LinearBarVertical ? options.numbers : options.knobs;
+}
+
 void ParameterSlider::mouseWheelMove (const juce::MouseEvent& event, const juce::MouseWheelDetails& wheel)
 {
     const bool sideways = std::abs (wheel.deltaX) > std::abs (wheel.deltaY);
-    if (!context.scrollChangesValues || !scrollReady || !isEnabled() || event.mods.isAnyMouseButtonDown() ||
+    if (!reactsToScrolling() || !scrollReady || !isEnabled() || event.mods.isAnyMouseButtonDown() ||
         (sideways && !event.mods.isShiftDown()))
     {
         Component::mouseWheelMove (event, wheel);
@@ -441,7 +452,7 @@ juce::Point<float> getScaledDrag (const juce::MouseEvent& event, juce::Point<flo
 juce::String formatFader (double value)
 {
     const float gain = faderToGain (static_cast<float> (value));
-    return gain <= 0.001f ? juce::String ("-inf dB") : juce::String (juce::Decibels::gainToDecibels (gain), 1) + " dB";
+    return gain <= 0.001f ? TRANS ("Muted") : juce::String (juce::Decibels::gainToDecibels (gain), 1) + " dB";
 }
 
 juce::String formatPan (double value)

@@ -15,9 +15,14 @@ namespace
     constexpr int kResetWidth = 170;
     constexpr int kChooseWidth = 100;
     constexpr int kRowHeight = 30;
+    constexpr int kHeadingHeight = 38;
+    constexpr int kSwitchIndent = 50;
+    constexpr float kSwitchWidth = 36.0f;
+    constexpr float kSwitchHeight = 20.0f;
     constexpr int kRowGap = 14;
     constexpr int kLabelWidth = 170;
-    constexpr int kHintHeight = 48;
+    constexpr int kHintLines = 3;
+    constexpr int kHintLineHeight = 16;
     constexpr std::array<int, 4> kQuantizeTicks{0, kPpq, kPpq / 2, kPpq / 4};
     constexpr std::array<int, 8> kScales{80, 90, 100, 110, 125, 150, 175, 200};
 } // namespace
@@ -51,6 +56,33 @@ public:
     }
 };
 
+class SettingsView::SwitchButton final : public juce::ToggleButton
+{
+public:
+    using ToggleButton::ToggleButton;
+
+    void paintButton (juce::Graphics& g, bool highlighted, bool) override
+    {
+        const bool on = getToggleState();
+        const juce::Rectangle<float> track = getLocalBounds()
+                                                 .toFloat()
+                                                 .withTrimmedLeft (4.0f)
+                                                 .removeFromLeft (kSwitchWidth)
+                                                 .withSizeKeepingCentre (kSwitchWidth, kSwitchHeight);
+        g.setColour (findColour (on ? themeAccent : themeControl).brighter (highlighted ? 0.1f : 0.0f));
+        g.fillRoundedRectangle (track, kSwitchHeight * 0.5f);
+        g.setColour (findColour (on ? themeAccent : themeOutline));
+        g.drawRoundedRectangle (track, kSwitchHeight * 0.5f, 1.0f);
+
+        const juce::Rectangle<float> end = on ? track.withLeft (track.getRight() - kSwitchHeight) : track.withWidth (kSwitchHeight);
+        g.setColour (findColour (on ? themeAccentText : themeTextDim));
+        g.fillEllipse (end.reduced (3.5f));
+        g.setColour (findColour (themeText));
+        g.setFont (juce::FontOptions (15.0f));
+        g.drawText (getButtonText(), getLocalBounds().withTrimmedLeft (kSwitchIndent), juce::Justification::centredLeft);
+    }
+};
+
 class SettingsView::OptionsPage final : public juce::Component
 {
 public:
@@ -70,6 +102,25 @@ public:
         return reference;
     }
 
+    juce::ToggleButton& addMainSwitch (const juce::String& label, const juce::String& hint)
+    {
+        std::unique_ptr<SwitchButton> button = std::make_unique<SwitchButton> (label);
+        juce::ToggleButton& reference = *button;
+        addRow ({}, hint, std::move (button));
+        rows.back().hintX = kSwitchIndent;
+        return reference;
+    }
+
+    juce::ToggleButton& addSubSwitch (const juce::String& label)
+    {
+        juce::ToggleButton& button = addSwitch (label, {});
+        rows.back().indent = kSwitchIndent - 4;
+        rows.back().gap = 0;
+        return button;
+    }
+
+    void addHeading (const juce::String& title) { nextHeading = title; }
+
     void addField (const juce::String& label, const juce::String& hint, std::unique_ptr<juce::Component> field)
     {
         addRow (label, hint, std::move (field));
@@ -80,6 +131,15 @@ public:
         for (const Row& row : rows)
         {
             const juce::Rectangle<int> control = row.control->getBounds();
+            if (row.heading.isNotEmpty())
+            {
+                const juce::Rectangle<int> title (0, control.getY() - kHeadingHeight, getWidth(), kHeadingHeight);
+                g.setColour (findColour (themeOutline));
+                g.fillRect (title.withHeight (1));
+                g.setColour (findColour (themeText));
+                g.setFont (juce::FontOptions (15.0f, juce::Font::bold));
+                g.drawText (row.heading, title.withTrimmedTop (4), juce::Justification::centredLeft);
+            }
             g.setFont (juce::FontOptions (14.0f));
             g.setColour (findColour (themeText));
             g.drawText (row.label, 0, control.getY(), kLabelWidth, control.getHeight(), juce::Justification::centredLeft);
@@ -94,9 +154,10 @@ public:
         int y = 0;
         for (const Row& row : rows)
         {
-            const int x = row.label.isEmpty() ? 0 : kLabelWidth;
+            const int x = row.label.isEmpty() ? row.indent : kLabelWidth;
+            y += row.heading.isEmpty() ? 0 : kHeadingHeight;
             row.control->setBounds (x, y, getWidth() - x, kRowHeight);
-            y = getHintArea (row).getBottom() + kRowGap;
+            y = getHintArea (row).getBottom() + row.gap;
         }
     }
 
@@ -106,21 +167,29 @@ private:
         juce::String label;
         juce::String hint;
         std::unique_ptr<juce::Component> control;
+        juce::String heading;
+        int indent = 0;
+        int hintX = kRowHeight;
+        int gap = kRowGap;
     };
 
     juce::Rectangle<int> getHintArea (const Row& row) const
     {
-        const int x = row.label.isEmpty() ? kRowHeight : kLabelWidth;
-        return {x, row.control->getBottom() + 4, getWidth() - x, row.hint.isEmpty() ? 0 : kHintHeight};
+        const int x = row.label.isEmpty() ? row.hintX : kLabelWidth;
+        const int width = getWidth() - x;
+        const int textWidth = juce::GlyphArrangement::getStringWidthInt (juce::FontOptions (12.0f), row.hint) * 11 / 10;
+        const int height = juce::jmin (kHintLines, textWidth / juce::jmax (1, width) + 1) * kHintLineHeight;
+        return {x, row.control->getBottom() + (row.hint.isEmpty() ? 0 : 4), width, row.hint.isEmpty() ? 0 : height};
     }
 
     void addRow (const juce::String& label, const juce::String& hint, std::unique_ptr<juce::Component> control)
     {
         addAndMakeVisible (*control);
-        rows.push_back ({label, hint, std::move (control)});
+        rows.push_back ({label, hint, std::move (control), std::exchange (nextHeading, {})});
     }
 
     std::vector<Row> rows;
+    juce::String nextHeading;
 };
 
 class SettingsView::FolderField final : public juce::Component
@@ -237,10 +306,6 @@ std::unique_ptr<juce::Component> SettingsView::createGeneralPage()
                                  TRANS ("Undocked windows only show up while the tab of their song is selected.")),
                 preferences.hidesInactiveWindows);
 
-    bindSwitch (page->addSwitch (TRANS ("Scroll to increase / decrease values"),
-                                 TRANS ("Works on knobs, faders and numbers. Hold Shift for small steps or Ctrl to snap.")),
-                preferences.scrollChangesValues);
-
     juce::ComboBox& space = page->addChoice (TRANS ("Space bar"), TRANS ("Stop jumps back to the start, pause stays where it is."));
     space.addItem (TRANS ("Space stops, Ctrl+Space pauses"), 1);
     space.addItem (TRANS ("Space pauses, Ctrl+Space stops"), 2);
@@ -259,6 +324,32 @@ std::unique_ptr<juce::Component> SettingsView::createGeneralPage()
     };
     page->addField (TRANS ("Project folder"), TRANS ("New projects and exports are saved here. Existing files are not moved."),
                     std::move (folder));
+
+    page->addHeading (TRANS ("Scrolling"));
+    juce::ToggleButton& scrolls =
+        page->addMainSwitch (TRANS ("Scroll to increase / decrease values"), TRANS ("Hold Shift for small steps or Ctrl to snap."));
+    const std::array<juce::ToggleButton*, 3> kinds{&page->addSubSwitch (TRANS ("BPM and other numbers")),
+                                                   &page->addSubSwitch (TRANS ("Knobs")), &page->addSubSwitch (TRANS ("Sliders"))};
+    bindSwitch (*kinds[0], preferences.scrolling.numbers);
+    bindSwitch (*kinds[1], preferences.scrolling.knobs);
+    bindSwitch (*kinds[2], preferences.scrolling.sliders);
+
+    const auto enableKinds = [this, kinds]
+    {
+        for (juce::ToggleButton* kind : kinds)
+        {
+            kind->setEnabled (preferences.scrolling.enabled);
+            kind->setAlpha (preferences.scrolling.enabled ? 1.0f : 0.5f);
+        }
+    };
+    scrolls.setToggleState (preferences.scrolling.enabled, juce::dontSendNotification);
+    scrolls.onClick = [this, &scrolls, enableKinds]
+    {
+        preferences.scrolling.enabled = scrolls.getToggleState();
+        enableKinds();
+        changed();
+    };
+    enableKinds();
     return page;
 }
 
@@ -338,7 +429,7 @@ void SettingsView::resetPage (Page page)
         preferences.followMode = defaults.followMode;
         preferences.playsSelectedPanel = defaults.playsSelectedPanel;
         preferences.hidesInactiveWindows = defaults.hidesInactiveWindows;
-        preferences.scrollChangesValues = defaults.scrollChangesValues;
+        preferences.scrolling = defaults.scrolling;
         preferences.spacePauses = defaults.spacePauses;
         preferences.projectFolder = defaults.projectFolder;
         replacePage (page, createGeneralPage());

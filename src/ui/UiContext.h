@@ -4,6 +4,7 @@
 #include "model/Model.h"
 #include "ui/Recording.h"
 #include "ui/Scale.h"
+#include "ui/ScrollOptions.h"
 #include "ui/TimeGrid.h"
 
 #include <juce_audio_devices/juce_audio_devices.h>
@@ -97,7 +98,7 @@ public:
     juce::ValueTree clipBlock;
     FollowMode followMode = FollowMode::Centre;
     bool playsSelectedPanel = true;
-    bool scrollChangesValues = true;
+    ScrollOptions scrolling;
     Recording recording;
 
     Scale getScale() const { return Scale::load (project.getUiState()); }
