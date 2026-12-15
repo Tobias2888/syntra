@@ -159,6 +159,8 @@ void Renderer::handleCommand (const EngineCommand& c) noexcept
         {
             if (ch.idHash != c.channelHash)
                 continue;
+            if (c.type == EngineCommand::Type::NoteOff && isSequenceNoteDown (ch.idHash, c.key, 0))
+                break;
             const auto status = (juce::uint8) (c.type == EngineCommand::Type::NoteOn ? 0x90 : 0x80);
             const auto vel =
                 (juce::uint8) juce::jlimit (c.type == EngineCommand::Type::NoteOn ? 1 : 0, 127, juce::roundToInt (c.velocity * 127.0f));
@@ -444,18 +446,61 @@ void Renderer::carryOverState (const RenderSnapshot& from, RenderSnapshot& to) n
             }
 }
 
+bool Renderer::isSequenceNoteDown (juce::int64 channelHash, int key, int midiChannel0, int ignored) const noexcept
+{
+    for (int i = 0; i < numActiveNotes; ++i)
+    {
+        const ActiveNote& a = activeNotes[(size_t) i];
+        if (i != ignored && a.channelHash == channelHash && a.key == key && a.midiChannel0 == midiChannel0)
+            return true;
+    }
+
+    return false;
+}
+
+const SeqEvent* Renderer::findReplacement (const RenderSnapshot& from, const RenderSnapshot& to, int oldChannel, int newChannel,
+                                           int replaced) const noexcept
+{
+    const bool isPattern = mode.load() == 0;
+    const CompiledSequence& before = isPattern ? from.patternSequence : from.songSequence;
+    const CompiledSequence& after = isPattern ? to.patternSequence : to.songSequence;
+    for (const SeqEvent& event : after.events)
+    {
+        if ((double) event.tick > playPos)
+            return nullptr;
+        if (!event.isNoteOn() || event.channel != newChannel || (double) (event.tick + event.length) <= playPos)
+            continue;
+
+        bool isNew = true;
+        for (size_t e = before.lowerBound (event.tick); e < before.events.size() && before.events[e].tick == event.tick && isNew; ++e)
+        {
+            const SeqEvent& old = before.events[e];
+            isNew = !(old.isNoteOn() && old.channel == oldChannel && old.key == event.key && old.status == event.status);
+        }
+        if (isNew && !isSequenceNoteDown (to.channels[(size_t) newChannel].idHash, event.key, event.status & 0x0f, replaced))
+            return &event;
+    }
+
+    return nullptr;
+}
+
 void Renderer::releaseChangedNotes (const RenderSnapshot& from, RenderSnapshot& to) noexcept
 {
     // A sounding note keeps playing if the same note (same start, key and MIDI channel) still exists on the same processor
-    // in the new sequence and has not ended there yet; its note-off then comes from the new sequence. Everything else is released.
+    // in the new sequence and has not ended there yet; its note-off then comes from the new sequence. A note that was moved
+    // continues as the new note at the playhead. Everything else is released.
     const auto& seq = mode.load() == 0 ? to.patternSequence : to.songSequence;
     for (int i = 0; i < numActiveNotes;)
     {
         auto& a = activeNotes[(size_t) i];
         const juce::AudioProcessor* oldProcessor = nullptr;
-        for (auto& ch : from.channels)
-            if (ch.idHash == a.channelHash)
-                oldProcessor = ch.processor.get();
+        int oldIndex = -1;
+        for (size_t c = 0; c < from.channels.size(); ++c)
+            if (from.channels[c].idHash == a.channelHash)
+            {
+                oldProcessor = from.channels[c].processor.get();
+                oldIndex = (int) c;
+            }
 
         int newIndex = -1;
         for (size_t c = 0; c < to.channels.size(); ++c)
@@ -483,6 +528,23 @@ void Renderer::releaseChangedNotes (const RenderSnapshot& from, RenderSnapshot& 
         if (newIndex >= 0)
         {
             const juce::uint8 off[] = {(juce::uint8) (0x80 | a.midiChannel0), a.key, 0};
+            const SeqEvent* moved = playing.load() ? findReplacement (from, to, oldIndex, newIndex, i) : nullptr;
+            if (moved != nullptr && moved->key == a.key && (moved->status & 0x0f) == a.midiChannel0)
+            {
+                a.onTick = moved->tick;
+                a.length = moved->length;
+                ++i;
+                continue;
+            }
+            if (moved != nullptr)
+            {
+                to.channels[(size_t) newIndex].midi.addEvent (off, 3, 0);
+                const juce::uint8 on[] = {moved->status, moved->key, moved->velocity};
+                to.channels[(size_t) newIndex].midi.addEvent (on, 3, 0);
+                a = {a.channelHash, moved->key, (juce::uint8) (moved->status & 0x0f), moved->tick, moved->length};
+                ++i;
+                continue;
+            }
             to.channels[(size_t) newIndex].midi.addEvent (off, 3, 0);
         }
         activeNotes[(size_t) i] = activeNotes[(size_t) --numActiveNotes];

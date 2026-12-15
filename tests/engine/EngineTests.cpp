@@ -661,3 +661,63 @@ TEST_CASE ("Changing the length of a sounding note moves its end instead of cutt
         CHECK (renderSecond().getMagnitude (0, 24000, 24000) == 0.0f);
     }
 }
+
+TEST_CASE ("Moving a sounding note keeps it playing", "[engine][sequencer]")
+{
+    registerCoreBuiltins();
+    auto project = Project::createDefault();
+    project->setBpm (120.0, nullptr);
+    auto ch = project->addChannel ("Tone", "builtin:testtone", nullptr);
+    auto pattern = project->getCurrentPattern();
+    pattern.setLengthTicks (1920 * 4, nullptr);
+    auto list = pattern.getNoteList (ch.getId(), true, nullptr);
+    list.addNote (0, 1920 * 2, 69, 1.0f, nullptr);
+    auto note = list.getNotes().front();
+
+    Engine engine (project->getState(), project->getUndoManager(), offline());
+    engine.play();
+    auto crossings = [&] (int numSamples)
+    {
+        juce::AudioBuffer<float> block (2, numSamples);
+        engine.renderOffline (block);
+        int count = 0;
+        for (int i = numSamples / 2 + 1; i < numSamples; ++i)
+            count += block.getSample (0, i - 1) < 0.0f && block.getSample (0, i) >= 0.0f ? 1 : 0;
+        return count;
+    };
+    CHECK (std::abs (crossings (19200) - 88) <= 2);
+
+    SECTION ("to another key, with the end of a preview on that key")
+    {
+        engine.previewNote (ch.getId(), 81, 0.8f, true);
+        note.setKey (81, nullptr);
+        engine.rebuildNow();
+        crossings (4800);
+        engine.previewNote (ch.getId(), 81, 0.0f, false);
+        CHECK (crossings (19200) > 150);
+        crossings (48000);
+        crossings (9600);
+        CHECK (crossings (9600) == 0);
+    }
+    SECTION ("in time, still under the playhead")
+    {
+        note.setStart (240, nullptr);
+        engine.rebuildNow();
+        CHECK (std::abs (crossings (19200) - 88) <= 2);
+    }
+    SECTION ("away from the playhead")
+    {
+        note.setStart (1920 * 2, nullptr);
+        engine.rebuildNow();
+        crossings (9600);
+        CHECK (crossings (9600) == 0);
+    }
+    SECTION ("a new note elsewhere does not replace a deleted one")
+    {
+        list.getTree().removeChild (note.getTree(), nullptr);
+        list.addNote (1920 * 3, 240, 72, 1.0f, nullptr);
+        engine.rebuildNow();
+        crossings (9600);
+        CHECK (crossings (9600) == 0);
+    }
+}

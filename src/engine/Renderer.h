@@ -199,6 +199,9 @@ private:
     void updateMeter (int insert, const float* l, const float* r, int numSamples) noexcept;
     void handleLiveMidi() noexcept;
     void carryOverState (const RenderSnapshot& from, RenderSnapshot& to) noexcept;
+    const SeqEvent* findReplacement (const RenderSnapshot& from, const RenderSnapshot& to, int oldChannel, int newChannel,
+                                     int replaced) const noexcept;
+    bool isSequenceNoteDown (juce::int64 channelHash, int key, int midiChannel0, int ignored = -1) const noexcept;
     void releaseChangedNotes (const RenderSnapshot& from, RenderSnapshot& to) noexcept;
     void scheduleClicks (double startTick, double endTick, double ticksPerSample, int sampleBase, int numSamples) noexcept;
     void renderClicks (float* const* output, int numOutputChannels, int offset, int numSamples) noexcept;

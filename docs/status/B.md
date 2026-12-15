@@ -21,6 +21,10 @@
 - Same branch: deleting. Channels and patterns have a menu entry and the Del key, in the rack, the playlist's pattern list and the Project tab. `askToDeleteChannel` and `askToDeletePattern` (`ObjectActions`) always ask first, with Cancel preselected. Del also removes the selected mixer effect.
 - Same branch: less work while dragging. Views list the values they show in `showsValue` and only get `valuesChanged()` for those; other model changes still cause a full `modelChanged()`. `ParameterSlider` sends edits at most every 40 ms while dragging, because each one makes the engine compile the whole song. Instrument parameters are sent immediately (`setEditsImmediately`).
 - Same branch: the app starts maximised.
+- PR #25 (`b/start-page`) is merged.
+- `b/recording-keys`: on-screen keys and the computer keyboard are recorded, and notes played up to half a beat before the count-in ends are kept (`Recording`, `UiContext::performNote`). Previewed sounds stop on the next click or Escape (`UiContext::playSound`). Playlist sounds stop with their clip. Clip drags are limited to 30 edits a second (`EditThrottle`).
+- Same branch, engine: a sounding note survives a changed length, and a moved note continues at the playhead (`Renderer::releaseChangedNotes`).
+- `b/audio-clips`: real audio clips including the engine part, see issue #27.
 
 ## Next
 - M1: MCP UI tools on top of the `UiBridge` (already implemented by `MainComponent`).

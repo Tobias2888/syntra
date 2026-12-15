@@ -760,7 +760,10 @@ private:
         }
         grabbed = note;
         updateTip (event.position);
-        startPreview (note.getKey());
+        if (!isSounding (note))
+        {
+            startPreview (note.getKey());
+        }
         repaint();
     }
 
@@ -1045,6 +1048,13 @@ private:
     }
 
     void noteChanged (const juce::String&, int, bool) override { repaint (0, 0, kKeyboardWidth, getHeight()); }
+
+    bool isSounding (const Note& note) const
+    {
+        const TransportState transport = context.engine.getTransportState();
+        return transport.playing && transport.mode == PlayMode::Pattern && transport.tick >= note.getStart() &&
+               transport.tick < note.getStart() + note.getLength();
+    }
 
     void startPreview (int key, bool isPerforming = false)
     {
