@@ -71,6 +71,13 @@
 
 ## Next
 - MIDI learn (PR #39), CLAP GUI embedding.
+## M4 part 5 (PR a/m4-clap-gui)
+- CLAP plugin GUIs: `hasEditor/createEditor` embed the plugin view (X11 via XEmbed, Win32 child HWND, Cocoa NSView).
+  Plugin- and host-side resizing, display scale on Windows/Linux. Host extensions `gui`, `timer-support` and (Linux)
+  `posix-fd-support`, which JUCE-based CLAP plugins need for their event loop. Only tested on Linux (Dragonfly CLAP).
+
+## Next
+- Audio recording (PR #40) and MIDI learn (PR #39) are open; then M5 (export formats, MusicXML, FLP import).
 - Later: automation in pattern mode, time-signature changes in the song.
 
 ## Notes for Session B
