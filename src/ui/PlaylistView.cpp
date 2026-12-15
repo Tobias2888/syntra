@@ -7,6 +7,7 @@
 #include "ui/KeyboardCursor.h"
 #include "ui/LoopBar.h"
 #include "ui/NoteThumbnail.h"
+#include "ui/ObjectActions.h"
 #include "ui/PanGesture.h"
 #include "ui/TimeGrid.h"
 
@@ -38,6 +39,21 @@ public:
 
     std::function<void()> onPress;
     std::function<bool (juce::Point<int>)> isOverTimeline;
+
+    void askToDelete()
+    {
+        const juce::Component::SafePointer<PatternPicker> self (this);
+        const juce::String id = context.getSelectedPattern().getId();
+        askToDeletePattern (context, id,
+                            [self, id]
+                            {
+                                if (self != nullptr)
+                                {
+                                    const juce::Rectangle<float> row = self->getRowOf (id).reduced (4, 2).toFloat();
+                                    self->deletions.add ([row] { return row; });
+                                }
+                            });
+    }
 
     juce::Rectangle<int> renameSelected()
     {
@@ -92,6 +108,7 @@ public:
             y += kPickerRowHeight;
         }
 
+        deletions.paint (g);
         if (insertion.has_value())
         {
             g.setOpacity (0.8f);
@@ -113,6 +130,10 @@ public:
         if (juce::isPositiveAndBelow (index, static_cast<int> (patterns.size())))
         {
             context.selectPattern (patterns[static_cast<size_t> (index)].getId());
+            if (event.mods.isPopupMenu())
+            {
+                showMenu();
+            }
         }
     }
 
@@ -157,6 +178,74 @@ public:
     }
 
 private:
+    juce::Rectangle<int> getRowOf (const juce::String& id) const
+    {
+        int y = 0;
+        for (const Pattern& pattern : context.project.getPatterns())
+        {
+            if (pattern.getId() == id)
+                return {0, y, getWidth(), kPickerRowHeight};
+
+            y += kPickerRowHeight;
+        }
+
+        return {};
+    }
+
+    void addMenuItem (juce::PopupMenu& menu, const juce::String& text, std::function<void (PatternPicker&, Pattern)> action,
+                      bool enabled = true)
+    {
+        const juce::Component::SafePointer<PatternPicker> self (this);
+        const Pattern pattern = context.getSelectedPattern();
+        menu.addItem (text, enabled, false,
+                      [self, pattern, action = std::move (action)]
+                      {
+                          if (self != nullptr)
+                          {
+                              action (*self, pattern);
+                          }
+                      });
+    }
+
+    void showMenu()
+    {
+        const std::vector<Pattern> patterns = context.project.getPatterns();
+        const Pattern selected = context.getSelectedPattern();
+        juce::PopupMenu menu;
+        addMenuItem (menu, TRANS ("Open in the channel rack"), [] (PatternPicker& picker, Pattern)
+                     { juce::NullCheckedInvocation::invoke (picker.context.showPanel, PanelId::ChannelRack); });
+        addMenuItem (menu, TRANS ("Rename") + " (F2)", [] (PatternPicker& picker, Pattern) { picker.renameSelected(); });
+
+        const juce::Component::SafePointer<PatternPicker> self (this);
+        menu.addSubMenu (TRANS ("Colour"),
+                         createColourMenu ({kPatternColours.begin(), kPatternColours.end()},
+                                           [self, selected] (juce::Colour colour)
+                                           {
+                                               if (self != nullptr)
+                                               {
+                                                   Pattern (selected).setColour (colour, self->context.beginEdit (TRANS ("Change colour")));
+                                               }
+                                           }));
+        menu.addSeparator();
+        addMenuItem (menu, TRANS ("Clone pattern"),
+                     [] (PatternPicker& picker, Pattern pattern)
+                     {
+                         UiContext& target = picker.context;
+                         const Pattern clone = clonePattern (target.project, pattern, target.beginEdit (TRANS ("Clone pattern")));
+                         target.selectPattern (clone.getId());
+                     });
+        addMenuItem (
+            menu, TRANS ("Move up"), [] (PatternPicker& picker, Pattern pattern)
+            { movePattern (pattern, -1, picker.context.beginEdit (TRANS ("Move pattern"))); }, patterns.front() != selected);
+        addMenuItem (
+            menu, TRANS ("Move down"), [] (PatternPicker& picker, Pattern pattern)
+            { movePattern (pattern, 1, picker.context.beginEdit (TRANS ("Move pattern"))); }, patterns.back() != selected);
+        menu.addSeparator();
+        addMenuItem (menu, TRANS ("Delete pattern") + " (" + TRANS ("Del") + ")",
+                     [] (PatternPicker& picker, Pattern) { picker.askToDelete(); });
+        menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition());
+    }
+
     void startTimelineDrag (const Pattern& pattern, juce::Rectangle<int> row, const juce::MouseEvent& event)
     {
         juce::DragAndDropContainer* container = juce::DragAndDropContainer::findParentDragContainerFor (this);
@@ -190,6 +279,7 @@ private:
     std::optional<int> insertion;
     juce::Image dragImage;
     int dragY = 0;
+    DeletionEffect deletions{*this};
 };
 
 class PlaylistCanvas final : public juce::Component,
@@ -227,6 +317,8 @@ public:
     {
         return getRulerArea().contains (getMouseXYRelative()) && drag == Drag::None ? LoopBar::getHint() : juce::String();
     }
+
+    bool hasSelection() const { return !selection.empty(); }
 
     void setSnap (juce::int64 ticks)
     {
@@ -508,8 +600,9 @@ public:
     {
         if (key == juce::KeyPress::deleteKey || key == juce::KeyPress::backspaceKey)
         {
+            const bool hasTarget = hasSelection() || keyCursor.has_value();
             deleteSelection();
-            return true;
+            return hasTarget;
         }
         if (key == juce::KeyPress ('a', juce::ModifierKeys::commandModifier, 0))
         {
@@ -1346,7 +1439,16 @@ void PlaylistView::renameSelectedPattern()
     scrollIntoView (pickerViewport, row);
 }
 
-bool PlaylistView::runCommand (EditCommand command) { return canvas->runCommand (command); }
+bool PlaylistView::runCommand (EditCommand command)
+{
+    if (command == EditCommand::Delete && pickerActive && !canvas->hasSelection())
+    {
+        picker->askToDelete();
+        return true;
+    }
+
+    return canvas->runCommand (command);
+}
 
 bool PlaylistView::arrowPressed (juce::Point<int> direction, const juce::ModifierKeys& mods)
 {

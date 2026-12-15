@@ -1,9 +1,11 @@
 #include "instruments/Instruments.h"
+#include "ui/ChannelActions.h"
 #include "ui/ChannelRack.h"
 #include "ui/DemoProject.h"
 #include "ui/InstrumentPanel.h"
 #include "ui/MainComponent.h"
 #include "ui/MixerView.h"
+#include "ui/ObjectActions.h"
 #include "ui/PianoRoll.h"
 #include "ui/PlaylistView.h"
 #include "ui/SyntraLookAndFeel.h"
@@ -304,4 +306,76 @@ TEST_CASE ("The main window sends Tab, Enter and Escape to the panels", "[ui][ke
     CHECK (ui.project->getInsert (0).getVolume() > changed);
     CHECK (main.keyPressed (juce::KeyPress (juce::KeyPress::returnKey)));
     CHECK (main.keyPressed (juce::KeyPress (juce::KeyPress::escapeKey)));
+}
+
+TEST_CASE ("Deleting a channel or pattern asks first", "[ui][delete]")
+{
+    KeyboardFixture ui;
+    juce::String message;
+    int answer = 0;
+    ui.context.showMessage = [&] (const juce::MessageBoxOptions& options, std::function<void (int)> onResult)
+    {
+        message = options.getMessage();
+        onResult (answer);
+    };
+
+    SECTION ("channel")
+    {
+        ChannelRack rack (ui.context);
+        rack.setSize (670, 340);
+        const std::vector<Channel> channels = ui.project->getChannels();
+        ui.context.selectChannel (channels[1].getId());
+        CHECK (rack.runCommand (EditCommand::Delete));
+        CHECK (message.contains ("\"" + channels[1].getName() + "\""));
+        CHECK (ui.project->getChannels().size() == channels.size());
+
+        answer = 1;
+        CHECK (rack.runCommand (EditCommand::Delete));
+        CHECK (ui.project->getChannels().size() == channels.size() - 1);
+        CHECK (ui.context.getSelectedChannel().getId() == channels[2].getId());
+        CHECK (ui.project->getUndoManager().undo());
+        CHECK (ui.project->getChannels()[1].getId() == channels[1].getId());
+    }
+    SECTION ("pattern")
+    {
+        PlaylistView playlist (ui.context);
+        playlist.setSize (760, 460);
+        const std::vector<Pattern> patterns = ui.project->getPatterns();
+        const size_t clips = ui.project->getClips().size();
+        ui.context.selectPattern (patterns.front().getId());
+        CHECK (playlist.runCommand (EditCommand::Delete));
+        CHECK (message.contains ("\"" + patterns.front().getName() + "\""));
+        CHECK (ui.project->getPatterns().size() == patterns.size());
+
+        answer = 1;
+        CHECK (playlist.runCommand (EditCommand::Delete));
+        CHECK (ui.project->getPatterns().size() == patterns.size() - 1);
+        CHECK (ui.project->getClips().size() < clips);
+        CHECK (ui.context.getSelectedPattern().getId() == patterns[1].getId());
+        CHECK (ui.project->getUndoManager().undo());
+        CHECK (ui.project->getPatterns().size() == patterns.size());
+        CHECK (ui.project->getClips().size() == clips);
+    }
+    SECTION ("the last pattern is replaced by an empty one")
+    {
+        for (const Pattern& pattern : ui.project->getPatterns())
+        {
+            deletePattern (ui.context, pattern.getId());
+        }
+        REQUIRE (ui.project->getPatterns().size() == 1);
+        CHECK (ui.context.getSelectedPattern().getId() == ui.project->getPatterns().front().getId());
+    }
+}
+
+TEST_CASE ("A cloned pattern has the same notes and its own id", "[ui][delete]")
+{
+    KeyboardFixture ui;
+    Pattern source = ui.project->getPatterns().front();
+    Pattern clone = clonePattern (*ui.project, source, nullptr);
+    const Channel kick = ui.project->getChannels().front();
+    CHECK (clone.getId() != source.getId());
+    CHECK (ui.project->getPatterns()[1].getId() == clone.getId());
+    CHECK (clone.getLengthTicks() == source.getLengthTicks());
+    CHECK (clone.getNoteList (kick.getId(), false, nullptr).getNotes().size() ==
+           source.getNoteList (kick.getId(), false, nullptr).getNotes().size());
 }

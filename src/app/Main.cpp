@@ -55,6 +55,21 @@ public:
         toFront (true);
     }
 
+    void maximise()
+    {
+#if JUCE_MAC
+        const juce::Displays::Display* display = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay();
+        if (display != nullptr)
+        {
+            const juce::ComponentPeer::OptionalBorderSize frame = getPeer()->getFrameSizeIfPresent();
+            const juce::Rectangle<int> area = display->userBounds.toNearestInt();
+            setBounds (frame ? frame->subtractedFrom (area) : area);
+        }
+#else
+        setFullScreen (true);
+#endif
+    }
+
     void setFocusTarget (juce::Component* target) { focusTarget = target; }
 
     void focusContent()
@@ -164,6 +179,7 @@ public:
         updateView();
         mainWindow->centreWithSize (mainWindow->getWidth(), mainWindow->getHeight());
         mainWindow->setVisible (true);
+        mainWindow->maximise();
         mainWindow->focusContent();
 
         const juce::String path = commandLine.unquoted().trim();
@@ -639,6 +655,8 @@ private:
         actions.closeSong = [this, id] { later ([this, id] { closeSong (id); }); };
         actions.nextSong = [this] { later ([this] { activateNextSong(); }); };
         actions.showAbout = [this] { showAbout(); };
+        actions.showMessage = [this] (const juce::MessageBoxOptions& options, std::function<void (int)> onResult)
+        { showMessage (options, std::move (onResult)); };
         return actions;
     }
 

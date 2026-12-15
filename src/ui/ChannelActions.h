@@ -24,6 +24,7 @@ std::optional<std::vector<int>> getStepLimit (const juce::ValueTree& blockRow);
 juce::int64 getBlockLength (const juce::ValueTree& block);
 juce::int64 findRepeatLength (const std::vector<Note>& notes, juce::int64 snap, juce::int64 beat, juce::int64 bar);
 Channel cloneChannel (Project& project, const Channel& channel, juce::UndoManager* undo);
+Pattern clonePattern (Project& project, const Pattern& pattern, juce::UndoManager* undo);
 void moveChannel (Channel channel, int offset, juce::UndoManager* undo);
 void movePattern (Pattern pattern, int offset, juce::UndoManager* undo);
 int getMoveOffset (int from, int insertionIndex);

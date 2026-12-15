@@ -97,11 +97,21 @@ public:
                          [this] (const juce::String& name) { getInsert().setName (name, context.beginEdit (TRANS ("Rename insert"))); });
     }
 
-    void refresh()
+    void refreshValues()
     {
         const MixerInsert insert = getInsert();
         pan.showValue (insert.getPan());
         fader.showValue (insert.getVolume());
+        if (!juce::exactlyEqual (std::exchange (shownVolume, insert.getVolume()), insert.getVolume()))
+        {
+            repaint (valueArea);
+        }
+    }
+
+    void refresh()
+    {
+        const MixerInsert insert = getInsert();
+        refreshValues();
         mute.setToggleState (!insert.isMuted(), juce::dontSendNotification);
         solo.setToggleState (insert.isSolo(), juce::dontSendNotification);
         arm.setToggleState (insert.isArmed(), juce::dontSendNotification);
@@ -174,6 +184,7 @@ private:
     NameEditor nameEditor;
     Selector selector{*this};
     juce::Rectangle<int> valueArea;
+    float shownVolume = -1.0f;
     juce::Rectangle<int> numberArea;
 };
 
@@ -213,6 +224,7 @@ public:
             targets.push_back ({this, used ? row.withTrimmedRight (kBypassWidth) : row, [this, i] { showMenu (i); }, {}, {}});
             if (used)
             {
+                targets.back().remove = [this, i] { removeEffect (i); };
                 targets.push_back ({this, row.withLeft (row.getRight() - kBypassWidth), [this, i] { toggleBypass (i); }, {}, {}});
             }
         }
@@ -315,6 +327,12 @@ private:
         g.fillEllipse (led);
     }
 
+    void removeEffect (int index)
+    {
+        deletions.add ([this, index] { return getSlotBounds (index).toFloat(); });
+        getInsert().clearSlot (index, context.beginEdit (TRANS ("Remove effect")));
+    }
+
     void showMenu (int index)
     {
         const juce::Component::SafePointer<SlotRack> self (this);
@@ -344,13 +362,11 @@ private:
         {
             menu.addSeparator();
             menu.addItem (TRANS ("Remove effect"),
-                          [self, insertIndex, index]
+                          [self, index]
                           {
                               if (self != nullptr)
                               {
-                                  UiContext& target = self->context;
-                                  self->deletions.add ([self, index] { return self->getSlotBounds (index).toFloat(); });
-                                  target.project.getInsert (insertIndex).clearSlot (index, target.beginEdit (TRANS ("Remove effect")));
+                                  self->removeEffect (index);
                               }
                           });
         }
@@ -481,6 +497,23 @@ void MixerView::resized()
     for (size_t i = 0; i < strips.size(); ++i)
     {
         strips[i]->setBounds (static_cast<int> (i) * kStripWidth, 0, kStripWidth, height);
+    }
+}
+
+bool MixerView::showsValue (const juce::ValueTree& tree, const juce::Identifier& property) const
+{
+    return tree.hasType (ids::INSERT) && (property == ids::volume || property == ids::pan);
+}
+
+void MixerView::valuesChanged()
+{
+    if (master != nullptr)
+    {
+        master->refreshValues();
+    }
+    for (const std::unique_ptr<MixerStrip>& strip : strips)
+    {
+        strip->refreshValues();
     }
 }
 

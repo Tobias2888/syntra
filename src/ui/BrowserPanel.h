@@ -21,6 +21,7 @@ public:
 
     bool arrowPressed (juce::Point<int> direction, const juce::ModifierKeys& mods) override;
     bool enterPressed() override;
+    bool runCommand (EditCommand command) override;
 
     void paint (juce::Graphics& g) override;
     void resized() override;
@@ -31,6 +32,7 @@ private:
     void modelChanged() override;
     void rebuild();
     void leaveSearch();
+    void showDeleteMenu (const juce::String& text, const std::function<void()>& action);
     bool selectFirstItem();
     bool keyPressed (const juce::KeyPress& key, juce::Component* source) override;
     using juce::Component::keyPressed;

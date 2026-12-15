@@ -86,6 +86,8 @@ private:
     };
 
     void modelChanged() override;
+    void valuesChanged() override;
+    bool showsValue (const juce::ValueTree& tree, const juce::Identifier& property) const override;
     void scrollBarMoved (juce::ScrollBar* bar, double start) override;
     void timerCallback() override;
     void showAddMenu();

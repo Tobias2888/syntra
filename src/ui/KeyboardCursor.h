@@ -16,6 +16,7 @@ struct KeyTarget
     std::function<void()> press;
     std::function<void (float, const juce::ModifierKeys&)> adjust;
     std::function<juce::String()> text;
+    std::function<void()> remove = {};
 };
 
 KeyTarget makeKeyTarget (juce::Component& owner, ParameterSlider& slider);
@@ -40,6 +41,7 @@ public:
     void step (int offset);
     bool move (juce::Point<int> direction, const juce::ModifierKeys& mods);
     bool press();
+    bool removeItem();
     bool goBack();
     void paint (juce::Graphics& g) const;
 

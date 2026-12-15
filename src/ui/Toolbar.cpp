@@ -244,6 +244,16 @@ void Toolbar::modelChanged()
         ++id;
     }
 
+    valuesChanged();
+}
+
+bool Toolbar::showsValue (const juce::ValueTree&, const juce::Identifier& property) const
+{
+    return property == ids::bpm || property == ids::masterVolume;
+}
+
+void Toolbar::valuesChanged()
+{
     tempo.showValue (context.project.getBpm());
     masterVolume.showValue (context.project.getMasterVolume());
 }

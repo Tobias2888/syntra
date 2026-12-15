@@ -17,6 +17,7 @@ public:
     void renameSelectedInsert();
     bool arrowPressed (juce::Point<int> direction, const juce::ModifierKeys& mods) override;
     bool enterPressed() override;
+    bool runCommand (EditCommand command) override { return command == EditCommand::Delete && controls.removeItem(); }
     bool escapePressed() override { return controls.goBack(); }
     void hideKeyCursor() override { controls.hide(); }
 
@@ -26,6 +27,8 @@ public:
 
 private:
     void modelChanged() override;
+    void valuesChanged() override;
+    bool showsValue (const juce::ValueTree& tree, const juce::Identifier& property) const override;
     void showInsert (int index);
     MixerStrip* findStrip (int index) const;
     std::vector<KeyTarget> getKeyTargets();

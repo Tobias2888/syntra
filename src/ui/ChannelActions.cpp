@@ -237,6 +237,29 @@ Channel cloneChannel (Project& project, const Channel& channel, juce::UndoManage
     return clone;
 }
 
+Pattern clonePattern (Project& project, const Pattern& pattern, juce::UndoManager* undo)
+{
+    const juce::ValueTree source = Pattern (pattern).getTree();
+    Pattern clone = project.addPattern (pattern.getName(), undo);
+    juce::ValueTree tree = clone.getTree();
+    for (int i = 0; i < source.getNumProperties(); ++i)
+    {
+        const juce::Identifier property = source.getPropertyName (i);
+        if (property != ids::id)
+        {
+            tree.setProperty (property, source[property], undo);
+        }
+    }
+    for (const juce::ValueTree& child : source)
+    {
+        tree.appendChild (child.createCopy(), undo);
+    }
+
+    juce::ValueTree parent = tree.getParent();
+    parent.moveChild (parent.indexOf (tree), parent.indexOf (source) + 1, undo);
+    return clone;
+}
+
 void moveChannel (Channel channel, int offset, juce::UndoManager* undo) { moveInParent (channel.getTree(), offset, undo); }
 
 void movePattern (Pattern pattern, int offset, juce::UndoManager* undo) { moveInParent (pattern.getTree(), offset, undo); }

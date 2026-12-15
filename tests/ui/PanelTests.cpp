@@ -745,7 +745,7 @@ TEST_CASE ("Ctrl+click selects several clips and an empty spot clears the select
     SECTION ("Ctrl+click on an empty spot clears the selection")
     {
         click (playlist, spots[0].translated (48, 48), ctrl);
-        CHECK (canvas->keyPressed (deleteKey));
+        CHECK_FALSE (canvas->keyPressed (deleteKey));
         CHECK (ui.project->getClips().size() == before + 3);
     }
 }

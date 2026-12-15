@@ -184,6 +184,16 @@ bool KeyboardCursor::press()
     return true;
 }
 
+bool KeyboardCursor::removeItem()
+{
+    const std::vector<KeyTarget> targets = getTargets();
+    if (!juce::isPositiveAndBelow (index, static_cast<int> (targets.size())) || targets[static_cast<size_t> (index)].remove == nullptr)
+        return false;
+
+    targets[static_cast<size_t> (index)].remove();
+    return true;
+}
+
 bool KeyboardCursor::goBack()
 {
     if (!isActive())

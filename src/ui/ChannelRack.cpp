@@ -3,6 +3,7 @@
 #include "engine/ProcessorRegistry.h"
 #include "ui/ChannelActions.h"
 #include "ui/DeletionEffect.h"
+#include "ui/ObjectActions.h"
 
 namespace syntra
 {
@@ -378,6 +379,19 @@ public:
 
     void rename() { name.showEditor(); }
 
+    void askToDelete()
+    {
+        const juce::Component::SafePointer<ChannelRow> self (this);
+        askToDeleteChannel (context, channelId,
+                            [self]
+                            {
+                                if (self != nullptr)
+                                {
+                                    juce::NullCheckedInvocation::invoke (self->onDeleted);
+                                }
+                            });
+    }
+
     void toggleStep (int step) { steps.toggleStep (step); }
 
     KeyTarget getKeyTarget (juce::Component& owner, int column)
@@ -398,13 +412,19 @@ public:
 
     void setScroll (float scroll) { steps.setScroll (scroll); }
 
+    void refreshValues()
+    {
+        const Channel channel = getChannel();
+        pan.showValue (channel.getPan());
+        volume.showValue (channel.getVolume());
+    }
+
     void refresh (int numSteps)
     {
         const Channel channel = getChannel();
         selected = context.getSelectedChannel() == channel;
         mute.setToggleState (!channel.isMuted(), juce::dontSendNotification);
-        pan.showValue (channel.getPan());
-        volume.showValue (channel.getVolume());
+        refreshValues();
         insert.showValue (channel.getMixerInsert());
         if (!name.isBeingEdited())
         {
@@ -562,32 +582,6 @@ private:
         return menu;
     }
 
-    juce::PopupMenu createColourMenu()
-    {
-        juce::PopupMenu menu;
-        for (const juce::uint32 argb : kChannelColours)
-        {
-            const juce::Component::SafePointer<ChannelRow> self (this);
-            juce::PopupMenu::Item item (" ");
-            std::unique_ptr<juce::DrawableRectangle> swatch = std::make_unique<juce::DrawableRectangle>();
-            swatch->setRectangle (juce::Rectangle<float> (40.0f, 16.0f));
-            swatch->setCornerSize ({3.0f, 3.0f});
-            swatch->setFill (juce::Colour (argb));
-            item.setImage (std::move (swatch));
-            item.setAction (
-                [self, argb]
-                {
-                    if (self != nullptr)
-                    {
-                        self->getChannel().setColour (juce::Colour (argb), self->context.beginEdit (TRANS ("Change colour")));
-                    }
-                });
-            menu.addItem (std::move (item));
-        }
-
-        return menu;
-    }
-
     void addNoteItems (juce::PopupMenu& menu)
     {
         menu.addSubMenu (TRANS ("Fill"), createFillMenu());
@@ -670,12 +664,7 @@ private:
         addMenuItem (
             menu, TRANS ("Move down"), [] (ChannelRow& row)
             { moveChannel (row.getChannel(), 1, row.context.beginEdit (TRANS ("Move channel"))); }, channels.back().getId() != channelId);
-        addMenuItem (menu, TRANS ("Delete channel"),
-                     [] (ChannelRow& row)
-                     {
-                         juce::NullCheckedInvocation::invoke (row.onDeleted);
-                         row.context.project.removeChannel (row.channelId, row.context.beginEdit (TRANS ("Delete channel")));
-                     });
+        addMenuItem (menu, TRANS ("Delete channel") + " (" + TRANS ("Del") + ")", [] (ChannelRow& row) { row.askToDelete(); });
     }
 
     void showMenu()
@@ -690,7 +679,16 @@ private:
                          juce::NullCheckedInvocation::invoke (row.context.showPanel, PanelId::Instrument);
                      });
         addMenuItem (menu, TRANS ("Rename"), [] (ChannelRow& row) { row.rename(); });
-        menu.addSubMenu (TRANS ("Colour"), createColourMenu());
+        const juce::Component::SafePointer<ChannelRow> self (this);
+        menu.addSubMenu (TRANS ("Colour"),
+                         createColourMenu ({kChannelColours.begin(), kChannelColours.end()},
+                                           [self] (juce::Colour colour)
+                                           {
+                                               if (self != nullptr)
+                                               {
+                                                   self->getChannel().setColour (colour, self->context.beginEdit (TRANS ("Change colour")));
+                                               }
+                                           }));
         menu.addSeparator();
         addNoteItems (menu);
         menu.addSeparator();
@@ -1318,6 +1316,11 @@ bool ChannelRack::runCommand (EditCommand command)
             setSelection ({});
             return true;
         }
+        if (selection.empty() && command == EditCommand::Delete && !keys.onAddButton && getSelectedChannelRow() != nullptr)
+        {
+            getSelectedChannelRow()->askToDelete();
+            return true;
+        }
         if (selection.empty())
             return false;
         if (command == EditCommand::Cut)
@@ -1524,6 +1527,20 @@ void ChannelRack::resized()
     stepScrollBar.setBounds (footer.withWidth (juce::jmax (0, juce::roundToInt (getVisibleStepWidth())))
                                  .withSizeKeepingCentre (juce::jmax (0, juce::roundToInt (getVisibleStepWidth())), 10));
     setStepScroll (stepScroll);
+}
+
+bool ChannelRack::showsValue (const juce::ValueTree& tree, const juce::Identifier& property) const
+{
+    return property == ids::swing || (tree.hasType (ids::CHANNEL) && (property == ids::volume || property == ids::pan));
+}
+
+void ChannelRack::valuesChanged()
+{
+    swingKnob.showValue (context.project.getSwing());
+    for (const std::unique_ptr<ChannelRow>& row : rows)
+    {
+        row->refreshValues();
+    }
 }
 
 void ChannelRack::modelChanged()

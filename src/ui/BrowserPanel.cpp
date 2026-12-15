@@ -2,6 +2,7 @@
 
 #include "engine/ProcessorRegistry.h"
 #include "ui/Assets.h"
+#include "ui/ObjectActions.h"
 #include "ui/Theme.h"
 
 namespace syntra
@@ -24,6 +25,7 @@ namespace
         std::function<void()> onSelect;
         std::function<void()> onOpen;
         std::function<void()> onMenu;
+        std::function<void()> onDelete;
         std::optional<Asset> asset;
 
         bool mightContainSubItems() override { return getNumSubItems() > 0; }
@@ -264,6 +266,24 @@ bool BrowserPanel::arrowPressed (juce::Point<int> direction, const juce::Modifie
     return true;
 }
 
+bool BrowserPanel::runCommand (EditCommand command)
+{
+    const BrowserItem* item = dynamic_cast<BrowserItem*> (tree.getSelectedItem (0));
+    if (command != EditCommand::Delete || item == nullptr || item->onDelete == nullptr)
+        return false;
+
+    const std::function<void()> action = item->onDelete;
+    action();
+    return true;
+}
+
+void BrowserPanel::showDeleteMenu (const juce::String& text, const std::function<void()>& action)
+{
+    juce::PopupMenu menu;
+    menu.addItem (text + " (" + TRANS ("Del") + ")", action);
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition());
+}
+
 bool BrowserPanel::enterPressed()
 {
     if (selectFirstItem())
@@ -472,6 +492,8 @@ void BrowserPanel::buildProject (const juce::String& filter)
         item->asset = Asset{Asset::Kind::Pattern, pattern.getId(), pattern.getName()};
         item->onSelect = [this, id = pattern.getId()] { context.selectPattern (id); };
         item->onOpen = [this] { juce::NullCheckedInvocation::invoke (context.showPanel, PanelId::ChannelRack); };
+        item->onDelete = [this, id = pattern.getId()] { askToDeletePattern (context, id); };
+        item->onMenu = [this, action = item->onDelete] { showDeleteMenu (TRANS ("Delete pattern"), action); };
         patterns->addSubItem (item);
     }
 
@@ -484,6 +506,8 @@ void BrowserPanel::buildProject (const juce::String& filter)
         BrowserItem* item = new BrowserItem (channel.getName(), channel.getColourValue());
         item->onSelect = [this, id = channel.getId()] { context.selectChannel (id); };
         item->onOpen = [this] { juce::NullCheckedInvocation::invoke (context.showPanel, PanelId::PianoRoll); };
+        item->onDelete = [this, id = channel.getId()] { askToDeleteChannel (context, id); };
+        item->onMenu = [this, action = item->onDelete] { showDeleteMenu (TRANS ("Delete channel"), action); };
         channels->addSubItem (item);
     }
 }

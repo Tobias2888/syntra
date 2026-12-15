@@ -90,6 +90,8 @@ MainComponent::MainComponent (Project& project, EngineFacade& engine)
     workspace.restoreLayout();
     workspace.onKeyPressed = [this] (const juce::KeyPress& key) { return keyPressed (key); };
     workspace.onKeyStateChanged = [this] (bool isKeyDown) { return keyStateChanged (isKeyDown); };
+    context.showMessage = [this] (const juce::MessageBoxOptions& options, std::function<void (int)> onResult)
+    { juce::NullCheckedInvocation::invoke (fileActions.showMessage, options, std::move (onResult)); };
     workspace.onPanelPressed = [this] { juce::NullCheckedInvocation::invoke (onActivated); };
     workspace.onLayoutChanged = [this] { updatePanelButtons(); };
     context.showPanel = [this] (PanelId id) { workspace.showPanel (id); };

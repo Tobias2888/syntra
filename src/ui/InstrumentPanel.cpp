@@ -225,6 +225,7 @@ public:
             const juce::RangedAudioParameter* current = findParameter();
             return current != nullptr ? formatParameter (*current, static_cast<float> (value)) : juce::String();
         };
+        knob.setEditsImmediately (true);
         knob.onDragStart = [this]
         {
             dragging = true;

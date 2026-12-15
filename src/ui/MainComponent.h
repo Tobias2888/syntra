@@ -30,6 +30,7 @@ public:
         std::function<void()> closeSong;
         std::function<void()> nextSong;
         std::function<void()> showAbout;
+        std::function<void (const juce::MessageBoxOptions&, std::function<void (int)>)> showMessage;
     };
 
     FileActions fileActions;

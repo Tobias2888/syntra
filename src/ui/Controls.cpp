@@ -6,6 +6,7 @@ namespace syntra
 {
 namespace
 {
+    constexpr juce::uint32 kEditIntervalMs = 40;
     constexpr float kMeterFloorDb = -60.0f;
     constexpr float kMeterCeilingDb = 6.0f;
     constexpr float kMeterHighDb = -9.0f;
@@ -142,6 +143,7 @@ void ParameterSlider::startedDragging()
 
 void ParameterSlider::stoppedDragging()
 {
+    sendWaitingEdit();
     dragging = false;
     if (getSliderStyle() == LinearVertical)
     {
@@ -151,6 +153,30 @@ void ParameterSlider::stoppedDragging()
 
 void ParameterSlider::valueChanged()
 {
+    const juce::uint32 elapsed = juce::Time::getMillisecondCounter() - lastEditTime;
+    if (dragging && !editsImmediately && elapsed < kEditIntervalMs)
+    {
+        editWaiting = true;
+        editTimer.startTimer (static_cast<int> (kEditIntervalMs - elapsed));
+        return;
+    }
+
+    sendEdit();
+}
+
+void ParameterSlider::sendWaitingEdit()
+{
+    editTimer.stopTimer();
+    if (editWaiting)
+    {
+        sendEdit();
+    }
+}
+
+void ParameterSlider::sendEdit()
+{
+    editWaiting = false;
+    lastEditTime = juce::Time::getMillisecondCounter();
     if (onEdit == nullptr)
         return;
 

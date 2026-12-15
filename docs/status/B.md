@@ -18,6 +18,9 @@
 - Same branch: tabs sit between the menu bar and the toolbar and can be dragged to reorder; the start page has the same menu bar; Help > About (`AboutView`, the icon is a placeholder).
 - Same branch: every value control (`ParameterSlider`) reacts to the mouse wheel (settings: `ScrollOptions`, separately for numbers, knobs and sliders), Shift is slow and Ctrl snaps, for dragging and scrolling. Endless dragging is our own (`EndlessDrag`), because JUCE's unbounded mouse mode miscounts. The tempo can be typed after a double click.
 - Same branch: keyboard control everywhere. Tab chooses a dock (`Workspace::stepChoice`), Enter/Escape/arrows go to the selected `ModelView` (`arrowPressed`, `enterPressed`, `escapePressed`, `hideKeyCursor`). Panels made of controls use `KeyboardCursor` with a list of `KeyTarget`s; rack, piano roll and playlist have their own grid cursor. Not reachable yet: toolbar, panel headers (snap, scale, swing), note velocity, loops.
+- Same branch: deleting. Channels and patterns have a menu entry and the Del key, in the rack, the playlist's pattern list and the Project tab. `askToDeleteChannel` and `askToDeletePattern` (`ObjectActions`) always ask first, with Cancel preselected. Del also removes the selected mixer effect.
+- Same branch: less work while dragging. Views list the values they show in `showsValue` and only get `valuesChanged()` for those; other model changes still cause a full `modelChanged()`. `ParameterSlider` sends edits at most every 40 ms while dragging, because each one makes the engine compile the whole song. Instrument parameters are sent immediately (`setEditsImmediately`).
+- Same branch: the app starts maximised.
 
 ## Next
 - M1: MCP UI tools on top of the `UiBridge` (already implemented by `MainComponent`).

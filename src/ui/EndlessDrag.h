@@ -16,6 +16,7 @@ public:
 
 private:
     juce::Point<float> last;
+    juce::Point<float> speed;
     std::optional<juce::Point<float>> target;
 };
 } // namespace syntra

@@ -20,6 +20,7 @@ public:
 
     void showValue (double value);
     void setHint (const juce::String& newHint) { hint = newHint; }
+    void setEditsImmediately (bool shouldEditImmediately) { editsImmediately = shouldEditImmediately; }
     void stepValue (float steps, const juce::ModifierKeys& mods);
 
     juce::String getTooltip() override;
@@ -45,6 +46,8 @@ private:
     void startedDragging() override;
     void stoppedDragging() override;
     void valueChanged() override;
+    void sendEdit();
+    void sendWaitingEdit();
 
     UiContext& context;
     juce::String editName;
@@ -61,6 +64,10 @@ private:
     juce::uint32 lastWheelTime = 0;
     bool dragging = false;
     bool continuing = false;
+    bool editsImmediately = false;
+    bool editWaiting = false;
+    juce::uint32 lastEditTime = 0;
+    juce::TimedCallback editTimer{[this] { sendWaitingEdit(); }};
 };
 
 class Knob final : public ParameterSlider

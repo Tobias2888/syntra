@@ -69,6 +69,7 @@ add_library(syntra-ui STATIC
     ui/Metronome.cpp
     ui/MixerView.cpp
     ui/NoteThumbnail.cpp
+    ui/ObjectActions.cpp
     ui/PanGesture.cpp
     ui/PianoRoll.cpp
     ui/PlaylistView.cpp
