@@ -207,3 +207,15 @@ TEST_CASE ("Controller mappings replace duplicates, round-trip and undo", "[mode
     loaded->removeControllerMapping (again[1].getId(), nullptr);
     CHECK (loaded->getControllerMappings().size() == 1);
 }
+
+TEST_CASE ("Input monitoring of armed inserts is on unless switched off (issue #56)", "[model]")
+{
+    auto p = Project::createDefault();
+    auto ins = p->getInsert (1);
+    CHECK (ins.isMonitoringInput()); // old projects have no property: monitored, as before
+    ins.setMonitoringInput (false, &p->getUndoManager());
+    juce::String error;
+    auto loaded = Project::fromXmlString (p->toXmlString(), error);
+    REQUIRE (loaded != nullptr);
+    CHECK_FALSE (loaded->getInsert (1).isMonitoringInput());
+}

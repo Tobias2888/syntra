@@ -303,6 +303,8 @@ public:
     bool isSolo() const { return getBool (ids::solo); }
     bool isArmed() const { return getBool (ids::armed); }
     juce::String getInputDevice() const { return getString (ids::inputDevice); }
+    /** Whether an armed insert lets you hear its input (default on; off avoids feedback with speakers and a mic). */
+    bool isMonitoringInput() const { return getBool (ids::monitorInput, true); }
 
     void setName (const juce::String& v, juce::UndoManager* um) { set (ids::name, v, um); }
     void setColour (juce::Colour v, juce::UndoManager* um) { set (ids::colour, colourToString (v), um); }
@@ -312,6 +314,7 @@ public:
     void setMuted (bool v, juce::UndoManager* um) { set (ids::mute, v, um); }
     void setSolo (bool v, juce::UndoManager* um) { set (ids::solo, v, um); }
     void setArmed (bool v, juce::UndoManager* um) { set (ids::armed, v, um); }
+    void setMonitoringInput (bool v, juce::UndoManager* um) { set (ids::monitorInput, v, um); }
     void setInputDevice (const juce::String& v, juce::UndoManager* um) { set (ids::inputDevice, v, um); }
 
     std::vector<Slot> getSlots() const;

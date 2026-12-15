@@ -118,6 +118,7 @@ SYNTRA_ID (den)
 SYNTRA_ID (stereoSep) // -1..1
 SYNTRA_ID (armed)
 SYNTRA_ID (inputDevice)
+SYNTRA_ID (monitorInput) // armed insert plays its input (default true)
 SYNTRA_ID (bypass)
 SYNTRA_ID (mix) // 0..1
 SYNTRA_ID (targetInsert)
