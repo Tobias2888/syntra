@@ -394,6 +394,8 @@ namespace
                      ins.setInputDevice (input == "1-2" ? juce::String() : input, um());
                  }
                  return ToolResult::json (O().set ("insert", index).set ("armed", ins.isArmed()).set ("input", ins.getInputDevice()));
+             });
+
         add ("get_performance",
              "CPU use: the audio device's total load and the share of real time each instrument and effect needed since the "
              "previous call (1.0 = all of it). Call it twice a second apart while the song plays to find expensive plugins.",
