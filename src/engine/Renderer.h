@@ -25,6 +25,7 @@ struct RenderSnapshot
         float gainL = 1.0f, gainR = 1.0f;
         bool muted = false;
         float rampL = -1.0f, rampR = -1.0f; // gains applied last (audio thread); < 0 = none yet
+        float volume = 0.8f, pan = 0.0f;    // fader and pan (automation recomputes the gains from these)
         int insertPos = 0;                  // position in `inserts`
         juce::AudioBuffer<float> scratch;   // preallocated to maxBlockSize
         juce::MidiBuffer midi;              // preallocated
@@ -46,6 +47,7 @@ struct RenderSnapshot
         float gainL = 1.0f, gainR = 1.0f;
         bool muted = false;
         float rampL = -1.0f, rampR = -1.0f;                  // gains applied last (audio thread); < 0 = none yet
+        float volume = 0.8f, pan = 0.0f;                     // fader and pan (automation recomputes the gains from these)
         std::vector<std::pair<int, float>> sends;            // (target position, gain); empty for the master
         std::vector<std::pair<int, float>> sidechainSources; // (source position, gain) feeding the slots' sidechain input
         juce::AudioBuffer<float> sidechain;                  // preallocated when there are sidechain sources
@@ -62,6 +64,25 @@ struct RenderSnapshot
     CompiledSequence patternSequence;  // current pattern (pattern mode)
     CompiledSequence songSequence;     // playlist (song mode)
     juce::int64 liveChannelHash = 0;   // channel that live MIDI input plays (selected channel)
+
+    struct AutomationRender
+    {
+        enum class Kind
+        {
+            ChannelVolume,
+            ChannelPan,
+            InsertVolume,
+            InsertPan,
+            MasterVolume,
+            Tempo,
+            Param
+        } kind = Kind::Param;
+        int index = -1;                              // channel index or insert position
+        ParamRef param;                              // Kind::Param
+        std::shared_ptr<juce::AudioProcessor> owner; // keeps the processor alive
+        AutomationLane lane;
+    };
+    std::vector<AutomationRender> automations; // song mode only
     int beatsPerBar = 4;
     juce::int64 beatTicks = kPpq; // length of one beat (depends on the time signature denominator)
 };
@@ -111,6 +132,11 @@ struct PreviewBuffer
     juce::AudioBuffer<float> audio; // stereo
     double sampleRate = 48000.0;
 };
+
+/** Automation is applied every this many samples. */
+inline constexpr int kAutomationBlockSize = 32;
+/** Tempo automation maps 0..1 to this BPM range. */
+inline constexpr double kAutomationMinBpm = 20.0, kAutomationMaxBpm = 300.0;
 
 class Renderer
 {
@@ -204,6 +230,7 @@ private:
     juce::int64 samplePosition = 0; // audio thread only
     void updatePlayHead() noexcept;
     void processSlots (RenderSnapshot::InsertRender&, int numSamples) noexcept;
+    void applyAutomation() noexcept;
 
     // live MIDI input: producers (MIDI threads) serialise with a spin lock, the audio thread pops lock-free
     struct LiveMidi

@@ -69,6 +69,7 @@ private:
     void syncEntry (PoolEntry&, const juce::String& processorType, const juce::String& state, double rate);
     std::unique_ptr<RenderSnapshot> buildSnapshot();
     void buildMixer (const Project&, RenderSnapshot&);
+    void buildAutomations (const Project&, const ChannelPlayMap&, const std::map<int, int>& insertPos, RenderSnapshot&);
 
     // AudioIODeviceCallback
     void audioDeviceIOCallbackWithContext (const float* const* inputChannelData, int numInputChannels, float* const* outputChannelData,

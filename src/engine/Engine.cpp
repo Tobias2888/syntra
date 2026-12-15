@@ -376,6 +376,8 @@ std::unique_ptr<RenderSnapshot> Engine::buildSnapshot()
         const float pan = ch.getPan();
         r.gainL = gain * juce::jmin (1.0f, 1.0f - pan);
         r.gainR = gain * juce::jmin (1.0f, 1.0f + pan);
+        r.volume = ch.getVolume();
+        r.pan = pan;
         r.muted = ch.isMuted() || (anySolo && !ch.isSolo());
         auto insertIt = insertPosForIndex.find (ch.getMixerInsert());
         r.insertPos = insertIt != insertPosForIndex.end() ? insertIt->second : 0;
@@ -388,7 +390,83 @@ std::unique_ptr<RenderSnapshot> Engine::buildSnapshot()
 
     snap->patternSequence = compilePattern (view.getCurrentPattern(), playMap, view.getSwing());
     snap->songSequence = compileSong (view, playMap, view.getSwing());
+    buildAutomations (view, playMap, insertPosForIndex, *snap);
     return snap;
+}
+
+void Engine::buildAutomations (const Project& view, const ChannelPlayMap& channels, const std::map<int, int>& insertPos,
+                               RenderSnapshot& snap)
+{
+    using Kind = RenderSnapshot::AutomationRender::Kind;
+    const auto clips = view.getClips();
+
+    auto paramOf = [] (const std::shared_ptr<juce::AudioProcessor>& proc, const juce::String& id)
+    {
+        if (proc != nullptr)
+            for (auto* p : proc->getParameters())
+                if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (p); ranged != nullptr && ranged->getParameterID() == id)
+                    return ParamRef (ranged);
+        return ParamRef();
+    };
+
+    for (auto& automation : view.getAutomations())
+    {
+        RenderSnapshot::AutomationRender a;
+        a.lane = compileAutomation (automation, clips);
+        if (a.lane.segments.empty())
+            continue;
+
+        const auto t = automation.getTarget();
+        bool ok = false;
+        if (t == "tempo")
+            a.kind = Kind::Tempo, ok = true;
+        else if (t == "master/volume")
+            a.kind = Kind::MasterVolume, ok = true;
+        else if (t.startsWith ("channel:"))
+        {
+            const auto rest = t.fromFirstOccurrenceOf ("channel:", false, false);
+            const auto id = rest.upToFirstOccurrenceOf ("/", false, false);
+            const auto what = rest.fromFirstOccurrenceOf ("/", false, false);
+            auto it = channels.find (id);
+            if (it != channels.end())
+            {
+                a.index = it->second.index;
+                if (what == "volume" || what == "pan")
+                    a.kind = what == "volume" ? Kind::ChannelVolume : Kind::ChannelPan, ok = true;
+                else if (what.startsWith ("param:"))
+                {
+                    a.owner = snap.channels[(size_t) a.index].processor;
+                    a.param = paramOf (a.owner, what.fromFirstOccurrenceOf ("param:", false, false));
+                    a.kind = Kind::Param, ok = (bool) a.param;
+                }
+            }
+        }
+        else if (t.startsWith ("insert:"))
+        {
+            const auto rest = t.fromFirstOccurrenceOf ("insert:", false, false);
+            const int index = rest.upToFirstOccurrenceOf ("/", false, false).getIntValue();
+            const auto what = rest.fromFirstOccurrenceOf ("/", false, false);
+            auto it = insertPos.find (index);
+            if (it != insertPos.end())
+            {
+                a.index = it->second;
+                if (what == "volume" || what == "pan")
+                    a.kind = what == "volume" ? Kind::InsertVolume : Kind::InsertPan, ok = true;
+                else if (what.startsWith ("slot:") && what.contains ("/param:"))
+                {
+                    auto slot = slotPool.find ({index, what.fromFirstOccurrenceOf ("slot:", false, false).getIntValue()});
+                    if (slot != slotPool.end())
+                    {
+                        a.owner = slot->second.processor;
+                        a.param = paramOf (a.owner, what.fromFirstOccurrenceOf ("/param:", false, false));
+                        a.kind = Kind::Param, ok = (bool) a.param;
+                    }
+                }
+            }
+        }
+        if (ok)
+            snap.automations.push_back (std::move (a));
+    }
 }
 
 void Engine::buildMixer (const Project& view, RenderSnapshot& snap)
@@ -404,6 +482,8 @@ void Engine::buildMixer (const Project& view, RenderSnapshot& snap)
         const float gain = faderToGain (volume);
         r.gainL = gain * juce::jmin (1.0f, 1.0f - pan);
         r.gainR = gain * juce::jmin (1.0f, 1.0f + pan);
+        r.volume = volume;
+        r.pan = pan;
         r.muted = muted;
         r.buffer.setSize (2, kInternalBlockSize);
         return r;

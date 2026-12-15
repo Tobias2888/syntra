@@ -59,9 +59,9 @@ void CompressorFx::prepareToPlay (double sr, int)
 void CompressorFx::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
 {
     juce::ScopedNoDenormals noDenormals;
-    const float t = threshold->load(), r = juce::jmax (1.0f, ratio->load()), k = knee->load(), mk = makeup->load();
-    const float att = coefficient (sampleRate, attack->load()), rel = coefficient (sampleRate, release->load());
-    const bool sc = useSidechain->load() > 0.5f;
+    const float t = threshold.load(), r = juce::jmax (1.0f, ratio.load()), k = knee.load(), mk = makeup.load();
+    const float att = coefficient (sampleRate, attack.load()), rel = coefficient (sampleRate, release.load());
+    const bool sc = useSidechain.load() > 0.5f;
     float maxReduction = 0.0f;
 
     for (int i = 0; i < buffer.getNumSamples(); ++i)
@@ -111,9 +111,9 @@ void LimiterFx::prepareToPlay (double sr, int)
 void LimiterFx::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
 {
     juce::ScopedNoDenormals noDenormals;
-    const float ceil = juce::Decibels::decibelsToGain (ceiling->load());
-    const float in = juce::Decibels::decibelsToGain (gain->load());
-    const float rel = coefficient (sampleRate, release->load());
+    const float ceil = juce::Decibels::decibelsToGain (ceiling.load());
+    const float in = juce::Decibels::decibelsToGain (gain.load());
+    const float rel = coefficient (sampleRate, release.load());
     const int channels = juce::jmin (2, buffer.getNumChannels());
     float minGain = 1.0f;
 
@@ -169,11 +169,11 @@ void GateFx::prepareToPlay (double sr, int)
 void GateFx::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
 {
     juce::ScopedNoDenormals noDenormals;
-    const float t = threshold->load();
-    const float closed = juce::Decibels::decibelsToGain (range->load(), -80.0f);
-    const float att = coefficient (sampleRate, attack->load()), rel = coefficient (sampleRate, release->load());
-    const int holdSamples = (int) (hold->load() * 0.001 * sampleRate);
-    const bool sc = useSidechain->load() > 0.5f;
+    const float t = threshold.load();
+    const float closed = juce::Decibels::decibelsToGain (range.load(), -80.0f);
+    const float att = coefficient (sampleRate, attack.load()), rel = coefficient (sampleRate, release.load());
+    const int holdSamples = (int) (hold.load() * 0.001 * sampleRate);
+    const bool sc = useSidechain.load() > 0.5f;
 
     for (int i = 0; i < buffer.getNumSamples(); ++i)
     {

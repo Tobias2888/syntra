@@ -54,10 +54,10 @@ ParametricEq::ParametricEq() : FxBase (kTypeId, eqLayout())
     for (int b = 0; b < kNumBands; ++b)
     {
         const auto prefix = "b" + juce::String (b + 1) + "_";
-        bands[(size_t) b].type = apvts.getRawParameterValue (prefix + "type");
-        bands[(size_t) b].freq = apvts.getRawParameterValue (prefix + "freq");
-        bands[(size_t) b].gain = apvts.getRawParameterValue (prefix + "gain");
-        bands[(size_t) b].q = apvts.getRawParameterValue (prefix + "q");
+        bands[(size_t) b].type = paramRef (prefix + "type");
+        bands[(size_t) b].freq = paramRef (prefix + "freq");
+        bands[(size_t) b].gain = paramRef (prefix + "gain");
+        bands[(size_t) b].q = paramRef (prefix + "q");
     }
     output = param ("output");
 }
@@ -77,7 +77,7 @@ void ParametricEq::updateBands() noexcept
 {
     for (auto& b : bands)
     {
-        const float t = b.type->load(), f = b.freq->load(), g = b.gain->load(), q = b.q->load();
+        const float t = b.type.load(), f = b.freq.load(), g = b.gain.load(), q = b.q.load();
         if (t == b.lastType && f == b.lastFreq && g == b.lastGain && q == b.lastQ)
             continue;
         b.lastType = t, b.lastFreq = f, b.lastGain = g, b.lastQ = q;
@@ -91,7 +91,7 @@ void ParametricEq::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuf
 {
     juce::ScopedNoDenormals noDenormals;
     updateBands();
-    const float gain = juce::Decibels::decibelsToGain (output->load());
+    const float gain = juce::Decibels::decibelsToGain (output.load());
     for (int ch = 0; ch < juce::jmin (2, buffer.getNumChannels()); ++ch)
     {
         auto* x = buffer.getWritePointer (ch);
@@ -108,7 +108,7 @@ void ParametricEq::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuf
 
 double ParametricEq::responseDb (double freq) const noexcept
 {
-    double db = output->load();
+    double db = output.load();
     for (auto& b : bands)
         if (b.active)
             db += b.filter.magnitudeDb (freq, sampleRate);
@@ -144,14 +144,14 @@ void FilterFx::prepareToPlay (double sr, int maxBlock)
 void FilterFx::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
 {
     juce::ScopedNoDenormals noDenormals;
-    const int m = juce::roundToInt (mode->load());
+    const int m = juce::roundToInt (mode.load());
     svf.setType (m == 1   ? juce::dsp::StateVariableTPTFilterType::highpass
                  : m == 2 ? juce::dsp::StateVariableTPTFilterType::bandpass
                           : juce::dsp::StateVariableTPTFilterType::lowpass);
-    svf.setCutoffFrequency (juce::jlimit (20.0f, (float) (sampleRate * 0.45), cutoff->load()));
-    svf.setResonance (resonance->load());
-    const float driveGain = juce::Decibels::decibelsToGain (drive->load());
-    const bool driven = drive->load() > 0.01f;
+    svf.setCutoffFrequency (juce::jlimit (20.0f, (float) (sampleRate * 0.45), cutoff.load()));
+    svf.setResonance (resonance.load());
+    const float driveGain = juce::Decibels::decibelsToGain (drive.load());
+    const bool driven = drive.load() > 0.01f;
 
     for (int ch = 0; ch < juce::jmin (2, buffer.getNumChannels()); ++ch)
     {

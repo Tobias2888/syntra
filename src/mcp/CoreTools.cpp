@@ -1242,6 +1242,76 @@ namespace
                     O().set ("from", from.getIndex()).set ("to", to.getIndex()).set ("level", round3 (level)).set ("sidechain", sidechain));
             });
 
+        add ("create_automation",
+             "Automate a value over time in song mode: creates an automation curve and places it as a clip in the playlist. "
+             "Values are normalized 0..1: volume = fader (0.8 = 0 dB), pan 0 = left / 0.5 = centre / 1 = right, tempo maps "
+             "0..1 to 20..300 BPM, processor parameters use their normalized value (see get_params). Point positions are in "
+             "beats from the clip start. Targets as in set_param (channel:<ch>/volume|pan|param:<id>, insert:<n>/volume|pan, "
+             "insert:<n>/slot:<k>/param:<id>, master/volume, tempo). Channel pitch cannot be automated yet.",
+             schemaObject ({{"target", schemaString ("What to automate")},
+                            {"points", schemaArray (schemaObject ({{"beat", schemaNumber ("Position in beats")},
+                                                                   {"value", schemaNumber ("Normalized 0..1")},
+                                                                   {"tension", schemaNumber ("-1..1 curve bend to the next point")},
+                                                                   {"shape", schemaString ("linear (default), hold or smooth")}},
+                                                                  {"beat", "value"}),
+                                                    "Curve points")},
+                            {"name", schemaString ("Name shown in the playlist")},
+                            {"track", schemaInteger ("Playlist track for the clip (1-based, default: the last track)")},
+                            {"startBeat", schemaNumber ("Clip start in the song (default 0)")},
+                            {"lengthBeats", schemaNumber ("Clip length (default: up to the last point, at least one bar)")}},
+                           {"target", "points"}),
+             true,
+             [] (const juce::var& args)
+             {
+                 auto target = parseTarget (text (args, "target"));
+                 if (target.kind == Target::Kind::ChannelPitch)
+                     fail ("Channel pitch cannot be automated yet");
+                 // store the canonical target (channel by id, not name)
+                 auto targetText = text (args, "target");
+                 if (target.channel.isValid())
+                 {
+                     const auto rest = targetText.fromFirstOccurrenceOf ("channel:", false, false);
+                     const auto suffix = rest.contains ("/param:") ? rest.fromFirstOccurrenceOf ("/param:", true, false)
+                                                                   : rest.fromLastOccurrenceOf ("/", true, false);
+                     targetText = "channel:" + target.channel.getId() + suffix;
+                 }
+                 const auto* points = args["points"].getArray();
+                 if (points == nullptr || points->isEmpty())
+                     fail ("points must be a non-empty array");
+
+                 auto automation = project().addAutomation (targetText, text (args, "name", targetText), um());
+                 juce::int64 last = 0;
+                 for (auto& p : *points)
+                 {
+                     const auto tick = beatsToTicks (p["beat"], "beat");
+                     if (tick < 0)
+                         fail ("beat must be >= 0");
+                     auto point = automation.addPoint (tick, (float) (double) p["value"], um());
+                     if (has (p, "tension"))
+                         point.setTension ((float) (double) p["tension"], um());
+                     if (has (p, "shape"))
+                     {
+                         const auto shape = p["shape"].toString();
+                         if (shape != "linear" && shape != "hold" && shape != "smooth")
+                             fail ("shape must be linear, hold or smooth");
+                         point.setShape (shape, um());
+                     }
+                     last = juce::jmax (last, tick);
+                 }
+
+                 const int numTracks = juce::jmax (1, (int) project().getTracks().size());
+                 const int track = has (args, "track") ? (int) number (args, "track", numTracks) : numTracks;
+                 const auto start = has (args, "startBeat") ? beatsToTicks (args["startBeat"], "startBeat") : 0;
+                 const juce::int64 bar = (juce::int64) kPpq * 4;
+                 const auto length = has (args, "lengthBeats") ? beatsToTicks (args["lengthBeats"], "lengthBeats") : juce::jmax (bar, last);
+                 auto clip = project().addClip ("automation", automation.getId(), juce::jmax (0, track - 1),
+                                                juce::jmax ((juce::int64) 0, start), juce::jmax ((juce::int64) 1, length), um());
+                 return ToolResult::json (O().set ("automationId", automation.getId())
+                                              .set ("clipId", clip.getId())
+                                              .set ("target", targetText)
+                                              .set ("track", track));
+             });
+
         add ("analyze_audio",
              "Measure an audio file (e.g. one written by render): duration, peak, RMS, loudness (LUFS), clipping, silence and the "
              "level per octave band (31.5 Hz .. 16 kHz). Use it to judge balance, e.g. too much low end or harsh highs.",

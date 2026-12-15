@@ -67,8 +67,8 @@ void DelayFx::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
 {
     juce::ScopedNoDenormals noDenormals;
 
-    double delaySeconds = timeMs->load() * 0.001;
-    if (sync->load() > 0.5f)
+    double delaySeconds = timeMs.load() * 0.001;
+    if (sync.load() > 0.5f)
     {
         double bpm = 120.0;
         if (auto* ph = getPlayHead())
@@ -76,18 +76,18 @@ void DelayFx::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
                 if (auto b = pos->getBpm())
                     bpm = *b;
         delaySeconds =
-            kDivisionBeats[juce::jlimit (0, (int) std::size (kDivisionBeats) - 1, juce::roundToInt (division->load()))] * 60.0 / bpm;
+            kDivisionBeats[juce::jlimit (0, (int) std::size (kDivisionBeats) - 1, juce::roundToInt (division.load()))] * 60.0 / bpm;
     }
     const float target = (float) juce::jlimit (1.0, kMaxDelaySeconds * sampleRate, delaySeconds * sampleRate);
     if (smoothedDelay < 0.0f)
         smoothedDelay = target;
 
     // feedback path: band-limited (high cut in `tone`, low cut via a one-pole high-pass)
-    tone.set (Biquad::Type::HighCut, sampleRate, highCut->load(), 0.707, 0.0);
-    const float hpCoeff = (float) std::exp (-juce::MathConstants<double>::twoPi * lowCut->load() / sampleRate);
+    tone.set (Biquad::Type::HighCut, sampleRate, highCut.load(), 0.707, 0.0);
+    const float hpCoeff = (float) std::exp (-juce::MathConstants<double>::twoPi * lowCut.load() / sampleRate);
 
-    const float fb = feedback->load(), w = wet->load(), d = dry->load();
-    const bool pp = pingPong->load() > 0.5f;
+    const float fb = feedback.load(), w = wet.load(), d = dry.load();
+    const bool pp = pingPong.load() > 0.5f;
     const int channels = juce::jmin (2, buffer.getNumChannels());
     const int size = line.getNumSamples();
 
@@ -160,16 +160,16 @@ void ReverbFx::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&
 {
     juce::ScopedNoDenormals noDenormals;
     juce::Reverb::Parameters p;
-    p.roomSize = size->load();
-    p.damping = damping->load();
-    p.width = width->load();
+    p.roomSize = size.load();
+    p.damping = damping.load();
+    p.width = width.load();
     p.wetLevel = 1.0f; // wet/dry mixed here so the pre-delay only affects the wet signal
     p.dryLevel = 0.0f;
-    p.freezeMode = freeze->load() > 0.5f ? 1.0f : 0.0f;
+    p.freezeMode = freeze.load() > 0.5f ? 1.0f : 0.0f;
     reverb.setParameters (p);
 
-    const float w = wet->load(), d = dry->load();
-    const int delay = juce::jlimit (0, preDelay.getNumSamples() - 1, (int) (preDelayMs->load() * 0.001 * sampleRate));
+    const float w = wet.load(), d = dry.load();
+    const int delay = juce::jlimit (0, preDelay.getNumSamples() - 1, (int) (preDelayMs.load() * 0.001 * sampleRate));
     const int channels = juce::jmin (2, buffer.getNumChannels());
     const int lineSize = preDelay.getNumSamples();
 

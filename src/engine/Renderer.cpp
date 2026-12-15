@@ -515,7 +515,9 @@ void Renderer::process (float* const* output, int numOutputChannels, int numSamp
     if (!ready)
         return;
 
-    const int chunk = juce::jmax (1, current->maxBlockSize);
+    // with automation the chunks are short so values update every kAutomationBlockSize samples
+    const int chunk =
+        juce::jmax (1, current->automations.empty() ? current->maxBlockSize : juce::jmin (current->maxBlockSize, kAutomationBlockSize));
     for (int offset = 0; offset < numSamples; offset += chunk)
         processChunk (output, numOutputChannels, offset, juce::jmin (chunk, numSamples - offset));
 
@@ -582,8 +584,60 @@ void Renderer::processSlots (RenderSnapshot::InsertRender& ins, int numSamples) 
     }
 }
 
+namespace
+{
+    void panGains (float volume, float pan, float& l, float& r) noexcept
+    {
+        const float g = faderToGain (volume);
+        l = g * juce::jmin (1.0f, 1.0f - pan);
+        r = g * juce::jmin (1.0f, 1.0f + pan);
+    }
+} // namespace
+
+void Renderer::applyAutomation() noexcept
+{
+    using Kind = RenderSnapshot::AutomationRender::Kind;
+    for (auto& a : current->automations)
+    {
+        float v = 0.0f;
+        if (!a.lane.valueAt (playPos, v))
+            continue;
+        switch (a.kind)
+        {
+        case Kind::ChannelVolume:
+        case Kind::ChannelPan:
+        {
+            auto& ch = current->channels[(size_t) a.index];
+            (a.kind == Kind::ChannelVolume ? ch.volume : ch.pan) = a.kind == Kind::ChannelVolume ? v : v * 2.0f - 1.0f;
+            panGains (ch.volume, ch.pan, ch.gainL, ch.gainR);
+            break;
+        }
+        case Kind::InsertVolume:
+        case Kind::InsertPan:
+        {
+            auto& ins = current->inserts[(size_t) a.index];
+            (a.kind == Kind::InsertVolume ? ins.volume : ins.pan) = a.kind == Kind::InsertVolume ? v : v * 2.0f - 1.0f;
+            panGains (ins.volume, ins.pan, ins.gainL, ins.gainR);
+            break;
+        }
+        case Kind::MasterVolume:
+            current->mainGain = faderToGain (v);
+            break;
+        case Kind::Tempo:
+            current->bpm = kAutomationMinBpm + (double) v * (kAutomationMaxBpm - kAutomationMinBpm);
+            bpm.store (current->bpm);
+            break;
+        case Kind::Param:
+            a.param.setFromAutomation (v);
+            break;
+        }
+    }
+}
+
 void Renderer::processChunk (float* const* output, int numOutputChannels, int offset, int numSamples) noexcept
 {
+    if (playing.load() && mode.load() == 1 && !current->automations.empty())
+        applyAutomation();
     updatePlayHead();
     if (playing.load())
         scheduleSequence (numSamples);

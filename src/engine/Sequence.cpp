@@ -231,4 +231,97 @@ CompiledSequence compileSong (const Project& project, const ChannelPlayMap& chan
     sortEvents (seq.events);
     return seq;
 }
+bool AutomationLane::valueAt (double tick, float& value) const noexcept
+{
+    if (segments.empty() || tick < (double) segments.front().start)
+        return false;
+    // last segment starting at or before tick
+    auto it = std::upper_bound (segments.begin(), segments.end(), tick,
+                                [] (double t, const AutomationSegment& s) { return t < (double) s.start; });
+    const auto& seg = *std::prev (it);
+    if (tick >= (double) seg.end || seg.end <= seg.start)
+    {
+        value = seg.shape == 1 ? seg.from : seg.to;
+        return true;
+    }
+    double x = (tick - (double) seg.start) / (double) (seg.end - seg.start);
+    if (seg.shape == 1)
+    {
+        value = seg.from;
+        return true;
+    }
+    if (seg.shape == 2)
+        x = x * x * (3.0 - 2.0 * x);
+    else if (seg.tension > 0.001f)
+        x = std::pow (x, 1.0 + 4.0 * seg.tension);
+    else if (seg.tension < -0.001f)
+        x = 1.0 - std::pow (1.0 - x, 1.0 - 4.0 * seg.tension);
+    value = seg.from + (seg.to - seg.from) * (float) x;
+    return true;
+}
+
+AutomationLane compileAutomation (const Automation& automation, const std::vector<Clip>& clips)
+{
+    AutomationLane lane;
+    auto points = automation.getPoints();
+    std::sort (points.begin(), points.end(), [] (const AutomationPoint& a, const AutomationPoint& b) { return a.getTick() < b.getTick(); });
+    if (points.empty())
+        return lane;
+
+    auto shapeOf = [] (const AutomationPoint& p) { return p.getShape() == "hold" ? 1 : p.getShape() == "smooth" ? 2 : 0; };
+    // value of the curve at an automation-timeline tick
+    auto valueAt = [&] (juce::int64 t)
+    {
+        AutomationLane single;
+        for (size_t i = 0; i + 1 < points.size(); ++i)
+            single.segments.push_back ({points[i].getTick(), points[i + 1].getTick(), points[i].getValue(), points[i + 1].getValue(),
+                                        points[i].getTension(), shapeOf (points[i])});
+        if (t <= points.front().getTick())
+            return points.front().getValue();
+        if (t >= points.back().getTick())
+            return points.back().getValue();
+        float v = points.back().getValue();
+        single.valueAt ((double) t, v);
+        return v;
+    };
+
+    for (auto& clip : clips)
+    {
+        if (clip.getKind() != "automation" || clip.getRefId() != automation.getId() || clip.isMuted())
+            continue;
+        const auto from = clip.getOffset(), to = clip.getOffset() + clip.getLength();
+        const auto shift = clip.getStart() - clip.getOffset();
+
+        // break points inside the clip, plus the clip edges
+        std::vector<juce::int64> ticks{from};
+        for (auto& p : points)
+            if (p.getTick() > from && p.getTick() < to)
+                ticks.push_back (p.getTick());
+        ticks.push_back (to);
+
+        for (size_t i = 0; i + 1 < ticks.size(); ++i)
+        {
+            const auto a = ticks[i], b = ticks[i + 1];
+            AutomationSegment seg{a + shift, b + shift, valueAt (a), valueAt (b - 1 > a ? b : b), 0.0f, 0};
+            // keep the shape/tension of the point that starts this piece of the curve
+            for (size_t k = 0; k < points.size(); ++k)
+                if (points[k].getTick() <= a && (k + 1 == points.size() || points[k + 1].getTick() > a))
+                {
+                    seg.shape = shapeOf (points[k]);
+                    seg.tension = points[k].getTension();
+                    if (k + 1 == points.size() || a < points.front().getTick())
+                        seg.shape = 1; // before the first / after the last point: constant
+                }
+            if (a < points.front().getTick())
+                seg.shape = 1;
+            if (seg.shape == 1)
+                seg.to = seg.from;
+            lane.segments.push_back (seg);
+        }
+    }
+
+    std::sort (lane.segments.begin(), lane.segments.end(),
+               [] (const AutomationSegment& a, const AutomationSegment& b) { return a.start < b.start; });
+    return lane;
+}
 } // namespace syntra

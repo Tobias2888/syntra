@@ -33,14 +33,14 @@ void DistortionFx::prepareToPlay (double sr, int)
 void DistortionFx::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
 {
     juce::ScopedNoDenormals noDenormals;
-    if (tone->load() != lastTone)
+    if (tone.load() != lastTone)
     {
-        lastTone = tone->load();
+        lastTone = tone.load();
         toneFilter.set (Biquad::Type::HighCut, sampleRate, lastTone, 0.707, 0.0);
     }
-    const float g = juce::Decibels::decibelsToGain (drive->load());
-    const float out = juce::Decibels::decibelsToGain (output->load());
-    const int m = juce::roundToInt (mode->load());
+    const float g = juce::Decibels::decibelsToGain (drive.load());
+    const float out = juce::Decibels::decibelsToGain (output.load());
+    const int m = juce::roundToInt (mode.load());
 
     for (int ch = 0; ch < juce::jmin (2, buffer.getNumChannels()); ++ch)
     {
@@ -104,10 +104,10 @@ void ModDelayFx::prepareToPlay (double sr, int)
 void ModDelayFx::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
 {
     juce::ScopedNoDenormals noDenormals;
-    const double inc = juce::MathConstants<double>::twoPi * rate->load() / sampleRate;
-    const float base = delayMs->load() * 0.001f * (float) sampleRate;
-    const float modRange = base * (flanger ? 0.95f : 0.6f) * depth->load();
-    const float fb = feedback->load(), m = mix->load();
+    const double inc = juce::MathConstants<double>::twoPi * rate.load() / sampleRate;
+    const float base = delayMs.load() * 0.001f * (float) sampleRate;
+    const float modRange = base * (flanger ? 0.95f : 0.6f) * depth.load();
+    const float fb = feedback.load(), m = mix.load();
     const int channels = juce::jmin (2, buffer.getNumChannels());
     const int size = line.getNumSamples();
 
@@ -167,8 +167,8 @@ void PhaserFx::prepareToPlay (double sr, int)
 void PhaserFx::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
 {
     juce::ScopedNoDenormals noDenormals;
-    const double inc = juce::MathConstants<double>::twoPi * rate->load() / sampleRate;
-    const float c = centre->load(), dp = depth->load(), f = feedback->load(), m = mix->load();
+    const double inc = juce::MathConstants<double>::twoPi * rate.load() / sampleRate;
+    const float c = centre.load(), dp = depth.load(), f = feedback.load(), m = mix.load();
     const int channels = juce::jmin (2, buffer.getNumChannels());
 
     for (int i = 0; i < buffer.getNumSamples(); ++i)
@@ -223,9 +223,9 @@ void BitcrusherFx::prepareToPlay (double sr, int)
 void BitcrusherFx::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
 {
     juce::ScopedNoDenormals noDenormals;
-    const float levels = std::pow (2.0f, bits->load() - 1.0f);
-    const double factor = juce::jmax (1.0f, downsample->load());
-    const float m = mix->load();
+    const float levels = std::pow (2.0f, bits.load() - 1.0f);
+    const double factor = juce::jmax (1.0f, downsample.load());
+    const float m = mix.load();
     const int channels = juce::jmin (2, buffer.getNumChannels());
 
     for (int i = 0; i < buffer.getNumSamples(); ++i)

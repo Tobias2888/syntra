@@ -333,3 +333,29 @@ TEST_CASE ("Sound tools: effects, parameters with undo, routing, analysis", "[mc
     CHECK ((double) bands[loudest]["hz"] == 500.0);
     juce::File (file).deleteFile();
 }
+
+TEST_CASE ("create_automation stores the curve and places a clip", "[mcp][automation]")
+{
+    TestHost host;
+    Dispatcher d;
+    callTool (d, "add_channel", R"({"name":"Lead","processorType":"builtin:testtone"})");
+    auto r = callTool (
+        d, "create_automation",
+        R"({"target":"channel:Lead/pan","points":[{"beat":0,"value":0},{"beat":8,"value":1,"shape":"smooth"}],"track":5,"startBeat":4})");
+    REQUIRE_FALSE ((bool) r["isError"]);
+    auto automations = host.project->getAutomations();
+    REQUIRE (automations.size() == 1);
+    CHECK (automations[0].getTarget() == "channel:" + host.project->getChannels()[0].getId() + "/pan");
+    CHECK (automations[0].getPoints().size() == 2);
+    auto clips = host.project->getClips();
+    REQUIRE (clips.size() == 1);
+    CHECK (clips[0].getKind() == "automation");
+    CHECK (clips[0].getTrack() == 4);
+    CHECK (clips[0].getStart() == 4 * kPpq);
+    CHECK (clips[0].getLength() == 8 * kPpq);
+
+    CHECK ((bool) callTool (d, "create_automation", R"({"target":"channel:Lead/pitch","points":[{"beat":0,"value":0}]})")["isError"]);
+    CHECK ((bool) callTool (d, "create_automation",
+                            R"({"target":"channel:Lead/pan","points":[{"beat":0,"value":0,"shape":"zigzag"}]})")["isError"]);
+    CHECK (host.project->getAutomations().size() == 1); // failed calls left nothing behind
+}

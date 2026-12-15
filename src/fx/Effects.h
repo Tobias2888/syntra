@@ -28,12 +28,7 @@ protected:
     static bool sidechainLayoutOk (const BusesLayout&);
 
     /** Look parameters up once in the constructor; never by name on the audio thread (String allocates). */
-    std::atomic<float>* param (const char* id) const
-    {
-        auto* p = apvts.getRawParameterValue (id);
-        jassert (p != nullptr);
-        return p;
-    }
+    ParamRef param (const char* id) const { return paramRef (id); }
     double sampleRate = 48000.0;
 };
 
@@ -93,13 +88,13 @@ private:
     void updateBands() noexcept;
     struct Band
     {
-        std::atomic<float>*type, *freq, *gain, *q;
+        ParamRef type, freq, gain, q;
         float lastType = -1, lastFreq = -1, lastGain = -100, lastQ = -1;
         Biquad filter;
         bool active = false;
     };
     std::array<Band, kNumBands> bands;
-    std::atomic<float>* output;
+    ParamRef output;
 };
 
 class FilterFx final : public FxBase
@@ -112,7 +107,7 @@ public:
 
 private:
     juce::dsp::StateVariableTPTFilter<float> svf;
-    std::atomic<float>*mode, *cutoff, *resonance, *drive;
+    ParamRef mode, cutoff, resonance, drive;
 };
 
 // ---- dynamics -------------------------------------------------------------------------------------
@@ -128,7 +123,7 @@ public:
     float getGainReductionDb() const noexcept { return gainReductionDb.load(); }
 
 private:
-    std::atomic<float>*threshold, *ratio, *attack, *release, *knee, *makeup, *useSidechain;
+    ParamRef threshold, ratio, attack, release, knee, makeup, useSidechain;
     float envelopeDb = -120.0f;
     std::atomic<float> gainReductionDb{0.0f};
 };
@@ -143,7 +138,7 @@ public:
     float getGainReductionDb() const noexcept { return gainReductionDb.load(); }
 
 private:
-    std::atomic<float>*ceiling, *gain, *release;
+    ParamRef ceiling, gain, release;
     float envelope = 1.0f;
     std::atomic<float> gainReductionDb{0.0f};
 };
@@ -158,7 +153,7 @@ public:
     bool isBusesLayoutSupported (const BusesLayout&) const override;
 
 private:
-    std::atomic<float>*threshold, *range, *attack, *hold, *release, *useSidechain;
+    ParamRef threshold, range, attack, hold, release, useSidechain;
     float gateGain = 0.0f, envelope = 0.0f;
     int holdCounter = 0;
 };
@@ -174,7 +169,7 @@ public:
     double getTailLengthSeconds() const override { return 10.0; }
 
 private:
-    std::atomic<float>*sync, *division, *timeMs, *feedback, *wet, *dry, *pingPong, *lowCut, *highCut;
+    ParamRef sync, division, timeMs, feedback, wet, dry, pingPong, lowCut, highCut;
     juce::AudioBuffer<float> line; // allocated in prepareToPlay (max 4 s)
     int writePos = 0;
     float smoothedDelay = -1.0f;
@@ -193,7 +188,7 @@ public:
 
 private:
     juce::Reverb reverb;
-    std::atomic<float>*size, *damping, *width, *wet, *dry, *freeze, *preDelayMs;
+    ParamRef size, damping, width, wet, dry, freeze, preDelayMs;
     juce::AudioBuffer<float> preDelay; // allocated in prepareToPlay (max 250 ms)
     int preDelayPos = 0;
 };
@@ -208,7 +203,7 @@ public:
     void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) SYNTRA_NONBLOCKING override;
 
 private:
-    std::atomic<float>*mode, *drive, *tone, *output;
+    ParamRef mode, drive, tone, output;
     Biquad toneFilter;
     float lastTone = -1.0f;
 };
@@ -223,7 +218,7 @@ public:
 
 private:
     bool flanger;
-    std::atomic<float>*rate, *depth, *delayMs, *feedback, *mix;
+    ParamRef rate, depth, delayMs, feedback, mix;
     juce::AudioBuffer<float> line; // 50 ms
     int writePos = 0;
     double phase = 0.0;
@@ -239,7 +234,7 @@ public:
     void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) SYNTRA_NONBLOCKING override;
 
 private:
-    std::atomic<float>*rate, *depth, *centre, *feedback, *mix;
+    ParamRef rate, depth, centre, feedback, mix;
     static constexpr int kStages = 6;
     float stageState[2][kStages]{};
     float fb[2]{};
@@ -255,7 +250,7 @@ public:
     void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) SYNTRA_NONBLOCKING override;
 
 private:
-    std::atomic<float>*bits, *downsample, *mix;
+    ParamRef bits, downsample, mix;
     float held[2]{};
     double counter = 0.0;
 };
