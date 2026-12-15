@@ -1,3 +1,5 @@
+#include "engine/BuiltinProcessor.h"
+#include "engine/Engine.h"
 #include "engine/EngineFacade.h"
 #include "engine/ProcessorRegistry.h"
 #include "mcp/McpServer.h"
@@ -272,4 +274,62 @@ TEST_CASE ("Path checks resist .. tricks and symlinks", "[mcp][security]")
     CHECK_FALSE (isPathAllowed (link.getChildFile ("song.snt"))); // symlink pointing outside
 #endif
     base.deleteRecursively();
+}
+
+TEST_CASE ("Sound tools: effects, parameters with undo, routing, analysis", "[mcp][fx]")
+{
+    TestHost host;
+    Dispatcher d;
+    auto* engine = dynamic_cast<Engine*> (host.engine.get());
+    REQUIRE (engine != nullptr);
+
+    callTool (d, "add_channel", R"({"name":"Tone","processorType":"builtin:testtone","insert":1})");
+    auto added = callTool (d, "add_effect", R"({"insert":"1","processorType":"builtin:eq"})");
+    REQUIRE_FALSE ((bool) added["isError"]);
+    CHECK ((int) added["structuredContent"]["slot"] == 0);
+    CHECK ((bool) callTool (d, "add_effect", R"({"insert":1,"processorType":"builtin:testtone"})")["isError"]); // not an effect
+
+    auto params = callTool (d, "get_params", R"({"target":"insert:1/slot:0"})");
+    CHECK (params["structuredContent"]["parameters"].size() == 33); // 8 bands x 4 + output
+
+    auto set = callTool (d, "set_param", R"({"target":"insert:1/slot:0/param:b1_gain","value":6})");
+    REQUIRE_FALSE ((bool) set["isError"]);
+    CHECK (std::abs ((double) set["structuredContent"]["value"] - 6.0) < 0.01);
+    engine->rebuildNow(); // in the app the engine syncs after every change (message loop)
+    callTool (d, "set_param", R"({"target":"insert:1/slot:0/param:b1_type","value":"Low Cut"})");
+    engine->rebuildNow();
+    auto* eq = host.engine->getSlotProcessor (1, 0);
+    REQUIRE (eq != nullptr);
+    auto gainParam = [eq] { return dynamic_cast<BuiltinProcessor*> (eq)->getParameterState().getRawParameterValue ("b1_gain")->load(); };
+    CHECK (std::abs (gainParam() - 6.0f) < 0.01f);
+
+    // each set_param is one undo step that also restores the live effect
+    host.project->getUndoManager().undo(); // type
+    host.project->getUndoManager().undo(); // gain
+    engine->rebuildNow();
+    CHECK (std::abs (gainParam()) < 0.01f);
+
+    callTool (d, "set_param", R"({"target":"channel:Tone/volume","value":0.5})");
+    CHECK (host.project->getChannels()[0].getVolume() == 0.5f);
+    CHECK ((bool) callTool (d, "set_param", R"({"target":"channel:Tone/loudness","value":1})")["isError"]);
+
+    auto route = callTool (d, "set_route", R"({"from":1,"to":2,"level":0.8})");
+    CHECK_FALSE ((bool) route["isError"]);
+    CHECK (host.project->getInsert (1).getRoutes().size() == 1);
+    CHECK ((bool) callTool (d, "set_route", R"({"from":0,"to":2})")["isError"]);
+
+    callTool (d, "set_steps", R"({"channel":"Tone","steps":"x-x-x-x-","key":69})");
+    auto r = callTool (d, "render", R"({"mode":"pattern","tailSeconds":0.2,"fileName":"analyze"})");
+    const auto file = r["structuredContent"]["file"].toString();
+    auto a = callTool (d, "analyze_audio", R"({"file":"analyze.wav"})");
+    REQUIRE_FALSE ((bool) a["isError"]);
+    const auto bands = a["structuredContent"]["octaveBands"];
+    REQUIRE (bands.size() == 10);
+    // the 440 Hz test tone puts the most energy into the 500 Hz octave band (354..707 Hz)
+    int loudest = 0;
+    for (int i = 1; i < bands.size(); ++i)
+        if ((double) bands[i]["db"] > (double) bands[loudest]["db"])
+            loudest = i;
+    CHECK ((double) bands[loudest]["hz"] == 500.0);
+    juce::File (file).deleteFile();
 }

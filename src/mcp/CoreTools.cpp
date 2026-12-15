@@ -1,5 +1,6 @@
 // Session A's MCP tools: project, composition, transport, history and render (docs/PLAN.md §5.4).
 
+#include "engine/BuiltinProcessor.h"
 #include "engine/EngineFacade.h"
 #include "engine/ProcessorRegistry.h"
 #include "engine/Sequence.h"
@@ -887,6 +888,385 @@ namespace
              });
     }
 
+    // ---- sound: effects, parameters, mixer -------------------------------------------------------
+    MixerInsert findInsert (const juce::var& v)
+    {
+        const auto textValue = v.toString().trim();
+        if (v.isVoid() || textValue.isEmpty() || !textValue.containsOnly ("0123456789"))
+            fail ("insert must be a number (0 = master)");
+        auto ins = project().getInsert (textValue.getIntValue());
+        if (!ins.isValid())
+            fail ("No mixer insert " + v.toString() + " (0 = master; see list_mixer)");
+        return ins;
+    }
+
+    struct Target
+    {
+        enum class Kind
+        {
+            ChannelVolume,
+            ChannelPan,
+            ChannelPitch,
+            InsertVolume,
+            InsertPan,
+            MasterVolume,
+            Tempo,
+            Param
+        } kind;
+        Channel channel;
+        MixerInsert insert;
+        Slot slot;
+        juce::AudioProcessor* processor = nullptr;
+        juce::String paramId;
+    };
+
+    /** Parses the target grammar of docs/PLAN.md §5.1 (channel may be given by id or name). */
+    Target parseTarget (const juce::String& t)
+    {
+        Target r{Target::Kind::Tempo};
+        if (t == "tempo")
+            return r;
+        if (t == "master/volume")
+        {
+            r.kind = Target::Kind::MasterVolume;
+            return r;
+        }
+        if (t.startsWith ("channel:"))
+        {
+            const auto rest = t.fromFirstOccurrenceOf ("channel:", false, false);
+            const auto ref = rest.upToLastOccurrenceOf ("/", false, false);
+            const auto what = rest.fromLastOccurrenceOf ("/", false, false);
+            if (rest.contains ("/param:"))
+            {
+                r.channel = findChannel (rest.upToFirstOccurrenceOf ("/param:", false, false));
+                r.kind = Target::Kind::Param;
+                r.paramId = rest.fromFirstOccurrenceOf ("/param:", false, false);
+                r.processor = host().getEngine().getChannelProcessor (r.channel.getId());
+                return r;
+            }
+            r.channel = findChannel (ref);
+            if (what == "volume")
+                r.kind = Target::Kind::ChannelVolume;
+            else if (what == "pan")
+                r.kind = Target::Kind::ChannelPan;
+            else if (what == "pitch")
+                r.kind = Target::Kind::ChannelPitch;
+            else
+                fail ("Unknown channel property '" + what + "' (volume, pan, pitch or param:<id>)");
+            return r;
+        }
+        if (t.startsWith ("insert:"))
+        {
+            const auto rest = t.fromFirstOccurrenceOf ("insert:", false, false);
+            r.insert = findInsert (rest.upToFirstOccurrenceOf ("/", false, false).getIntValue());
+            const auto what = rest.fromFirstOccurrenceOf ("/", false, false);
+            if (what == "volume")
+                r.kind = Target::Kind::InsertVolume;
+            else if (what == "pan")
+                r.kind = Target::Kind::InsertPan;
+            else if (what.startsWith ("slot:") && what.contains ("/param:"))
+            {
+                const int k = what.fromFirstOccurrenceOf ("slot:", false, false).getIntValue();
+                r.slot = r.insert.getSlot (k);
+                if (!r.slot.isValid())
+                    fail ("Insert " + juce::String (r.insert.getIndex()) + " has no effect in slot " + juce::String (k));
+                r.kind = Target::Kind::Param;
+                r.paramId = what.fromFirstOccurrenceOf ("/param:", false, false);
+                r.processor = host().getEngine().getSlotProcessor (r.insert.getIndex(), k);
+            }
+            else
+                fail ("Unknown insert target '" + what + "' (volume, pan or slot:<k>/param:<id>)");
+            return r;
+        }
+        fail ("Unknown target '" + t +
+              "'. Examples: channel:Kick/volume, channel:Bass/param:cutoff, insert:1/pan, "
+              "insert:1/slot:0/param:threshold, master/volume, tempo");
+    }
+
+    juce::var paramToVar (juce::AudioProcessorParameter* p)
+    {
+        O o;
+        if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (p))
+        {
+            o.set ("id", ranged->getParameterID());
+            const auto& range = ranged->getNormalisableRange();
+            o.set ("value", round3 (range.convertFrom0to1 (p->getValue())));
+            o.set ("min", round3 (range.start)).set ("max", round3 (range.end));
+        }
+        o.set ("name", p->getName (64)).set ("text", p->getCurrentValueAsText()).set ("label", p->getLabel());
+        o.set ("normalized", round3 (p->getValue()));
+        if (auto* choice = dynamic_cast<juce::AudioParameterChoice*> (p))
+        {
+            juce::Array<juce::var> choices;
+            for (auto& c : choice->choices)
+                choices.add (c);
+            o.set ("choices", choices);
+        }
+        if (dynamic_cast<juce::AudioParameterBool*> (p) != nullptr)
+            o.set ("bool", true);
+        return o;
+    }
+
+    juce::AudioProcessorParameter* findParam (juce::AudioProcessor& proc, const juce::String& id)
+    {
+        for (auto* p : proc.getParameters())
+            if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (p); ranged != nullptr && ranged->getParameterID() == id)
+                return p;
+        fail ("No parameter '" + id + "' (see get_params)");
+    }
+
+    /** Writes a live processor's state into the model as an undoable edit (engine sees it as already applied). */
+    void storeState (const Target& t)
+    {
+        const auto encoded = encodeProcessorState (*t.processor);
+        if (t.channel.isValid())
+            Channel (t.channel).setProcessorState (encoded, um());
+        else
+            Slot (t.slot).setProcessorState (encoded, um());
+    }
+
+    void registerSoundTools()
+    {
+        add ("get_params",
+             "Parameters of a channel's instrument or of an effect: id, name, value in real units (with min/max), text and "
+             "normalized 0..1 value. target: channel:<id or name> or insert:<n>/slot:<k>.",
+             schemaObject ({{"target", schemaString ("channel:<id or name> | insert:<n>/slot:<k>")}}, {"target"}), false,
+             [] (const juce::var& args)
+             {
+                 const auto t = text (args, "target");
+                 juce::AudioProcessor* proc = nullptr;
+                 if (t.startsWith ("channel:"))
+                     proc =
+                         host().getEngine().getChannelProcessor (findChannel (t.fromFirstOccurrenceOf ("channel:", false, false)).getId());
+                 else if (t.startsWith ("insert:") && t.contains ("/slot:"))
+                     proc = host().getEngine().getSlotProcessor (t.fromFirstOccurrenceOf ("insert:", false, false).getIntValue(),
+                                                                 t.fromFirstOccurrenceOf ("/slot:", false, false).getIntValue());
+                 else
+                     fail ("target must be channel:<id or name> or insert:<n>/slot:<k>");
+                 if (proc == nullptr)
+                     fail ("Nothing loaded at " + t);
+                 juce::Array<juce::var> list;
+                 for (auto* p : proc->getParameters())
+                     list.add (paramToVar (p));
+                 return ToolResult::json (O().set ("processor", proc->getName()).set ("parameters", list));
+             });
+
+        add ("set_param",
+             "Set a value. Targets: channel:<ch>/volume (fader 0..1, 0.8 = 0 dB), channel:<ch>/pan (-1..1), channel:<ch>/pitch "
+             "(semitones), channel:<ch>/param:<id>, insert:<n>/volume, insert:<n>/pan, insert:<n>/slot:<k>/param:<id>, "
+             "master/volume, tempo (BPM). Processor parameters take real units (e.g. Hz, dB) unless normalized=true; "
+             "choice parameters also accept the choice name. Each call is one undo step.",
+             schemaObject ({{"target", schemaString ("See description")},
+                            {"value", schemaString ("Number (or choice name / true/false)")},
+                            {"normalized", schemaBoolean ("value is 0..1 instead of real units")}},
+                           {"target", "value"}),
+             true,
+             [] (const juce::var& args)
+             {
+                 auto t = parseTarget (text (args, "target"));
+                 const auto v = args["value"];
+                 auto num = [&v]
+                 {
+                     if (v.isString() && !v.toString().trim().containsOnly ("-+.0123456789eE"))
+                         fail ("value must be a number for this target");
+                     return (double) v;
+                 };
+                 switch (t.kind)
+                 {
+                 case Target::Kind::Tempo:
+                     project().setBpm (num(), um());
+                     break;
+                 case Target::Kind::MasterVolume:
+                     project().setMasterVolume ((float) num(), um());
+                     break;
+                 case Target::Kind::ChannelVolume:
+                     t.channel.setVolume ((float) num(), um());
+                     break;
+                 case Target::Kind::ChannelPan:
+                     t.channel.setPan ((float) num(), um());
+                     break;
+                 case Target::Kind::ChannelPitch:
+                     t.channel.setPitch ((float) num(), um());
+                     break;
+                 case Target::Kind::InsertVolume:
+                     t.insert.setVolume ((float) num(), um());
+                     break;
+                 case Target::Kind::InsertPan:
+                     t.insert.setPan ((float) num(), um());
+                     break;
+                 case Target::Kind::Param:
+                 {
+                     if (t.processor == nullptr)
+                         fail ("The processor is not loaded");
+                     auto* p = findParam (*t.processor, t.paramId);
+                     float normalized;
+                     if ((bool) args["normalized"])
+                         normalized = (float) num();
+                     else if (auto* choice = dynamic_cast<juce::AudioParameterChoice*> (p);
+                              choice != nullptr && choice->choices.contains (v.toString(), true))
+                         normalized = choice->convertTo0to1 ((float) choice->choices.indexOf (v.toString(), true));
+                     else if (dynamic_cast<juce::AudioParameterBool*> (p) != nullptr &&
+                              (v.isBool() || v.toString() == "true" || v.toString() == "false"))
+                         normalized = (bool) v || v.toString() == "true" ? 1.0f : 0.0f;
+                     else
+                         normalized = dynamic_cast<juce::RangedAudioParameter*> (p)->convertTo0to1 ((float) num());
+                     p->setValueNotifyingHost (juce::jlimit (0.0f, 1.0f, normalized));
+                     storeState (t);
+                     return ToolResult::json (paramToVar (p));
+                 }
+                 }
+                 return ToolResult::text ("Set " + text (args, "target"));
+             });
+
+        add (
+            "add_effect",
+            "Put an effect into a mixer insert's slot (0..9, default: first free). Route channels to the insert with set_channel insert=n.",
+            schemaObject ({{"insert", schemaInteger ("Mixer insert (0 = master)")},
+                           {"processorType", schemaString ("e.g. builtin:eq, builtin:compressor, builtin:reverb (see list_processors)")},
+                           {"slot", schemaInteger ("Slot 0..9 (optional)")}},
+                          {"insert", "processorType"}),
+            true,
+            [] (const juce::var& args)
+            {
+                auto ins = findInsert (args["insert"]);
+                const auto type = text (args, "processorType");
+                const auto* info = findBuiltin (builtinTypeIdFrom (type));
+                if (createProcessorForType (type) == nullptr || (info != nullptr && info->kind != ProcessorKind::Effect))
+                    fail ("'" + type + "' is not an effect (see list_processors)");
+                int slot = has (args, "slot") ? (int) number (args, "slot", 0) : -1;
+                if (slot < 0)
+                    for (int k = 0; k < MixerInsert::kNumSlots && slot < 0; ++k)
+                        if (!ins.getSlot (k).isValid())
+                            slot = k;
+                if (slot < 0 || slot >= MixerInsert::kNumSlots)
+                    fail ("No free slot (0..9) on insert " + juce::String (ins.getIndex()));
+                ins.setSlotProcessor (slot, type, um());
+                return ToolResult::json (O().set ("insert", ins.getIndex()).set ("slot", slot).set ("processorType", type));
+            });
+
+        add ("remove_effect", "Remove the effect from a mixer slot.",
+             schemaObject ({{"insert", schemaInteger ("Mixer insert")}, {"slot", schemaInteger ("Slot 0..9")}}, {"insert", "slot"}), true,
+             [] (const juce::var& args)
+             {
+                 auto ins = findInsert (args["insert"]);
+                 const int slot = (int) number (args, "slot", 0);
+                 if (!ins.getSlot (slot).isValid())
+                     fail ("Slot " + juce::String (slot) + " is empty");
+                 ins.clearSlot (slot, um());
+                 return ToolResult::text ("Removed");
+             });
+
+        add ("set_effect", "Bypass an effect or set its dry/wet mix (0 = dry, 1 = wet).",
+             schemaObject ({{"insert", schemaInteger ("Mixer insert")},
+                            {"slot", schemaInteger ("Slot 0..9")},
+                            {"bypass", schemaBoolean ("Bypass")},
+                            {"mix", schemaNumber ("Dry/wet 0..1")}},
+                           {"insert", "slot"}),
+             true,
+             [] (const juce::var& args)
+             {
+                 auto slot = findInsert (args["insert"]).getSlot ((int) number (args, "slot", 0));
+                 if (!slot.isValid())
+                     fail ("That slot is empty");
+                 if (has (args, "bypass"))
+                     slot.setBypassed ((bool) args["bypass"], um());
+                 if (has (args, "mix"))
+                     slot.setMix ((float) number (args, "mix", 1.0), um());
+                 return ToolResult::json (O().set ("bypass", slot.isBypassed()).set ("mix", round3 (slot.getMix())));
+             });
+
+        add ("set_insert", "Change a mixer insert: name, volume (fader 0..1 or volumeDb), pan, mute, solo.",
+             schemaObject ({{"insert", schemaInteger ("Mixer insert (0 = master)")},
+                            {"name", schemaString ("Name")},
+                            {"volume", schemaNumber ("Fader 0..1 (0.8 = 0 dB)")},
+                            {"volumeDb", schemaNumber ("Volume in dB")},
+                            {"pan", schemaNumber ("-1..1")},
+                            {"mute", schemaBoolean ("Mute")},
+                            {"solo", schemaBoolean ("Solo")}},
+                           {"insert"}),
+             true,
+             [] (const juce::var& args)
+             {
+                 auto ins = findInsert (args["insert"]);
+                 if (has (args, "name"))
+                     ins.setName (text (args, "name"), um());
+                 if (has (args, "volume"))
+                     ins.setVolume ((float) number (args, "volume", 0.8), um());
+                 if (has (args, "volumeDb"))
+                     ins.setVolume (gainToFader (juce::Decibels::decibelsToGain ((float) number (args, "volumeDb", 0.0), -100.0f)), um());
+                 if (has (args, "pan"))
+                     ins.setPan ((float) number (args, "pan", 0.0), um());
+                 if (has (args, "mute"))
+                     ins.setMuted ((bool) args["mute"], um());
+                 if (has (args, "solo"))
+                     ins.setSolo ((bool) args["solo"], um());
+                 return ToolResult::json (
+                     O().set ("insert", ins.getIndex()).set ("volume", round3 (ins.getVolume())).set ("pan", round3 (ins.getPan())));
+             });
+
+        add (
+            "set_route",
+            "Route one mixer insert into another (or as sidechain). Without any route an insert feeds the master. Use remove=true to "
+            "delete a route. Routes that would create a loop are ignored by the engine.",
+            schemaObject ({{"from", schemaInteger ("Source insert (not 0)")},
+                           {"to", schemaInteger ("Target insert")},
+                           {"level", schemaNumber ("Send level, fader 0..1 (0.8 = 0 dB)")},
+                           {"sidechain", schemaBoolean ("Feed the target's sidechain input instead of its audio")},
+                           {"remove", schemaBoolean ("Remove this route")}},
+                          {"from", "to"}),
+            true,
+            [] (const juce::var& args)
+            {
+                auto from = findInsert (args["from"]);
+                auto to = findInsert (args["to"]);
+                if (from.getIndex() == 0 || from.getIndex() == to.getIndex())
+                    fail ("from must not be the master or the same insert as to");
+                const bool sidechain = (bool) args["sidechain"];
+                Route existing;
+                for (auto& r : from.getRoutes())
+                    if (r.getTargetInsert() == to.getIndex() && r.isSidechain() == sidechain)
+                        existing = r;
+                if ((bool) args["remove"])
+                {
+                    if (!existing.isValid())
+                        fail ("No such route");
+                    from.removeRoute (existing, um());
+                    return ToolResult::text ("Route removed");
+                }
+                const float level = (float) number (args, "level", 0.8);
+                if (existing.isValid())
+                    existing.setLevel (level, um());
+                else
+                    from.addRoute (to.getIndex(), level, sidechain, um());
+                return ToolResult::json (
+                    O().set ("from", from.getIndex()).set ("to", to.getIndex()).set ("level", round3 (level)).set ("sidechain", sidechain));
+            });
+
+        add ("analyze_audio",
+             "Measure an audio file (e.g. one written by render): duration, peak, RMS, loudness (LUFS), clipping, silence and the "
+             "level per octave band (31.5 Hz .. 16 kHz). Use it to judge balance, e.g. too much low end or harsh highs.",
+             schemaObject ({{"file", schemaString ("Absolute path, or a file name in the export folder")}}, {"file"}), false,
+             [] (const juce::var& args)
+             {
+                 const auto name = text (args, "file");
+                 const auto file = juce::File::isAbsolutePath (name) ? juce::File (name) : host().getExportFolder().getChildFile (name);
+                 if (!isPathAllowed (file))
+                     fail ("Access to " + file.getFullPathName() + " is not allowed");
+                 juce::AudioBuffer<float> buffer;
+                 double rate = 0.0;
+                 const auto result = io::readAudioFile (file, buffer, rate);
+                 if (result.failed())
+                     fail (result.getErrorMessage());
+                 auto v = io::analyse (buffer, rate).toVar();
+                 juce::Array<juce::var> bands;
+                 for (auto& [f, db] : io::octaveSpectrum (buffer, rate))
+                     bands.add (O().set ("hz", f).set ("db", std::round (db * 10.0) / 10.0));
+                 v.getDynamicObject()->setProperty ("octaveBands", bands);
+                 v.getDynamicObject()->setProperty ("file", file.getFullPathName());
+                 return ToolResult::json (v);
+             });
+    }
+
     void registerMidiTools()
     {
         add ("select_channel", "Select the channel that MIDI keyboards play and record into (like clicking it in the channel rack).",
@@ -1078,6 +1458,7 @@ void registerCoreTools()
     registerProjectTools();
     registerCompositionTools();
     registerTransportTools();
+    registerSoundTools();
     registerMidiTools();
     registerHistoryTools();
 }

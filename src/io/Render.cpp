@@ -4,6 +4,7 @@
 #include "engine/Sequence.h"
 
 #include <juce_audio_formats/juce_audio_formats.h>
+#include <juce_dsp/juce_dsp.h>
 
 namespace syntra::io
 {
@@ -237,5 +238,63 @@ AudioStats analyse (const juce::AudioBuffer<float>& buffer, double sampleRate)
     s.silent = s.peak < 1.0e-5f;
     s.lufs = integratedLoudness (buffer, sampleRate);
     return s;
+}
+std::vector<std::pair<double, double>> octaveSpectrum (const juce::AudioBuffer<float>& buffer, double sampleRate)
+{
+    constexpr int order = 13, size = 1 << order;
+    static const double centres[] = {31.5, 63, 125, 250, 500, 1000, 2000, 4000, 8000, 16000};
+    std::vector<double> power (std::size (centres), 0.0);
+
+    juce::dsp::FFT fft (order);
+    juce::dsp::WindowingFunction<float> window (size, juce::dsp::WindowingFunction<float>::hann, false);
+    std::vector<float> frame ((size_t) size * 2);
+    int frames = 0;
+    const int channels = juce::jmin (2, buffer.getNumChannels());
+
+    for (int start = 0; start + size <= buffer.getNumSamples(); start += size / 2)
+    {
+        std::fill (frame.begin(), frame.end(), 0.0f);
+        for (int i = 0; i < size; ++i)
+        {
+            float v = 0.0f;
+            for (int ch = 0; ch < channels; ++ch)
+                v += buffer.getSample (ch, start + i);
+            frame[(size_t) i] = v / (float) juce::jmax (1, channels);
+        }
+        window.multiplyWithWindowingTable (frame.data(), (size_t) size);
+        fft.performFrequencyOnlyForwardTransform (frame.data());
+        for (int bin = 1; bin < size / 2; ++bin)
+        {
+            const double f = bin * sampleRate / size;
+            for (size_t b = 0; b < std::size (centres); ++b)
+                if (f >= centres[b] / std::sqrt (2.0) && f < centres[b] * std::sqrt (2.0))
+                {
+                    const double mag = frame[(size_t) bin] / (size / 4.0); // Hann window: amplitude scale ~ N/4
+                    power[b] += mag * mag;
+                }
+        }
+        ++frames;
+    }
+
+    std::vector<std::pair<double, double>> result;
+    for (size_t b = 0; b < std::size (centres); ++b)
+        result.push_back ({centres[b], frames > 0 && power[b] > 0.0 ? 10.0 * std::log10 (power[b] / frames) : -120.0});
+    return result;
+}
+
+juce::Result readAudioFile (const juce::File& file, juce::AudioBuffer<float>& out, double& sampleRate, double maxSeconds)
+{
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file));
+    if (reader == nullptr)
+        return juce::Result::fail ("Cannot read audio file " + file.getFileName());
+    sampleRate = reader->sampleRate;
+    const auto n = (int) juce::jmin (reader->lengthInSamples, (juce::int64) (reader->sampleRate * maxSeconds));
+    out.setSize (2, juce::jmax (1, n));
+    reader->read (&out, 0, n, 0, true, true);
+    if (reader->numChannels == 1)
+        out.copyFrom (1, 0, out, 0, 0, n);
+    return juce::Result::ok();
 }
 } // namespace syntra::io
