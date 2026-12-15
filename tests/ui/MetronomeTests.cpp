@@ -86,3 +86,14 @@ TEST_CASE ("The metronome follows the song when it loops", "[ui][metronome]")
     CHECK (std::abs (clicks[2] - 36000) < 60);
     CHECK (std::abs (clicks[3] - 60000) < 60);
 }
+
+TEST_CASE ("The count-in ticks once per beat and then waits for the song", "[ui][metronome]")
+{
+    MetronomeFixture fixture;
+    fixture.metronome.startCountIn (4);
+    const std::vector<int> clicks = findClicks (fixture.render (96000, 480, false));
+    CHECK (clicks.size() == 4);
+    CHECK (fixture.metronome.isCountInDone());
+    CHECK (findClicks (fixture.render (48000, 480, false)).empty());
+    CHECK (findClicks (fixture.render (48000, 480, true)).size() == 2);
+}

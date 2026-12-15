@@ -40,6 +40,9 @@ juce::String ParameterSlider::getTooltip() { return editName + " (" + getTextFro
 
 void ParameterSlider::mouseDown (const juce::MouseEvent& event)
 {
+    if (event.mods.isMiddleButtonDown())
+        return;
+
     if (!event.mods.isPopupMenu())
     {
         lastPosition = event.position;
@@ -60,7 +63,7 @@ void ParameterSlider::mouseDown (const juce::MouseEvent& event)
 
 void ParameterSlider::mouseDrag (const juce::MouseEvent& event)
 {
-    if (event.mods.isPopupMenu())
+    if (event.mods.isPopupMenu() || event.mods.isMiddleButtonDown())
         return;
 
     if (dragging && getSliderStyle() != LinearVertical && event.mouseWasDraggedSinceMouseDown())
@@ -73,7 +76,7 @@ void ParameterSlider::mouseDrag (const juce::MouseEvent& event)
 
 void ParameterSlider::mouseUp (const juce::MouseEvent& event)
 {
-    if (event.mods.isPopupMenu() && !dragging)
+    if (!dragging && (event.mods.isPopupMenu() || event.mods.isMiddleButtonDown()))
         return;
 
     if (event.source.isUnboundedMouseMovementEnabled())

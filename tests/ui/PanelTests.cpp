@@ -1,5 +1,6 @@
 #include "content/StarterKit.h"
 #include "instruments/Instruments.h"
+#include "io/Render.h"
 #include "ui/Assets.h"
 #include "ui/ChannelActions.h"
 #include "ui/ChannelRack.h"
@@ -1212,4 +1213,221 @@ TEST_CASE ("A MIDI keyboard lights up the keys of the selected channel", "[ui][m
     ui.context.showKeyboardNotes();
     CHECK_FALSE (ui.context.isNoteDown (second, 64));
     CHECK_FALSE (ui.context.isNoteDown (first, 64));
+}
+
+TEST_CASE ("Ctrl+click selects single steps in the channel rack", "[ui][rack]")
+{
+    UiFixture ui;
+    ChannelRack rack (ui.context);
+    rack.setSize (900, 340);
+    Pattern drums = ui.project->getPatterns().front();
+    const Channel kick = ui.project->getChannels()[0];
+    const Channel hat = ui.project->getChannels()[2];
+    const juce::ModifierKeys ctrl (juce::ModifierKeys::leftButtonModifier | juce::ModifierKeys::ctrlModifier |
+                                   juce::ModifierKeys::commandModifier);
+    const juce::Point<int> firstKick (218 + 9, 43);
+    const juce::Point<int> firstHat (218 + 9, 43 + 52);
+    const juce::Point<int> thirdHat = firstHat.translated (36, 0);
+    const size_t kicks = countNotes (drums, kick);
+    const size_t hats = countNotes (drums, hat);
+
+    click (rack, firstKick, ctrl);
+    click (rack, thirdHat, ctrl);
+    SECTION ("deleting only touches the selected steps")
+    {
+        CHECK (rack.runCommand (EditCommand::Delete));
+        CHECK (countNotes (drums, kick) == kicks - 1);
+        CHECK (countNotes (drums, hat) == hats - 1);
+        CHECK (ui.project->getUndoManager().undo());
+        CHECK (countNotes (drums, kick) == kicks);
+    }
+    SECTION ("a second click removes a step from the selection")
+    {
+        click (rack, firstKick, ctrl);
+        CHECK (rack.runCommand (EditCommand::Delete));
+        CHECK (countNotes (drums, kick) == kicks);
+        CHECK (countNotes (drums, hat) == hats - 1);
+    }
+    SECTION ("duplicating keeps steps that were not selected")
+    {
+        CHECK (rack.runCommand (EditCommand::Duplicate));
+        CHECK (countNotes (drums, kick) == kicks);
+        CHECK (countNotes (drums, hat) == hats);
+        CHECK (rack.runCommand (EditCommand::Delete));
+        CHECK (countNotes (drums, kick) == kicks - 1);
+        CHECK (countNotes (drums, hat) == hats - 1);
+    }
+}
+
+TEST_CASE ("A loop that fits the view is centred and does not scroll", "[ui][follow]")
+{
+    TimeGrid grid;
+    grid.pixelsPerTick = 0.1;
+    CHECK (grid.follow (FollowMode::Centre, 4000.0, 400.0f, 100000.0, {4000.0, 6000.0}));
+    CHECK (juce::approximatelyEqual (grid.scrollTick, 3000.0));
+    for (const double tick : {4100.0, 5000.0, 5999.0})
+    {
+        CHECK_FALSE (grid.follow (FollowMode::Centre, tick, 400.0f, 100000.0, {4000.0, 6000.0}));
+    }
+
+    CHECK (grid.follow (FollowMode::Centre, 19000.0, 400.0f, 100000.0, {4000.0, 20000.0}));
+    CHECK (juce::approximatelyEqual (grid.scrollTick, 16200.0));
+    CHECK_FALSE (grid.follow (FollowMode::Off, 5000.0, 400.0f, 100000.0, {4000.0, 6000.0}));
+}
+
+TEST_CASE ("Scales know their notes and are stored in the project", "[ui][scale]")
+{
+    UiFixture ui;
+    CHECK_FALSE (ui.context.getScale().isActive());
+    CHECK (ui.context.getScale().contains (61));
+
+    const int minor = Scale::getTypeNames().indexOf (TRANS ("Minor"));
+    ui.context.setScale ({minor, 9});
+    const Scale scale = ui.context.getScale();
+    CHECK (scale.isRoot (69));
+    for (const int key : {69, 71, 72, 74, 76, 77, 79, 0})
+    {
+        CHECK (scale.contains (key));
+    }
+    for (const int key : {70, 73, 75, 78, 80})
+    {
+        CHECK_FALSE (scale.contains (key));
+    }
+}
+
+TEST_CASE ("Slide notes are drawn over notes and bend the sound", "[ui][pianoroll][slide]")
+{
+    registerCoreBuiltins();
+    registerInstrumentBuiltins();
+    UiFixture ui;
+    Project project;
+    project.setBpm (120.0, nullptr);
+    const Channel channel = project.addChannel ("Synth", makeBuiltinProcessorType ("synth"), nullptr);
+    Pattern pattern = project.addPattern ("Lead", nullptr);
+    pattern.setLengthTicks (kPpq * 4, nullptr);
+    project.setCurrentPattern (pattern.getId());
+    pattern.getNoteList (channel.getId(), true, nullptr).addNote (0, kPpq * 4, 60, 0.8f, nullptr);
+    const std::unique_ptr<EngineFacade> engine = createFakeEngine (project.getState());
+    UiContext context (project, *engine);
+    PianoRoll roll (context);
+    roll.setSize (640, 460);
+
+    const juce::Point<int> onNote (8 + 62 + 42, 36 + 22 + (460 - 36 - 22 - 72 - 12) / 2);
+    click (roll, onNote);
+    REQUIRE (countNotes (pattern, channel) == 1);
+    roll.toggleSlideMode();
+    click (roll, onNote);
+    REQUIRE (countNotes (pattern, channel) == 2);
+    Note slide = pattern.getNoteList (channel.getId(), false, nullptr).getNotes()[1];
+    CHECK (slide.isSlide());
+
+    slide.setStart (kPpq, nullptr);
+    slide.setLength (kPpq, nullptr);
+    slide.setKey (72, nullptr);
+    io::RenderOptions options;
+    options.mode = PlayMode::Pattern;
+    juce::AudioBuffer<float> audio;
+    REQUIRE (io::renderToBuffer (project, options, audio).wasOk());
+    const auto findPeriod = [&audio] (int start)
+    {
+        const float* data = audio.getReadPointer (0, start);
+        int best = 0;
+        double bestScore = -1.0;
+        for (int lag = 60; lag < 260; ++lag)
+        {
+            double score = 0.0;
+            for (int i = 0; i < 4800; ++i)
+            {
+                score += static_cast<double> (data[i] * data[i + lag]);
+            }
+            if (score > bestScore * 1.02)
+            {
+                bestScore = score;
+                best = lag;
+            }
+        }
+        return best;
+    };
+    CHECK (std::abs (findPeriod (12000) - 183) <= 3);
+    CHECK (std::abs (findPeriod (60000) - 92) <= 3);
+}
+
+TEST_CASE ("Pause keeps the position and stop returns to the loop", "[ui][transport]")
+{
+    UiFixture ui;
+    MainComponent main (*ui.project, *ui.engine);
+    const juce::KeyPress space (juce::KeyPress::spaceKey);
+    const juce::KeyPress ctrlSpace (juce::KeyPress::spaceKey, juce::ModifierKeys::ctrlModifier | juce::ModifierKeys::commandModifier, 0);
+    ui.engine->setPositionTicks (500);
+    CHECK (main.keyPressed (space));
+    CHECK (ui.engine->getTransportState().playing);
+    CHECK (main.keyPressed (ctrlSpace));
+    CHECK_FALSE (ui.engine->getTransportState().playing);
+    CHECK (ui.engine->getTransportState().tick >= 500);
+
+    Preferences swapped;
+    swapped.spacePauses = true;
+    main.setPreferences (swapped);
+    ui.engine->setPositionTicks (700);
+    CHECK (main.keyPressed (ctrlSpace));
+    CHECK (main.keyPressed (space));
+    CHECK_FALSE (ui.engine->getTransportState().playing);
+    CHECK (ui.engine->getTransportState().tick >= 700);
+
+    ui.context.setLoop (ui.engine->getTransportState().mode, {960, 1920});
+    ui.context.rewind();
+    CHECK (ui.engine->getTransportState().tick == 960);
+}
+
+TEST_CASE ("Recording can silence the other channels and restores them", "[ui][recording]")
+{
+    UiFixture ui;
+    RecordingOptions options;
+    options.playsOtherChannels = false;
+    options.countInBars = 0;
+    options.quantizeTicks = 240;
+    std::vector<Channel> channels = ui.project->getChannels();
+    channels[2].setMuted (true, nullptr);
+    ui.context.selectChannel (channels[0].getId());
+    ui.context.recording.setOptions (options);
+
+    ui.context.toggleRecording();
+    CHECK (ui.project->getRecordQuantize() == 240);
+    CHECK_FALSE (ui.engine->getTransportState().playing);
+    CHECK_FALSE (channels[1].isMuted());
+
+    ui.context.togglePlay();
+    CHECK (ui.engine->getTransportState().recording);
+    CHECK_FALSE (channels[0].isMuted());
+    CHECK (channels[1].isMuted());
+    ui.context.selectChannel (channels[1].getId());
+    ui.context.recording.update();
+    CHECK (channels[0].isMuted());
+    CHECK_FALSE (channels[1].isMuted());
+
+    ui.context.togglePlay();
+    CHECK_FALSE (channels[0].isMuted());
+    CHECK_FALSE (channels[1].isMuted());
+    CHECK (channels[2].isMuted());
+}
+
+TEST_CASE ("Recording settings and the project folder are stored", "[ui][settings]")
+{
+    const juce::TemporaryFile temporary (".settings");
+    juce::PropertiesFile file (temporary.getFile(), juce::PropertiesFile::Options());
+    CHECK (Preferences::load (file).projectFolder == Preferences::getDefaultProjectFolder());
+
+    Preferences changed;
+    changed.projectFolder = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("songs");
+    changed.spacePauses = true;
+    changed.recording.countInBars = 2;
+    changed.recording.metronome = false;
+    changed.recording.quantizeTicks = 240;
+    changed.store (file);
+    const Preferences loaded = Preferences::load (file);
+    CHECK (loaded.projectFolder == changed.projectFolder);
+    CHECK (loaded.spacePauses);
+    CHECK (loaded.recording.countInBars == 2);
+    CHECK_FALSE (loaded.recording.metronome);
+    CHECK (loaded.recording.quantizeTicks == 240);
 }

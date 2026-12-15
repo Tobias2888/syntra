@@ -4,6 +4,7 @@
 #include "ui/Cursors.h"
 #include "ui/DeletionEffect.h"
 #include "ui/LoopBar.h"
+#include "ui/PanGesture.h"
 #include "ui/TimeGrid.h"
 
 namespace syntra
@@ -69,8 +70,15 @@ public:
         repaint();
     }
 
+    void setSlideMode (bool shouldSlide)
+    {
+        slideMode = shouldSlide;
+        repaint();
+    }
+
     void refresh()
     {
+        scale = context.getScale();
         grid.beatTicks = context.getBeatTicks();
         grid.barTicks = context.getBarTicks();
         const std::vector<Note> notes = getNotes();
@@ -161,6 +169,9 @@ public:
     {
         drag = Drag::None;
         dragStart = event.position;
+        if (event.mods.isMiddleButtonDown())
+            return;
+
         Pattern pattern = context.getSelectedPattern();
         const Channel channel = context.getSelectedChannel();
         if (!pattern.isValid() || !channel.isValid())
@@ -212,7 +223,7 @@ public:
         }
         if (event.mods.isCommandDown())
         {
-            startSelection (findNoteAt (event.position));
+            startSelection (findAnyNoteAt (event.position));
             return;
         }
 
@@ -471,17 +482,28 @@ private:
 
     Note findNoteAt (juce::Point<float> position) const
     {
+        const Note note = findAnyNoteAt (position);
+        return slideMode && note.isValid() && !note.isSlide() ? Note() : note;
+    }
+
+    Note findAnyNoteAt (juce::Point<float> position) const
+    {
         if (!getNoteArea().toFloat().contains (position))
             return {};
 
         const std::vector<Note> notes = getNotes();
+        Note found;
         for (auto note = notes.rbegin(); note != notes.rend(); ++note)
         {
-            if (getNoteBounds (*note).contains (position))
+            if (!getNoteBounds (*note).contains (position))
+                continue;
+            if (note->isSlide())
                 return *note;
+
+            found = found.isValid() ? found : *note;
         }
 
-        return {};
+        return found;
     }
 
     bool isOverEdge (const Note& note, juce::Point<float> position) const
@@ -582,6 +604,10 @@ private:
             juce::UndoManager* undo = context.continueEdit();
             NoteList list = pattern.getNoteList (channel.getId(), true, undo);
             note = list.addNote (start, lastLength, yToKey (event.position.y), 0.78f, undo);
+            if (slideMode)
+            {
+                note.setSlide (true, undo);
+            }
             extendPattern (pattern, note.getStart() + note.getLength());
         }
         clickedInSelection = isSelected (note);
@@ -619,6 +645,10 @@ private:
         const juce::String start = formatExactPosition (grabbed.getStart(), grid.barTicks, grid.beatTicks);
         tipText =
             start + "   " + (drag == Drag::Resize ? formatLength (grabbed.getLength(), grid.beatTicks) : getKeyName (grabbed.getKey()));
+        if (!scale.contains (grabbed.getKey()))
+        {
+            tipText += "   " + TRANS ("not in") + " " + scale.getName();
+        }
         tipPosition = position;
         repaint();
     }
@@ -683,7 +713,7 @@ private:
 
     void eraseAt (juce::Point<float> position)
     {
-        const Note note = findNoteAt (position);
+        const Note note = findAnyNoteAt (position);
         if (note.isValid())
         {
             selection.erase (std::remove (selection.begin(), selection.end(), note), selection.end());
@@ -934,7 +964,9 @@ private:
             return;
 
         const double tick = static_cast<double> (transport.tick % pattern.getLengthTicks());
-        if (grid.follow (context.followMode, tick, static_cast<float> (getNoteArea().getWidth()), getContentEnd()))
+        const juce::Range<juce::int64> loop = context.getPlayingRange (PlayMode::Pattern);
+        if (grid.follow (context.followMode, tick, static_cast<float> (getNoteArea().getWidth()), getContentEnd(),
+                         {static_cast<double> (loop.getStart()), static_cast<double> (loop.getEnd())}))
         {
             updateScrollBars();
             repaint();
@@ -1000,6 +1032,14 @@ private:
                                               keyHeight);
             g.setColour (findColour (isBlackKey (key) ? themeCanvas : themeCanvasAlt));
             g.fillRect (row);
+            if (scale.isActive())
+            {
+                const juce::Colour accent = findColour (themeAccent);
+                g.setColour (scale.isRoot (key)
+                                 ? accent.withAlpha (0.2f)
+                                 : (scale.contains (key) ? accent.withAlpha (0.07f) : juce::Colours::black.withAlpha (0.4f)));
+                g.fillRect (row);
+            }
             g.setColour (findColour (key % 12 == 0 ? themeGridStrong : themeGrid).withAlpha (key % 12 == 0 ? 0.9f : 0.5f));
             g.fillRect (row.withTop (row.getBottom() - 1.0f));
         }
@@ -1031,9 +1071,15 @@ private:
                 g.fillRoundedRectangle (getNoteBounds (note).reduced (0.5f), 2.0f);
             }
         }
-        for (const Note& note : getNotes())
+        for (const bool slides : {false, true})
         {
-            paintNote (g, note, channel.getColourValue());
+            for (const Note& note : getNotes())
+            {
+                if (note.isSlide() == slides)
+                {
+                    paintNote (g, note, channel.getColourValue());
+                }
+            }
         }
         deletions.paint (g);
 
@@ -1070,17 +1116,34 @@ private:
     void paintNote (juce::Graphics& g, const Note& note, juce::Colour colour) const
     {
         const juce::Rectangle<float> bounds = getNoteBounds (note).reduced (0.5f);
-        const juce::Colour fill = colour.withMultipliedBrightness (0.55f + note.getVelocity() * 0.5f);
-        g.setGradientFill (juce::ColourGradient::vertical (fill.brighter (0.15f), bounds.getY(), fill.darker (0.12f), bounds.getBottom()));
+        const bool isWrong = !scale.contains (note.getKey());
+        const juce::Colour warning = findColour (themeWarning);
+        const juce::Colour fill = isWrong ? warning.withMultipliedBrightness (0.3f).withMultipliedSaturation (0.6f)
+                                          : colour.withMultipliedBrightness (0.55f + note.getVelocity() * 0.5f);
+        const float alpha = note.isSlide() ? 0.45f : (slideMode ? 0.6f : 1.0f);
+        g.setGradientFill (juce::ColourGradient::vertical (fill.brighter (0.15f).withMultipliedAlpha (alpha), bounds.getY(),
+                                                           fill.darker (0.12f).withMultipliedAlpha (alpha), bounds.getBottom()));
         g.fillRoundedRectangle (bounds, 3.0f);
-        g.setColour (isSelected (note) ? findColour (themeText) : fill.darker (0.7f));
-        g.drawRoundedRectangle (bounds, 3.0f, isSelected (note) ? 1.6f : 1.0f);
-        if (bounds.getWidth() < 26.0f || bounds.getHeight() < 11.0f)
+        const juce::Colour outline = isWrong ? warning : (note.isSlide() ? colour.brighter (0.6f) : fill.darker (0.7f));
+        g.setColour (isSelected (note) ? findColour (themeText) : outline);
+        g.drawRoundedRectangle (bounds, 3.0f, isSelected (note) || isWrong ? 1.6f : 1.0f);
+
+        juce::Rectangle<float> content = bounds.reduced (3.0f, 2.0f);
+        if (note.isSlide())
+        {
+            const float size = juce::jmin (content.getHeight(), content.getWidth(), 10.0f);
+            const juce::Rectangle<float> area = content.removeFromLeft (size).withSizeKeepingCentre (size, size);
+            juce::Path triangle;
+            triangle.addTriangle (area.getBottomLeft(), area.getBottomRight(), area.getTopRight());
+            g.setColour (findColour (themeText));
+            g.fillPath (triangle);
+        }
+        if (content.getWidth() < 20.0f || bounds.getHeight() < 11.0f)
             return;
 
-        g.setColour (fill.contrasting (0.85f));
+        g.setColour (isWrong ? warning.brighter (0.5f) : (note.isSlide() ? findColour (themeText) : fill.contrasting (0.85f)));
         g.setFont (juce::FontOptions (juce::jmin (11.0f, bounds.getHeight() - 2.0f)));
-        g.drawText (getKeyName (note.getKey()), bounds.reduced (4.0f, 0.0f), juce::Justification::centredLeft);
+        g.drawText (getKeyName (note.getKey()), content.withTrimmedLeft (1.0f), juce::Justification::centredLeft);
     }
 
     void paintVelocities (juce::Graphics& g) const
@@ -1128,17 +1191,19 @@ private:
         {
             const juce::Rectangle<float> row (0.0f, keyToY (key), static_cast<float> (kKeyboardWidth), keyHeight);
             const bool isPressed = context.isNoteDown (channelId, key);
+            const juce::Colour pressed = findColour (!scale.isActive() ? themeAccent : (scale.contains (key) ? themeMeter : themeWarning));
             if (isBlackKey (key))
             {
-                g.setColour (isPressed ? findColour (themeAccent) : black);
+                g.setColour (isPressed ? pressed : black);
                 g.fillRect (row.withWidth (row.getWidth() * 0.62f));
                 g.setColour (juce::Colour (0xffa9b2b9));
                 g.fillRect (row.withLeft (row.getWidth() * 0.62f).withHeight (1.0f).withY (row.getCentreY()));
+                paintScaleMark (g, key, row.withWidth (row.getWidth() * 0.62f));
                 continue;
             }
             if (isPressed)
             {
-                g.setColour (findColour (themeAccent));
+                g.setColour (pressed);
                 g.fillRect (row);
             }
 
@@ -1148,6 +1213,7 @@ private:
                 g.setColour (juce::Colour (0xff9aa4ac));
                 g.fillRect (row.withTop (row.getBottom() - 1.0f));
             }
+            paintScaleMark (g, key, row.withWidth (row.getWidth() * 0.62f));
             if (note == 0)
             {
                 g.setColour (black);
@@ -1157,9 +1223,29 @@ private:
         }
     }
 
+    void paintScaleMark (juce::Graphics& g, int key, juce::Rectangle<float> area) const
+    {
+        if (!scale.isActive() || !scale.contains (key))
+            return;
+
+        const float size = scale.isRoot (key) ? 7.0f : 4.0f;
+        g.setColour (findColour (themeAccent).darker (0.1f));
+        g.fillEllipse (area.removeFromRight (14.0f).withSizeKeepingCentre (size, size));
+    }
+
     UiContext& context;
+    Scale scale;
+    bool slideMode = false;
     TimeGrid grid;
     LoopBar loopBar{context, PlayMode::Pattern, grid};
+    PanGesture pan{*this, [this] (juce::Point<float> delta)
+                   {
+                       pauseFollowing();
+                       grid.scrollTick = juce::jmax (0.0, grid.scrollTick - static_cast<double> (delta.x) / grid.pixelsPerTick);
+                       scrollY -= delta.y;
+                       updateScrollBars();
+                       repaint();
+                   }};
     juce::ScrollBar horizontal;
     juce::ScrollBar vertical;
     Playhead playhead;
@@ -1189,7 +1275,10 @@ private:
     DeletionEffect deletions{*this};
 };
 
-PianoRoll::PianoRoll (UiContext& c) : ModelView (c), canvas (std::make_unique<PianoRollCanvas> (c))
+PianoRoll::PianoRoll (UiContext& c)
+    : ModelView (c)
+    , slideButton (Icon::Slide, TRANS ("Slide notes: draw one over a note and the sound glides to its pitch") + " (Alt+S)")
+    , canvas (std::make_unique<PianoRollCanvas> (c))
 {
     const juce::StringArray snapNames{TRANS ("Bar"), TRANS ("Beat"), "1/8", "1/16", "1/32", "1/4 T"};
     snapBox.addItemList (snapNames, 1);
@@ -1211,7 +1300,18 @@ PianoRoll::PianoRoll (UiContext& c) : ModelView (c), canvas (std::make_unique<Pi
         }
     };
 
-    for (juce::ComboBox* box : {&channelBox, &snapBox})
+    scaleBox.addItem (TRANS ("No scale"), 1);
+    scaleBox.addItemList (Scale::getTypeNames(), 2);
+    scaleBox.setTooltip (TRANS ("Highlights the notes of a scale and marks notes that do not belong to it"));
+    rootBox.addItemList (Scale::getRootNames(), 1);
+    rootBox.setTooltip (TRANS ("Root note of the scale"));
+    const auto changeScale = [this] { context.setScale ({scaleBox.getSelectedId() - 2, rootBox.getSelectedItemIndex()}); };
+    scaleBox.onChange = changeScale;
+    rootBox.onChange = changeScale;
+    slideButton.onClick = [this] { toggleSlideMode(); };
+    addAndMakeVisible (slideButton);
+
+    for (juce::ComboBox* box : {&channelBox, &snapBox, &scaleBox, &rootBox})
     {
         box->setWantsKeyboardFocus (false);
         addAndMakeVisible (*box);
@@ -1226,6 +1326,13 @@ bool PianoRoll::runCommand (EditCommand command) { return canvas->runCommand (co
 
 bool PianoRoll::arrowPressed (juce::Point<int> direction, const juce::ModifierKeys& mods) { return canvas->arrowPressed (direction, mods); }
 
+void PianoRoll::toggleSlideMode()
+{
+    const bool slides = !slideButton.getToggleState();
+    slideButton.setToggleState (slides, juce::dontSendNotification);
+    canvas->setSlideMode (slides);
+}
+
 void PianoRoll::paint (juce::Graphics& g)
 {
     g.fillAll (findColour (themePanel));
@@ -1234,7 +1341,7 @@ void PianoRoll::paint (juce::Graphics& g)
     g.fillRoundedRectangle (juce::Rectangle<int> (10, 10, 4, 16).toFloat(), 2.0f);
     g.setColour (findColour (themeTextDim));
     g.setFont (juce::FontOptions (12.0f));
-    g.drawText (context.getSelectedPattern().getName(), header.withLeft (channelBox.getRight() + 12).withRight (snapBox.getX() - 52),
+    g.drawText (context.getSelectedPattern().getName(), header.withLeft (channelBox.getRight() + 12).withRight (slideButton.getX() - 6),
                 juce::Justification::centredLeft);
     g.drawText (TRANS ("Snap"), snapBox.getX() - 52, 0, 46, kToolbarHeight, juce::Justification::centredRight);
 }
@@ -1246,6 +1353,12 @@ void PianoRoll::resized()
     header.removeFromLeft (12);
     channelBox.setBounds (header.removeFromLeft (170));
     snapBox.setBounds (header.removeFromRight (82));
+    header.removeFromRight (58);
+    rootBox.setBounds (header.removeFromRight (56));
+    header.removeFromRight (4);
+    scaleBox.setBounds (header.removeFromRight (124));
+    header.removeFromRight (6);
+    slideButton.setBounds (header.removeFromRight (24));
     canvas->setBounds (area);
 }
 
@@ -1265,6 +1378,10 @@ void PianoRoll::modelChanged()
         ++id;
     }
 
+    const Scale scale = context.getScale();
+    scaleBox.setSelectedId (scale.getType() + 2, juce::dontSendNotification);
+    rootBox.setSelectedItemIndex (scale.getRoot(), juce::dontSendNotification);
+    rootBox.setEnabled (scale.isActive());
     canvas->refresh();
     repaint();
 }

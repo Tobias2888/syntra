@@ -13,10 +13,12 @@ namespace
     constexpr int kHeaderHeight = 52;
     constexpr int kMargin = 20;
     constexpr int kResetWidth = 170;
+    constexpr int kChooseWidth = 100;
     constexpr int kRowHeight = 30;
     constexpr int kRowGap = 14;
     constexpr int kLabelWidth = 170;
     constexpr int kHintHeight = 48;
+    constexpr std::array<int, 4> kQuantizeTicks{0, kPpq, kPpq / 2, kPpq / 4};
     constexpr std::array<int, 8> kScales{80, 90, 100, 110, 125, 150, 175, 200};
 } // namespace
 
@@ -68,6 +70,11 @@ public:
         return reference;
     }
 
+    void addField (const juce::String& label, const juce::String& hint, std::unique_ptr<juce::Component> field)
+    {
+        addRow (label, hint, std::move (field));
+    }
+
     void paint (juce::Graphics& g) override
     {
         for (const Row& row : rows)
@@ -116,6 +123,54 @@ private:
     std::vector<Row> rows;
 };
 
+class SettingsView::FolderField final : public juce::Component
+{
+public:
+    explicit FolderField (const juce::File& initial) : folder (initial), button (TRANS ("Choose..."))
+    {
+        button.setWantsKeyboardFocus (false);
+        button.onClick = [this] { choose(); };
+        path.setText (folder.getFullPathName(), juce::dontSendNotification);
+        path.setTooltip (folder.getFullPathName());
+        path.setMinimumHorizontalScale (0.8f);
+        addAndMakeVisible (path);
+        addAndMakeVisible (button);
+    }
+
+    std::function<void (const juce::File&)> onChanged;
+
+    void resized() override
+    {
+        juce::Rectangle<int> area = getLocalBounds();
+        button.setBounds (area.removeFromRight (kChooseWidth));
+        path.setBounds (area.withTrimmedRight (8));
+    }
+
+private:
+    void choose()
+    {
+        const juce::File start = folder.isDirectory() ? folder : folder.getParentDirectory();
+        chooser = std::make_unique<juce::FileChooser> (TRANS ("Choose the project folder"), start);
+        chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
+                              [this] (const juce::FileChooser& result)
+                              {
+                                  const juce::File selected = result.getResult();
+                                  if (selected == juce::File())
+                                      return;
+
+                                  folder = selected;
+                                  path.setText (folder.getFullPathName(), juce::dontSendNotification);
+                                  path.setTooltip (folder.getFullPathName());
+                                  juce::NullCheckedInvocation::invoke (onChanged, folder);
+                              });
+    }
+
+    juce::File folder;
+    juce::Label path;
+    juce::TextButton button;
+    std::unique_ptr<juce::FileChooser> chooser;
+};
+
 SettingsView::SettingsView (juce::AudioDeviceManager& manager, const Preferences& initial)
     : deviceManager (manager), preferences (initial), resetButton (TRANS ("Reset to default"))
 {
@@ -123,6 +178,7 @@ SettingsView::SettingsView (juce::AudioDeviceManager& manager, const Preferences
     resetButton.onClick = [this] { resetPage (currentPage); };
     addAndMakeVisible (resetButton);
     addPage (TRANS ("General"), createGeneralPage());
+    addPage (TRANS ("Recording"), createRecordingPage());
     addPage (TRANS ("Audio"), std::make_unique<juce::AudioDeviceSelectorComponent> (deviceManager, 0, 2, 0, 2, true, false, true, false));
     addPage (TRANS ("Graphics"), createGraphicsPage());
     setSize (kNavigationWidth + 560, 560);
@@ -176,6 +232,72 @@ std::unique_ptr<juce::Component> SettingsView::createGeneralPage()
         preferences.playsSelectedPanel = mode.getToggleState();
         changed();
     };
+
+    juce::ComboBox& space = page->addChoice (TRANS ("Space bar"), TRANS ("Stop jumps back to the start, pause stays where it is."));
+    space.addItem (TRANS ("Space stops, Ctrl+Space pauses"), 1);
+    space.addItem (TRANS ("Space pauses, Ctrl+Space stops"), 2);
+    space.setSelectedId (preferences.spacePauses ? 2 : 1, juce::dontSendNotification);
+    space.onChange = [this, &space]
+    {
+        preferences.spacePauses = space.getSelectedId() == 2;
+        changed();
+    };
+
+    std::unique_ptr<FolderField> folder = std::make_unique<FolderField> (preferences.projectFolder);
+    folder->onChanged = [this] (const juce::File& selected)
+    {
+        preferences.projectFolder = selected;
+        changed();
+    };
+    page->addField (TRANS ("Project folder"), TRANS ("New projects and exports are saved here. Existing files are not moved."),
+                    std::move (folder));
+    return page;
+}
+
+void SettingsView::bindSwitch (juce::ToggleButton& button, bool& value)
+{
+    button.setToggleState (value, juce::dontSendNotification);
+    button.onClick = [this, &button, &value]
+    {
+        value = button.getToggleState();
+        changed();
+    };
+}
+
+std::unique_ptr<juce::Component> SettingsView::createRecordingPage()
+{
+    std::unique_ptr<OptionsPage> page = std::make_unique<OptionsPage>();
+    RecordingOptions& recording = preferences.recording;
+    juce::ComboBox& countIn =
+        page->addChoice (TRANS ("Count-in"), TRANS ("The metronome counts before recording starts, so you can get ready."));
+    countIn.addItemList ({TRANS ("None"), TRANS ("1 bar"), TRANS ("2 bars")}, 1);
+    countIn.setSelectedItemIndex (recording.countInBars, juce::dontSendNotification);
+    countIn.onChange = [this, &countIn]
+    {
+        preferences.recording.countInBars = countIn.getSelectedItemIndex();
+        changed();
+    };
+
+    juce::ComboBox& quantize =
+        page->addChoice (TRANS ("Correct the timing"), TRANS ("Moves the start of every recorded note to the nearest grid line."));
+    quantize.addItemList ({TRANS ("Off"), TRANS ("Beat"), "1/8", "1/16"}, 1);
+    const std::array<int, 4>::const_iterator current = std::find (kQuantizeTicks.begin(), kQuantizeTicks.end(), recording.quantizeTicks);
+    quantize.setSelectedItemIndex (current == kQuantizeTicks.end() ? 0 : static_cast<int> (current - kQuantizeTicks.begin()),
+                                   juce::dontSendNotification);
+    quantize.onChange = [this, &quantize]
+    {
+        preferences.recording.quantizeTicks = kQuantizeTicks[static_cast<size_t> (quantize.getSelectedItemIndex())];
+        changed();
+    };
+
+    bindSwitch (page->addSwitch (TRANS ("Metronome while recording"), {}), recording.metronome);
+    bindSwitch (page->addSwitch (TRANS ("Play the other channels while recording"),
+                                 TRANS ("Turn this off to hear only the channel you are recording.")),
+                recording.playsOtherChannels);
+    bindSwitch (page->addSwitch (TRANS ("The record button starts right away"), TRANS ("Otherwise recording begins when you press play.")),
+                recording.startsPlaying);
+    bindSwitch (page->addSwitch (TRANS ("Replace existing notes"), TRANS ("Otherwise new notes are added to the ones already there.")),
+                recording.replacesNotes);
     return page;
 }
 
@@ -207,7 +329,13 @@ void SettingsView::resetPage (Page page)
         preferences.language = defaults.language;
         preferences.followMode = defaults.followMode;
         preferences.playsSelectedPanel = defaults.playsSelectedPanel;
+        preferences.spacePauses = defaults.spacePauses;
+        preferences.projectFolder = defaults.projectFolder;
         replacePage (page, createGeneralPage());
+        break;
+    case Page::Recording:
+        preferences.recording = defaults.recording;
+        replacePage (page, createRecordingPage());
         break;
     case Page::Audio:
         resetAudio();

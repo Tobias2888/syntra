@@ -11,7 +11,7 @@ namespace
 class ModeSwitch final : public juce::Component, public juce::SettableTooltipClient
 {
 public:
-    explicit ModeSwitch (UiContext& c) : context (c) { setTooltip (TRANS ("Play the selected pattern or the whole song")); }
+    explicit ModeSwitch (UiContext& c) : context (c) { setTooltip (TRANS ("Play the selected pattern or the whole song") + " (Ctrl+L)"); }
 
     void refresh()
     {
@@ -60,13 +60,13 @@ private:
 Toolbar::Toolbar (UiContext& c)
     : ModelView (c)
     , modeSwitch (std::make_unique<ModeSwitch> (c))
-    , playButton (Icon::Play, TRANS ("Play or stop (Space)"))
+    , playButton (Icon::Play, TRANS ("Play or pause"))
     , stopButton (Icon::Stop, TRANS ("Stop and return to the start"))
-    , recordButton (Icon::Record, TRANS ("Record"))
-    , metronomeButton (Icon::Metronome, TRANS ("Metronome"))
+    , recordButton (Icon::Record, TRANS ("Record") + " (Ctrl+R)")
+    , metronomeButton (Icon::Metronome, TRANS ("Metronome") + " (Ctrl+M)")
     , tempo (c, TRANS ("Tempo"), {10.0, 999.0}, 0.1, 130.0, 0.25)
-    , previousPattern (Icon::Previous, TRANS ("Previous pattern"))
-    , nextPattern (Icon::Next, TRANS ("Next pattern"))
+    , previousPattern (Icon::Previous, TRANS ("Previous pattern") + " (-)")
+    , nextPattern (Icon::Next, TRANS ("Next pattern") + " (+)")
     , browserButton (Icon::Browser, TRANS ("Browser (Alt+F8)"))
     , playlistButton (Icon::Playlist, TRANS ("Playlist (F5)"))
     , rackButton (Icon::ChannelRack, TRANS ("Channel rack (F6)"))
@@ -75,28 +75,14 @@ Toolbar::Toolbar (UiContext& c)
     , instrumentButton (Icon::Instrument, TRANS ("Instrument (F8)"))
     , masterVolume (c, TRANS ("Master volume"), {0.0, 1.0}, 0.8)
     , masterMeter (c, 0)
-    , metronome (c.engine)
 {
     playButton.setActiveColour (findColour (themeMeter));
-    playButton.onClick = [this] { context.togglePlay(); };
-    stopButton.onClick = [this]
-    {
-        context.stop();
-        context.engine.setPositionTicks (0);
-        context.moveToLoopStart (context.engine.getTransportState().mode);
-    };
+    playButton.onClick = [this] { context.togglePause(); };
+    stopButton.onClick = [this] { context.rewind(); };
     recordButton.setActiveColour (findColour (themeWarning));
-    recordButton.onClick = [this]
-    {
-        recordArmed = !recordArmed;
-        context.engine.setRecordArmed (recordArmed);
-        recordButton.setToggleState (recordArmed, juce::dontSendNotification);
-    };
-    metronomeButton.onClick = [this]
-    {
-        metronome.setEnabled (!metronome.isEnabled());
-        metronomeButton.setToggleState (metronome.isEnabled(), juce::dontSendNotification);
-    };
+    recordButton.onClick = [this] { context.toggleRecording(); };
+    metronomeButton.onClick = [this] { context.recording.toggleMetronome(); };
+    setSpacePauses (false);
 
     tempo.setNumDecimalPlacesToDisplay (1);
     tempo.onEdit = [this] (float value, juce::UndoManager* undo) { context.project.setBpm (static_cast<double> (value), undo); };
@@ -162,6 +148,20 @@ void Toolbar::setPanelState (PanelId id, bool open)
         instrumentButton.setToggleState (open, juce::dontSendNotification);
         return;
     }
+}
+
+void Toolbar::setSpacePauses (bool spacePauses)
+{
+    const juce::String space = " (" + TRANS ("Space") + ")";
+    const juce::String ctrlSpace = " (" + TRANS ("Ctrl+Space") + ")";
+    playButton.setTooltip (TRANS ("Play or pause") + (spacePauses ? space : ctrlSpace));
+    stopButton.setTooltip (TRANS ("Stop and return to the start") + (spacePauses ? ctrlSpace : space));
+}
+
+void Toolbar::togglePlayMode()
+{
+    const bool playsSong = context.engine.getTransportState().mode == PlayMode::Song;
+    context.setPlayMode (playsSong ? PlayMode::Pattern : PlayMode::Song);
 }
 
 void Toolbar::paint (juce::Graphics& g)
@@ -230,7 +230,6 @@ void Toolbar::resized()
 
 void Toolbar::modelChanged()
 {
-    metronome.setMetre (context.getBeatTicks(), static_cast<int> (context.getBarTicks() / context.getBeatTicks()));
     const Pattern selected = context.getSelectedPattern();
     patternBox.clear (juce::dontSendNotification);
     int id = 1;
@@ -251,7 +250,11 @@ void Toolbar::modelChanged()
 void Toolbar::timerCallback()
 {
     const TransportState transport = context.engine.getTransportState();
-    playButton.setToggleState (transport.playing, juce::dontSendNotification);
+    const bool running = transport.playing || context.recording.isCountingIn();
+    playButton.setToggleState (running, juce::dontSendNotification);
+    playButton.setIcon (running ? Icon::Pause : Icon::Play);
+    recordButton.setToggleState (context.recording.isArmed(), juce::dontSendNotification);
+    metronomeButton.setToggleState (context.recording.isMetronomeOn(), juce::dontSendNotification);
     modeSwitch->refresh();
 
     const Pattern pattern = context.getSelectedPattern();

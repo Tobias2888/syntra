@@ -105,6 +105,10 @@ juce::Path createIcon (Icon icon)
     case Icon::Play:
         path.addTriangle (7.0f, 4.5f, 20.0f, 12.0f, 7.0f, 19.5f);
         return path;
+    case Icon::Pause:
+        path.addRoundedRectangle (6.5f, 5.5f, 4.0f, 13.0f, 1.0f);
+        path.addRoundedRectangle (13.5f, 5.5f, 4.0f, 13.0f, 1.0f);
+        return path;
     case Icon::Stop:
         path.addRoundedRectangle (6.0f, 6.0f, 12.0f, 12.0f, 1.5f);
         return path;
@@ -143,6 +147,9 @@ juce::Path createIcon (Icon icon)
         addLine (path, 9.5f, 6.0f, 15.0f, 12.0f);
         path.lineTo (9.5f, 18.0f);
         return stroked (path);
+    case Icon::Slide:
+        path.addTriangle (4.0f, 18.5f, 20.0f, 18.5f, 20.0f, 5.5f);
+        return path;
     case Icon::Menu:
         for (const float y : {5.0f, 12.0f, 19.0f})
         {
@@ -154,11 +161,20 @@ juce::Path createIcon (Icon icon)
     return path;
 }
 
-IconButton::IconButton (Icon icon, const juce::String& tooltip) : Button (tooltip), path (createIcon (icon))
+IconButton::IconButton (Icon i, const juce::String& tooltip) : Button (tooltip), icon (i), path (createIcon (i))
 {
     setTooltip (tooltip);
     setWantsKeyboardFocus (false);
     setMouseClickGrabsKeyboardFocus (false);
+}
+
+void IconButton::setIcon (Icon newIcon)
+{
+    if (std::exchange (icon, newIcon) == newIcon)
+        return;
+
+    path = createIcon (icon);
+    repaint();
 }
 
 void IconButton::setActiveColour (juce::Colour colour) { activeColour = colour; }

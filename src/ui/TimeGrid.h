@@ -26,7 +26,7 @@ struct TimeGrid
     juce::int64 snapDown (juce::int64 tick) const;
     juce::int64 snapNearest (juce::int64 tick) const;
     float lengthToWidth (juce::int64 ticks) const;
-    bool follow (FollowMode mode, double tick, float width, double endTick);
+    bool follow (FollowMode mode, double tick, float width, double endTick, juce::Range<double> loop = {});
     void zoom (double factor, float anchorX, double minimum, double maximum);
 
     void drawLines (juce::Graphics& g, juce::Rectangle<int> area, const juce::Component& colours) const;

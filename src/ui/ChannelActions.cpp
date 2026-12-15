@@ -14,6 +14,7 @@ namespace
     const juce::Identifier kBlock ("BLOCK");
     const juce::Identifier kBlockRow ("ROW");
     const juce::Identifier kBlockLength ("blockLength");
+    const juce::Identifier kBlockSteps ("steps");
 
     std::vector<Note> findNotes (Pattern& pattern, const juce::String& channelId, juce::int64 start, juce::int64 length)
     {
@@ -127,10 +128,18 @@ juce::ValueTree copyBlock (Pattern pattern, const juce::StringArray& channelIds,
 void pasteBlock (Pattern pattern, const juce::StringArray& channelIds, juce::int64 start, const juce::ValueTree& block,
                  juce::UndoManager* undo)
 {
-    clearBlock (pattern, channelIds, start, getBlockLength (block), undo);
     for (int i = 0; i < juce::jmin (channelIds.size(), block.getNumChildren()); ++i)
     {
         const juce::ValueTree row = block.getChild (i);
+        const std::optional<std::vector<int>> steps = getStepLimit (row);
+        if (!steps.has_value())
+        {
+            clearBlock (pattern, channelIds[i], start, getBlockLength (block), undo);
+        }
+        for (const int step : steps.value_or (std::vector<int>()))
+        {
+            clearBlock (pattern, channelIds[i], start + step * kStepTicks, kStepTicks, undo);
+        }
         if (row.getNumChildren() == 0)
             continue;
 
@@ -154,6 +163,39 @@ void clearBlock (Pattern pattern, const juce::StringArray& channelIds, juce::int
             list.removeNote (note, undo);
         }
     }
+}
+
+void limitToSteps (juce::ValueTree blockRow, const std::vector<int>& steps)
+{
+    juce::StringArray names;
+    for (const int step : steps)
+    {
+        names.add (juce::String (step));
+    }
+    blockRow.setProperty (kBlockSteps, names.joinIntoString (" "), nullptr);
+
+    for (int i = blockRow.getNumChildren(); --i >= 0;)
+    {
+        const int step = static_cast<int> (Note (blockRow.getChild (i)).getStart() / kStepTicks);
+        if (std::find (steps.begin(), steps.end(), step) == steps.end())
+        {
+            blockRow.removeChild (i, nullptr);
+        }
+    }
+}
+
+std::optional<std::vector<int>> getStepLimit (const juce::ValueTree& blockRow)
+{
+    if (!blockRow.hasProperty (kBlockSteps))
+        return std::nullopt;
+
+    std::vector<int> steps;
+    for (const juce::String& name : juce::StringArray::fromTokens (blockRow[kBlockSteps].toString(), " ", ""))
+    {
+        steps.push_back (name.getIntValue());
+    }
+
+    return steps;
 }
 
 juce::int64 getBlockLength (const juce::ValueTree& block) { return static_cast<juce::int64> (block[kBlockLength]); }

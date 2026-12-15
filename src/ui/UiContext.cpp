@@ -16,7 +16,7 @@ namespace
     constexpr float kMeterDecay = 0.86f;
 } // namespace
 
-UiContext::UiContext (Project& p, EngineFacade& e) : project (p), engine (e)
+UiContext::UiContext (Project& p, EngineFacade& e) : project (p), engine (e), recording (p, e)
 {
     const juce::String previousSelection = project.getUiState()[kSelectedChannel].toString();
     if (!project.getState().hasProperty (ids::selectedChannel) && project.findChannel (previousSelection).isValid())
@@ -60,19 +60,60 @@ void UiContext::selectInsert (int index) { project.getUiState().setProperty (kSe
 
 void UiContext::togglePlay()
 {
-    if (engine.getTransportState().playing)
+    if (recording.isCountingIn() || engine.getTransportState().playing)
     {
         stop();
         return;
     }
 
+    start();
+}
+
+void UiContext::togglePause()
+{
+    if (recording.isCountingIn())
+    {
+        recording.cancel();
+        return;
+    }
+
+    const TransportState transport = engine.getTransportState();
+    if (!transport.playing)
+    {
+        start();
+        return;
+    }
+
+    engine.stop();
+    engine.setPositionTicks (transport.tick);
+}
+
+void UiContext::start()
+{
     applySelectedMode();
     sendLoop();
-    engine.play();
+    recording.start();
+}
+
+void UiContext::rewind()
+{
+    stop();
+    const juce::Range<juce::int64> loop = getLoop (getPlayMode());
+    engine.setPositionTicks (loop.isEmpty() ? 0 : loop.getStart());
+}
+
+void UiContext::toggleRecording()
+{
+    recording.setArmed (!recording.isArmed());
+    if (recording.isArmed() && recording.getOptions().startsPlaying && !engine.getTransportState().playing)
+    {
+        start();
+    }
 }
 
 void UiContext::stop()
 {
+    recording.cancel();
     engine.stop();
     applySelectedMode();
 }
@@ -111,6 +152,15 @@ juce::Range<juce::int64> UiContext::getLoop (PlayMode mode) const
         return {};
 
     return {start, juce::jmin (end, limit)};
+}
+
+juce::Range<juce::int64> UiContext::getPlayingRange (PlayMode mode) const
+{
+    const juce::Range<juce::int64> loop = getLoop (mode);
+    if (!loop.isEmpty() || mode == PlayMode::Song)
+        return loop;
+
+    return {0, getSelectedPattern().getLengthTicks()};
 }
 
 void UiContext::setLoop (PlayMode mode, juce::Range<juce::int64> loop)
@@ -348,6 +398,7 @@ void UiContext::timerCallback()
     {
         requestedMode.reset();
     }
+    recording.update();
     showKeyboardNotes();
     adoptEngineLoop();
     sendLoop();

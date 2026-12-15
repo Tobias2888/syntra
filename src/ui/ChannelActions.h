@@ -2,6 +2,8 @@
 
 #include "model/Model.h"
 
+#include <optional>
+
 namespace syntra
 {
 constexpr juce::int64 kStepTicks = kPpq / 4;
@@ -17,6 +19,8 @@ juce::ValueTree copyBlock (Pattern pattern, const juce::StringArray& channelIds,
 void pasteBlock (Pattern pattern, const juce::StringArray& channelIds, juce::int64 start, const juce::ValueTree& block,
                  juce::UndoManager* undo);
 void clearBlock (Pattern pattern, const juce::StringArray& channelIds, juce::int64 start, juce::int64 length, juce::UndoManager* undo);
+void limitToSteps (juce::ValueTree blockRow, const std::vector<int>& steps);
+std::optional<std::vector<int>> getStepLimit (const juce::ValueTree& blockRow);
 juce::int64 getBlockLength (const juce::ValueTree& block);
 juce::int64 findRepeatLength (const std::vector<Note>& notes, juce::int64 snap, juce::int64 beat, juce::int64 bar);
 Channel cloneChannel (Project& project, const Channel& channel, juce::UndoManager* undo);

@@ -3,6 +3,9 @@
 #include "ui/Assets.h"
 #include "ui/Controls.h"
 #include "ui/Icons.h"
+#include "ui/PanGesture.h"
+
+#include <set>
 
 namespace syntra
 {
@@ -56,6 +59,8 @@ private:
         }
     };
 
+    using Cell = std::pair<int, int>;
+
     struct Pull
     {
         float x;
@@ -71,18 +76,23 @@ private:
     void pullLength();
     float getVisibleStepWidth() const;
     juce::String getLengthText() const;
+    int getRepeatSteps (const Cells& area) const;
     Drop findDrop (const SourceDetails& details) const;
     int getInsertionIndex (int y) const;
     void reorderChannel (ChannelRow& row, const juce::MouseEvent& event, bool finished);
     void stepChannel (int offset, bool move);
     void paintLoop (juce::Graphics& g) const;
     void selectCells (const juce::MouseEvent& event, bool started);
-    void setSelection (std::optional<Cells> cells);
+    void setSelection (std::set<Cell> cells);
+    void paintSelection (juce::Graphics& g) const;
+    static std::set<Cell> getCellsIn (const Cells& area);
+    Cells getSelectedArea() const;
+    bool isSparse() const;
     void showCells (const Cells& cells);
     int getSelectedRow() const;
     void pasteAt (int row, int step, const juce::ValueTree& block, const juce::String& editName);
-    void clearCells (const Cells& cells, const juce::String& editName);
-    juce::ValueTree copyCells (const Cells& cells) const;
+    void clearSelection (const juce::String& editName);
+    juce::ValueTree copyCells (const Cells& area, const std::set<Cell>& cells) const;
     juce::StringArray getChannelIds (int firstRow, int numRows) const;
     juce::Rectangle<float> getCellBounds (const Cells& cells) const;
 
@@ -100,8 +110,11 @@ private:
     std::optional<Drop> drop;
     std::optional<Pull> pull;
     std::optional<Reorder> reorder;
-    std::optional<Cells> selection;
+    std::set<Cell> selection;
+    std::set<Cell> selectionBeforeDrag;
+    std::set<Cell> lastSelection;
     std::optional<Cells> lastBlock;
     juce::Point<int> selectionAnchor;
+    std::unique_ptr<PanGesture> pan;
 };
 } // namespace syntra

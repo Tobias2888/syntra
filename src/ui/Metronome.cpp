@@ -12,6 +12,8 @@ namespace
     constexpr double kMaximumDrift = 2.0;
     constexpr float kClickLevel = 0.4f;
     constexpr float kSilence = 0.0001f;
+    constexpr int kNoRequest = 0;
+    constexpr int kCancelRequest = -1;
 } // namespace
 
 Metronome::Metronome (EngineFacade& e) : engine (e) {}
@@ -40,6 +42,18 @@ void Metronome::setMetre (juce::int64 newBeatTicks, int newBeatsPerBar) noexcept
     beatsPerBar.store (juce::jmax (1, newBeatsPerBar));
 }
 
+void Metronome::startCountIn (int beats) noexcept
+{
+    countInDone.store (false);
+    countInRequest.store (juce::jmax (1, beats));
+}
+
+void Metronome::cancelCountIn() noexcept
+{
+    countInDone.store (false);
+    countInRequest.store (kCancelRequest);
+}
+
 void Metronome::prepare (double newSampleRate) noexcept
 {
     sampleRate = newSampleRate;
@@ -55,6 +69,19 @@ void Metronome::render (float* const* output, int numChannels, int numSamples, c
     const double blockTicks = ticksPerSample * numSamples;
     const double expectedEnd = static_cast<double> (transport.tick);
     const juce::int64 beat = beatTicks.load();
+    const int request = countInRequest.exchange (kNoRequest);
+    if (request != kNoRequest)
+    {
+        countInBeats = juce::jmax (0, request);
+        position = 0.0;
+        nextBeat = 0;
+        activeBeatTicks = beat;
+    }
+    if (transport.playing)
+    {
+        countInBeats = 0;
+    }
+
     const bool hasJumped = transport.playing && std::abs (position + blockTicks - expectedEnd) > kMaximumDrift;
     if (hasJumped)
     {
@@ -68,7 +95,8 @@ void Metronome::render (float* const* output, int numChannels, int numSamples, c
 
     for (int i = 0; i < numSamples; ++i)
     {
-        if (position + ticksPerSample * i >= static_cast<double> (nextBeat * beat))
+        const bool isAllowed = countInBeats == 0 || nextBeat < countInBeats;
+        if (isAllowed && position + ticksPerSample * i >= static_cast<double> (nextBeat * beat))
         {
             phase = 0.0;
             phaseStep =
@@ -91,6 +119,10 @@ void Metronome::render (float* const* output, int numChannels, int numSamples, c
         }
     }
     position += blockTicks;
+    if (countInBeats > 0 && position + blockTicks * 0.5 >= static_cast<double> (countInBeats * beat))
+    {
+        countInDone.store (true);
+    }
 }
 
 void Metronome::audioDeviceAboutToStart (juce::AudioIODevice* device) { prepare (device->getCurrentSampleRate()); }

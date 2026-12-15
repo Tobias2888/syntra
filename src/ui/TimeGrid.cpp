@@ -10,6 +10,7 @@ namespace
     constexpr double kMinimumLabelGap = 34.0;
     constexpr double kPageTurn = 0.95;
     constexpr double kFollowEdge = 0.85;
+    constexpr double kLoopMargin = 0.05;
 } // namespace
 
 float TimeGrid::tickToX (juce::int64 tick) const { return static_cast<float> ((static_cast<double> (tick) - scrollTick) * pixelsPerTick); }
@@ -32,7 +33,7 @@ void TimeGrid::zoom (double factor, float anchorX, double minimum, double maximu
     scrollTick = juce::jmax (0.0, anchorTick - static_cast<double> (anchorX) / pixelsPerTick);
 }
 
-bool TimeGrid::follow (FollowMode mode, double tick, float width, double endTick)
+bool TimeGrid::follow (FollowMode mode, double tick, float width, double endTick, juce::Range<double> loop)
 {
     if (mode == FollowMode::Off || width <= 0.0f)
         return false;
@@ -57,7 +58,21 @@ bool TimeGrid::follow (FollowMode mode, double tick, float width, double endTick
         target = tick - visible * (offset < 0.0 ? 1.0 - kFollowEdge : kFollowEdge);
     }
 
-    target = juce::jlimit (0.0, juce::jmax (0.0, endTick - visible), target);
+    const bool isLooping = !loop.isEmpty() && tick >= loop.getStart() && tick <= loop.getEnd();
+    if (isLooping && loop.getLength() <= visible)
+    {
+        target = juce::jmax (0.0, loop.getStart() + (loop.getLength() - visible) * 0.5);
+    }
+    else if (isLooping)
+    {
+        const double margin = juce::jmin (visible * kLoopMargin, loop.getStart());
+        const double first = loop.getStart() - margin;
+        target = juce::jlimit (first, juce::jmax (first, loop.getEnd() + visible * kLoopMargin - visible), target);
+    }
+    else
+    {
+        target = juce::jlimit (0.0, juce::jmax (0.0, endTick - visible), target);
+    }
     target = std::round (target * pixelsPerTick) / pixelsPerTick;
     if (std::abs (target - scrollTick) * pixelsPerTick < 0.5)
         return false;

@@ -13,6 +13,7 @@ public:
     enum class Page
     {
         General,
+        Recording,
         Audio,
         Graphics
     };
@@ -32,6 +33,7 @@ public:
 private:
     class NavigationButton;
     class OptionsPage;
+    class FolderField;
 
     struct Entry
     {
@@ -41,7 +43,9 @@ private:
 
     void addPage (const juce::String& title, std::unique_ptr<juce::Component> page);
     std::unique_ptr<juce::Component> createGeneralPage();
+    std::unique_ptr<juce::Component> createRecordingPage();
     std::unique_ptr<juce::Component> createGraphicsPage();
+    void bindSwitch (juce::ToggleButton& button, bool& value);
     void replacePage (Page page, std::unique_ptr<juce::Component> content);
     void resetAudio();
     void changed();

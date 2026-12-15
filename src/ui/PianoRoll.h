@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ui/Controls.h"
+#include "ui/Icons.h"
 
 namespace syntra
 {
@@ -14,6 +15,7 @@ public:
 
     bool arrowPressed (juce::Point<int> direction, const juce::ModifierKeys& mods) override;
     bool runCommand (EditCommand command) override;
+    void toggleSlideMode();
 
     void paint (juce::Graphics& g) override;
     void resized() override;
@@ -23,6 +25,9 @@ private:
 
     juce::ComboBox channelBox;
     juce::ComboBox snapBox;
+    juce::ComboBox scaleBox;
+    juce::ComboBox rootBox;
+    IconButton slideButton;
     std::unique_ptr<PianoRollCanvas> canvas;
 };
 } // namespace syntra

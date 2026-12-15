@@ -6,6 +6,7 @@
 #include "ui/DeletionEffect.h"
 #include "ui/LoopBar.h"
 #include "ui/NoteThumbnail.h"
+#include "ui/PanGesture.h"
 #include "ui/TimeGrid.h"
 
 namespace syntra
@@ -101,6 +102,9 @@ public:
 
     void mouseDown (const juce::MouseEvent& event) override
     {
+        if (event.mods.isMiddleButtonDown())
+            return;
+
         juce::NullCheckedInvocation::invoke (onPress);
         beginDragAutoRepeat (kDragRepeatMs);
         const std::vector<Pattern> patterns = context.project.getPatterns();
@@ -318,6 +322,8 @@ public:
         juce::NullCheckedInvocation::invoke (onPress);
         drag = Drag::None;
         dragged = {};
+        if (event.mods.isMiddleButtonDown())
+            return;
         if (loopBar.startDrag (event, getRulerArea()))
         {
             drag = Drag::Loop;
@@ -916,8 +922,10 @@ private:
         if (juce::Time::getMillisecondCounter() < followPausedUntil)
             return;
 
+        const juce::Range<juce::int64> loop = context.getPlayingRange (PlayMode::Song);
         if (grid.follow (context.followMode, static_cast<double> (transport.tick), static_cast<float> (getClipArea().getWidth()),
-                         static_cast<double> (getContentEnd())))
+                         static_cast<double> (getContentEnd()),
+                         {static_cast<double> (loop.getStart()), static_cast<double> (loop.getEnd())}))
         {
             updateScrollBars();
             repaint();
@@ -1103,6 +1111,14 @@ private:
     UiContext& context;
     TimeGrid grid;
     LoopBar loopBar{context, PlayMode::Song, grid};
+    PanGesture pan{*this, [this] (juce::Point<float> delta)
+                   {
+                       pauseFollowing();
+                       grid.scrollTick = juce::jmax (0.0, grid.scrollTick - static_cast<double> (delta.x) / grid.pixelsPerTick);
+                       scrollY -= delta.y;
+                       updateScrollBars();
+                       repaint();
+                   }};
     juce::ScrollBar horizontal;
     juce::ScrollBar vertical;
     Playhead playhead;

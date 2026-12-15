@@ -2,7 +2,6 @@
 
 #include "ui/Controls.h"
 #include "ui/Icons.h"
-#include "ui/Metronome.h"
 
 namespace syntra
 {
@@ -17,6 +16,9 @@ public:
     std::function<void (PanelId)> onTogglePanel;
 
     void setPanelState (PanelId id, bool open);
+    void setSpacePauses (bool spacePauses);
+    void stepPattern (int direction);
+    void togglePlayMode();
 
     void paint (juce::Graphics& g) override;
     void resized() override;
@@ -24,7 +26,6 @@ public:
 private:
     void modelChanged() override;
     void timerCallback() override;
-    void stepPattern (int direction);
 
     std::unique_ptr<ModeSwitch> modeSwitch;
     IconButton playButton;
@@ -48,7 +49,5 @@ private:
     juce::Rectangle<int> cpuArea;
     juce::String positionText;
     int cpuPercent = 0;
-    bool recordArmed = false;
-    Metronome metronome;
 };
 } // namespace syntra

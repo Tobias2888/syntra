@@ -8,6 +8,15 @@ namespace
     constexpr const char* kFollowModeKey = "followMode";
     constexpr const char* kPlaysSelectedPanelKey = "playsSelectedPanel";
     constexpr const char* kScaleKey = "interfaceScale";
+    constexpr const char* kSpacePausesKey = "spacePauses";
+    constexpr const char* kProjectFolderKey = "projectFolder";
+    constexpr const char* kRecordMetronomeKey = "recordMetronome";
+    constexpr const char* kRecordOthersKey = "recordPlaysOthers";
+    constexpr const char* kRecordStartsKey = "recordStartsPlaying";
+    constexpr const char* kRecordReplacesKey = "recordReplaces";
+    constexpr const char* kRecordCountInKey = "recordCountIn";
+    constexpr const char* kRecordQuantizeKey = "recordQuantize";
+    constexpr int kMaximumCountIn = 2;
     constexpr int kSmallestScale = 80;
     constexpr int kLargestScale = 200;
 } // namespace
@@ -21,7 +30,26 @@ Preferences Preferences::load (const juce::PropertiesFile& file)
     result.followMode = static_cast<FollowMode> (juce::jlimit (0, static_cast<int> (FollowMode::Start), followMode));
     result.playsSelectedPanel = file.getBoolValue (kPlaysSelectedPanelKey, result.playsSelectedPanel);
     result.scalePercent = juce::jlimit (kSmallestScale, kLargestScale, file.getIntValue (kScaleKey, result.scalePercent));
+    result.spacePauses = file.getBoolValue (kSpacePausesKey, result.spacePauses);
+    const juce::String folder = file.getValue (kProjectFolderKey);
+    if (juce::File::isAbsolutePath (folder))
+    {
+        result.projectFolder = juce::File (folder);
+    }
+
+    RecordingOptions& recording = result.recording;
+    recording.metronome = file.getBoolValue (kRecordMetronomeKey, recording.metronome);
+    recording.playsOtherChannels = file.getBoolValue (kRecordOthersKey, recording.playsOtherChannels);
+    recording.startsPlaying = file.getBoolValue (kRecordStartsKey, recording.startsPlaying);
+    recording.replacesNotes = file.getBoolValue (kRecordReplacesKey, recording.replacesNotes);
+    recording.countInBars = juce::jlimit (0, kMaximumCountIn, file.getIntValue (kRecordCountInKey, recording.countInBars));
+    recording.quantizeTicks = juce::jlimit (0, static_cast<int> (kPpq), file.getIntValue (kRecordQuantizeKey, recording.quantizeTicks));
     return result;
+}
+
+juce::File Preferences::getDefaultProjectFolder()
+{
+    return juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("SYNTRA");
 }
 
 void Preferences::store (juce::PropertiesFile& file) const
@@ -30,6 +58,14 @@ void Preferences::store (juce::PropertiesFile& file) const
     file.setValue (kFollowModeKey, static_cast<int> (followMode));
     file.setValue (kPlaysSelectedPanelKey, playsSelectedPanel);
     file.setValue (kScaleKey, scalePercent);
+    file.setValue (kSpacePausesKey, spacePauses);
+    file.setValue (kProjectFolderKey, projectFolder == getDefaultProjectFolder() ? juce::String() : projectFolder.getFullPathName());
+    file.setValue (kRecordMetronomeKey, recording.metronome);
+    file.setValue (kRecordOthersKey, recording.playsOtherChannels);
+    file.setValue (kRecordStartsKey, recording.startsPlaying);
+    file.setValue (kRecordReplacesKey, recording.replacesNotes);
+    file.setValue (kRecordCountInKey, recording.countInBars);
+    file.setValue (kRecordQuantizeKey, recording.quantizeTicks);
 }
 
 Language Preferences::getLanguage() const

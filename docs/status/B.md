@@ -12,6 +12,7 @@
 - `b/instruments-and-editing`: multi-selection, arrow keys in every panel, reordering channels and patterns, undocked panels as real windows.
 - Same branch: `Synth` instrument (`builtin:synth`) with presets; `InstrumentPanel` (F8) with hand-made sections for synth and sampler and a generic fallback for other built-ins; parameter edits are undoable through `changeProcessorState`. Sampler and synth follow per-note pan and pitch bend on MIDI channels 2 to 16 (issue #9). Channel 1 bends by 2 semitones, for keyboards.
 - Same branch: settings window (General, Audio, Graphics), metronome that also ticks while stopped, loop sections in the playlist and piano roll, copy/paste/Ctrl+B in the rack, piano roll and playlist, selected panel decides the play mode, MIDI keyboards play the selected channel and light up the on-screen keys.
+- `b/recording-and-slides`: recording options (count-in, metronome, other channels, timing correction, replace), pause, configurable space bar, shortcuts for all transport buttons, scale highlighting, slide notes, panning with the middle mouse button, views stay on the loop, single-step selection in the rack, project folder setting (default `Music/SYNTRA`).
 
 ## Next
 - M1: MCP UI tools on top of the `UiBridge` (already implemented by `MainComponent`).

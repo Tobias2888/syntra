@@ -87,7 +87,8 @@ private:
 
     void valueTreePropertyChanged (juce::ValueTree& tree, const juce::Identifier& property) override
     {
-        if (property == ids::currentPattern || property == ids::selectedChannel)
+        if (property == ids::currentPattern || property == ids::selectedChannel || property == ids::recordQuantize ||
+            property == ids::recordMode)
             return;
 
         if (property == ids::processorState)
@@ -200,11 +201,11 @@ public:
         updateTitle();
     }
 
-    juce::File getExportFolder() const override { return getDocumentsFolder().getChildFile ("Exports"); }
+    juce::File getExportFolder() const override { return preferences.projectFolder.getChildFile ("Exports"); }
 
     juce::Array<juce::File> getAllowedFolders() const override
     {
-        return {getDocumentsFolder(), juce::File::getSpecialLocation (juce::File::userMusicDirectory)};
+        return {preferences.projectFolder, juce::File::getSpecialLocation (juce::File::userMusicDirectory)};
     }
 
     juce::String replaceProject (std::unique_ptr<Project> newProject, const juce::File& file) override
@@ -295,11 +296,6 @@ private:
         mainWindow->clearContentComponent();
         createContent();
         static_cast<MainComponent*> (mainWindow->getContentComponent())->showSettings();
-    }
-
-    static juce::File getDocumentsFolder()
-    {
-        return juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("SYNTRA");
     }
 
     MainComponent::FileActions createFileActions()
@@ -441,7 +437,7 @@ private:
         if (projectFile != juce::File())
             return projectFile.getParentDirectory();
 
-        const juce::File folder = getDocumentsFolder();
+        const juce::File folder = preferences.projectFolder;
         return folder.createDirectory().wasOk() ? folder : folder.getParentDirectory();
     }
 

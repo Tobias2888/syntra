@@ -2,6 +2,8 @@
 
 #include "engine/EngineFacade.h"
 #include "model/Model.h"
+#include "ui/Recording.h"
+#include "ui/Scale.h"
 #include "ui/TimeGrid.h"
 
 #include <juce_audio_devices/juce_audio_devices.h>
@@ -70,11 +72,15 @@ public:
     void removeNoteListener (NoteListener* listener) { noteListeners.remove (listener); }
 
     void togglePlay();
+    void togglePause();
     void stop();
+    void rewind();
+    void toggleRecording();
     void setPlayMode (PlayMode mode);
     void panelSelected (PanelId id);
 
     juce::Range<juce::int64> getLoop (PlayMode mode) const;
+    juce::Range<juce::int64> getPlayingRange (PlayMode mode) const;
     void setLoop (PlayMode mode, juce::Range<juce::int64> loop);
     void moveToLoopStart (PlayMode mode);
 
@@ -91,6 +97,10 @@ public:
     juce::ValueTree clipBlock;
     FollowMode followMode = FollowMode::Centre;
     bool playsSelectedPanel = true;
+    Recording recording;
+
+    Scale getScale() const { return Scale::load (project.getUiState()); }
+    void setScale (const Scale& scale) { scale.store (project.getUiState()); }
 
 private:
     static constexpr int kMaxMeters = 128;
@@ -105,6 +115,7 @@ private:
     void toggleSolo (const juce::String& group, const std::vector<MuteItem>& items, const juce::String& target);
 
     void markNote (const juce::String& channelId, int key, bool isDown);
+    void start();
     void applySelectedMode();
     void changePlayMode (PlayMode mode);
     PlayMode getPlayMode() const;

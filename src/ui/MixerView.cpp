@@ -215,7 +215,7 @@ public:
     void mouseDown (const juce::MouseEvent& event) override
     {
         const int index = getSlotAt (event.getPosition());
-        if (index < 0)
+        if (index < 0 || event.mods.isMiddleButtonDown())
             return;
 
         Slot slot = getInsert().getSlot (index);
@@ -336,6 +336,8 @@ MixerView::MixerView (UiContext& c) : ModelView (c), slots (std::make_unique<Slo
     viewport.setWantsKeyboardFocus (false);
     addAndMakeVisible (viewport);
     addAndMakeVisible (*slots);
+    pan = std::make_unique<PanGesture> (viewport, [this] (juce::Point<float> delta)
+                                        { viewport.setViewPosition (viewport.getViewPositionX() - juce::roundToInt (delta.x), 0); });
     modelChanged();
 }
 

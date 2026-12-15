@@ -207,9 +207,43 @@ bool MainComponent::handleArrow (const juce::KeyPress& key)
 bool MainComponent::handleShortcut (const juce::KeyPress& key)
 {
     const juce::ModifierKeys mods = key.getModifiers();
-    if (key == juce::KeyPress::spaceKey)
+    if (key.isKeyCode (juce::KeyPress::spaceKey) && !mods.isShiftDown() && !mods.isAltDown())
     {
-        context.togglePlay();
+        if (preferences.spacePauses != mods.isCommandDown())
+        {
+            context.togglePause();
+        }
+        else
+        {
+            context.togglePlay();
+        }
+        return true;
+    }
+    if (mods.isCommandDown() && isLetter (key, 'R'))
+    {
+        context.toggleRecording();
+        return true;
+    }
+    if (mods.isCommandDown() && isLetter (key, 'M'))
+    {
+        context.recording.toggleMetronome();
+        return true;
+    }
+    if (mods.isCommandDown() && isLetter (key, 'L'))
+    {
+        toolbar.togglePlayMode();
+        return true;
+    }
+    if (mods.isAltDown() && isLetter (key, 'S'))
+    {
+        static_cast<PianoRoll*> (workspace.getContent (PanelId::PianoRoll))->toggleSlideMode();
+        return true;
+    }
+    const bool isPlus = key.isKeyCode (juce::KeyPress::numberPadAdd) || key.getTextCharacter() == '+';
+    const bool isMinus = key.isKeyCode (juce::KeyPress::numberPadSubtract) || key.getTextCharacter() == '-';
+    if ((isPlus || isMinus) && !mods.isCommandDown() && !mods.isAltDown())
+    {
+        toolbar.stepPattern (isPlus ? 1 : -1);
         return true;
     }
     if (key == juce::KeyPress::escapeKey && workspace.exitFullscreen())
@@ -412,6 +446,8 @@ void MainComponent::setPreferences (const Preferences& newPreferences)
 {
     preferences = newPreferences;
     context.followMode = preferences.followMode;
+    context.recording.setOptions (preferences.recording);
+    toolbar.setSpacePauses (preferences.spacePauses);
     if (std::exchange (context.playsSelectedPanel, preferences.playsSelectedPanel) != preferences.playsSelectedPanel)
     {
         context.panelSelected (workspace.getActivePanel());

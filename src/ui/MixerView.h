@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ui/Controls.h"
+#include "ui/PanGesture.h"
 
 namespace syntra
 {
@@ -28,5 +29,6 @@ private:
     std::unique_ptr<MixerStrip> master;
     std::vector<std::unique_ptr<MixerStrip>> strips;
     std::unique_ptr<SlotRack> slots;
+    std::unique_ptr<PanGesture> pan;
 };
 } // namespace syntra
