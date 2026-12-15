@@ -789,6 +789,7 @@ ChannelRack::ChannelRack (UiContext& c)
 {
     addButton.setWantsKeyboardFocus (false);
     addButton.onClick = [this] { showAddMenu(); };
+    addChildComponent (patternName);
     swingKnob.textFromValueFunction = [] (double value) { return juce::String (juce::roundToInt (value * 100.0)) + "%"; };
     swingKnob.setHint (TRANS ("Plays every second step a little late, so the beat feels looser and starts to bounce. At 0% everything is "
                               "exactly on time. Applies to the whole song."));
@@ -835,13 +836,12 @@ void ChannelRack::paint (juce::Graphics& g)
 {
     g.fillAll (findColour (themePanel));
     const Pattern pattern = context.getSelectedPattern();
-    juce::Rectangle<int> header = getLocalBounds().removeFromTop (kHeaderHeight).reduced (10, 0);
+    const juce::Rectangle<int> header = getLocalBounds().removeFromTop (kHeaderHeight).reduced (10, 0);
     g.setColour (pattern.isValid() ? pattern.getColourValue() : findColour (themeOutline));
-    g.fillRoundedRectangle (header.removeFromLeft (4).withSizeKeepingCentre (4, 16).toFloat(), 2.0f);
-    header.removeFromLeft (8);
+    g.fillRoundedRectangle (header.withWidth (4).withSizeKeepingCentre (4, 16).toFloat(), 2.0f);
     g.setColour (findColour (themeText));
     g.setFont (juce::FontOptions (14.0f, juce::Font::bold));
-    g.drawText (pattern.getName(), header.removeFromLeft (150), juce::Justification::centredLeft);
+    g.drawText (pattern.getName(), getPatternNameArea(), juce::Justification::centredLeft);
 
     g.setColour (findColour (themeTextDim));
     g.setFont (juce::FontOptions (12.0f));
@@ -852,6 +852,24 @@ void ChannelRack::paint (juce::Graphics& g)
     {
         drawEmptyHint (g, viewport.getBounds(), TRANS ("Drag a sound or instrument here from the browser"), findColour (themeTextDim));
     }
+}
+
+juce::Rectangle<int> ChannelRack::getPatternNameArea() const { return {22, 0, 150, kHeaderHeight}; }
+
+void ChannelRack::mouseMove (const juce::MouseEvent& event)
+{
+    const bool overName = getPatternNameArea().contains (event.getPosition()) && context.getSelectedPattern().isValid();
+    setMouseCursor (overName ? juce::MouseCursor::IBeamCursor : juce::MouseCursor::NormalCursor);
+}
+
+void ChannelRack::mouseDoubleClick (const juce::MouseEvent& event)
+{
+    const Pattern pattern = context.getSelectedPattern();
+    if (event.eventComponent != this || !pattern.isValid() || !getPatternNameArea().contains (event.getPosition()))
+        return;
+
+    patternName.open (getPatternNameArea().withSizeKeepingCentre (150, 22), pattern.getName(), [this, pattern] (const juce::String& name)
+                      { Pattern (pattern).setName (name, context.beginEdit (TRANS ("Rename pattern"))); });
 }
 
 void ChannelRack::renameSelectedChannel()

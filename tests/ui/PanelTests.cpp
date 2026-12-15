@@ -1926,3 +1926,28 @@ TEST_CASE ("The tempo of a loop is guessed from its length and name", "[ui][play
     CHECK (named.front().bpm == 90.0);
     CHECK (guessTempos (0.0, "Loop 90bpm").empty());
 }
+
+TEST_CASE ("Double clicking the pattern name in the rack renames the pattern", "[ui][rack]")
+{
+    UiFixture ui;
+    ChannelRack rack (ui.context);
+    rack.setSize (670, 340);
+    Pattern pattern = ui.context.getSelectedPattern();
+    const juce::Point<float> position (40.0f, 15.0f);
+    rack.mouseDoubleClick (makeEvent (rack, position, position, kLeft));
+    NameEditor* editor = nullptr;
+    for (juce::Component* child : rack.getChildren())
+    {
+        NameEditor* candidate = dynamic_cast<NameEditor*> (child);
+        editor = candidate != nullptr ? candidate : editor;
+    }
+    REQUIRE (editor != nullptr);
+    CHECK (editor->isVisible());
+    CHECK (editor->getText() == pattern.getName());
+    editor->setText ("Verse", juce::dontSendNotification);
+    editor->onReturnKey();
+    CHECK (pattern.getName() == "Verse");
+    CHECK_FALSE (editor->isVisible());
+    CHECK (ui.project->getUndoManager().undo());
+    CHECK (pattern.getName() != "Verse");
+}

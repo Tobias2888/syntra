@@ -1803,10 +1803,6 @@ bool PlaylistView::stepPattern (int offset, bool move)
 void PlaylistView::paint (juce::Graphics& g)
 {
     g.fillAll (findColour (themePanel));
-    g.setColour (findColour (themeText));
-    g.setFont (juce::FontOptions (14.0f, juce::Font::bold));
-    g.drawText (context.project.getName(), kPickerWidth + 12, 0, juce::jmax (0, stretchButton.getX() - kPickerWidth - 24), kToolbarHeight,
-                juce::Justification::centredLeft);
     g.setColour (findColour (themeTextDim));
     g.setFont (juce::FontOptions (12.0f));
     g.drawText (TRANS ("Snap"), snapBox.getX() - 52, 0, 46, kToolbarHeight, juce::Justification::centredRight);

@@ -33,6 +33,8 @@ public:
     void paint (juce::Graphics& g) override;
     void paintOverChildren (juce::Graphics& g) override;
     void resized() override;
+    void mouseMove (const juce::MouseEvent& event) override;
+    void mouseDoubleClick (const juce::MouseEvent& event) override;
     void mouseWheelMove (const juce::MouseEvent& event, const juce::MouseWheelDetails& wheel) override;
 
     bool isInterestedInDragSource (const SourceDetails& details) override;
@@ -85,6 +87,7 @@ private:
         bool free;
     };
 
+    juce::Rectangle<int> getPatternNameArea() const;
     void modelChanged() override;
     void valuesChanged() override;
     bool showsValue (const juce::ValueTree& tree, const juce::Identifier& property) const override;
@@ -127,6 +130,7 @@ private:
     std::vector<std::unique_ptr<ChannelRow>> rows;
     juce::TextButton addButton;
     Knob swingKnob;
+    NameEditor patternName;
     juce::ScrollBar stepScrollBar;
     std::unique_ptr<LengthHandle> lengthHandle;
     std::unique_ptr<DeletionEffect> deletions;
