@@ -392,6 +392,41 @@ Automation Project::addAutomation (const juce::String& target, const juce::Strin
     return Automation (t);
 }
 
+std::vector<ControllerMapping> Project::getControllerMappings() const
+{
+    return childrenOfType<ControllerMapping> (getChildConst (ids::CONTROLLER_MAPPINGS), ids::MAPPING);
+}
+
+ControllerMapping Project::addControllerMapping (const juce::String& deviceName, int midiChannel, int cc, const juce::String& target,
+                                                 juce::UndoManager* um)
+{
+    auto parent = getChild (ids::CONTROLLER_MAPPINGS);
+    for (int i = parent.getNumChildren(); --i >= 0;)
+    {
+        ControllerMapping m (parent.getChild (i));
+        if (m.getDeviceName() == deviceName && m.getMidiChannel() == midiChannel && m.getCc() == cc)
+            parent.removeChild (i, um);
+    }
+    juce::ValueTree t (ids::MAPPING);
+    t.setProperty (ids::id, createId(), nullptr);
+    t.setProperty (ids::deviceName, deviceName, nullptr);
+    t.setProperty (ids::midiChannel, juce::jlimit (0, 16, midiChannel), nullptr);
+    t.setProperty (ids::cc, juce::jlimit (0, 127, cc), nullptr);
+    t.setProperty (ids::target, target, nullptr);
+    t.setProperty (ids::min, 0.0f, nullptr);
+    t.setProperty (ids::max, 1.0f, nullptr);
+    parent.appendChild (t, um);
+    return ControllerMapping (t);
+}
+
+void Project::removeControllerMapping (const juce::String& id, juce::UndoManager* um)
+{
+    auto parent = getChild (ids::CONTROLLER_MAPPINGS);
+    auto child = findChildById (parent, ids::MAPPING, id);
+    if (child.isValid())
+        parent.removeChild (child, um);
+}
+
 std::vector<MixerInsert> Project::getInserts() const { return childrenOfType<MixerInsert> (getChildConst (ids::MIXER), ids::INSERT); }
 
 MixerInsert Project::getInsert (int index) const

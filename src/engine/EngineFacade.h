@@ -70,6 +70,8 @@ public:
     // ---- devices and plugins
     virtual juce::AudioDeviceManager& getDeviceManager() = 0;
     virtual PluginManager& getPluginManager() = 0;
+    /** The next MIDI controller (CC) that arrives is mapped to `target` (§5.1 target grammar): a MAPPING is added to
+        CONTROLLER_MAPPINGS (one undo step), which is how the UI learns that it worked. An empty target cancels. */
     virtual void startMidiLearn (const juce::String& target) = 0;
 };
 

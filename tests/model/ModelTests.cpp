@@ -170,3 +170,40 @@ TEST_CASE ("Fades of clips are stored and never negative", "[model]")
     CHECK (clip.getFadeIn() == 240);
     CHECK (clip.getFadeOut() == 0);
 }
+
+TEST_CASE ("Controller mappings replace duplicates, round-trip and undo", "[model]")
+{
+    auto p = Project::createDefault();
+    auto& um = p->getUndoManager();
+    um.beginNewTransaction();
+    auto m = p->addControllerMapping ("Keys", 1, 74, "insert:1/slot:0/param:cutoff", &um);
+    m.setRange (0.2f, 0.9f, &um);
+    p->addControllerMapping ("", 0, 7, "master/volume", &um);
+    REQUIRE (p->getControllerMappings().size() == 2);
+
+    // same device, channel and controller: the new mapping replaces the old one
+    um.beginNewTransaction();
+    p->addControllerMapping ("Keys", 1, 74, "channel:x/pan", &um);
+    auto list = p->getControllerMappings();
+    REQUIRE (list.size() == 2);
+    CHECK (list.back().getTarget() == "channel:x/pan");
+    CHECK (list.back().getMin() == 0.0f);
+    um.undo();
+    list = p->getControllerMappings();
+    REQUIRE (list.size() == 2);
+    CHECK (list.front().getTarget() == "insert:1/slot:0/param:cutoff");
+
+    juce::String error;
+    auto loaded = Project::fromXmlString (p->toXmlString(), error);
+    REQUIRE (loaded != nullptr);
+    auto again = loaded->getControllerMappings();
+    REQUIRE (again.size() == 2);
+    CHECK (again[0].getDeviceName() == "Keys");
+    CHECK (again[0].getMidiChannel() == 1);
+    CHECK (again[0].getCc() == 74);
+    CHECK (again[0].getMin() == 0.2f);
+    CHECK (again[0].getMax() == 0.9f);
+
+    loaded->removeControllerMapping (again[1].getId(), nullptr);
+    CHECK (loaded->getControllerMappings().size() == 1);
+}

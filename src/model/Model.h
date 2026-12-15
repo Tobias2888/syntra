@@ -242,6 +242,27 @@ public:
     void removePoint (const AutomationPoint&, juce::UndoManager* um);
 };
 
+/** A MIDI controller (CC) mapped to a target (§5.1 target grammar), created by MIDI learn or by hand.
+    The controller's 0..127 range is mapped to min..max of the target's normalized 0..1 range. */
+class ControllerMapping : public TreeWrapper
+{
+public:
+    using TreeWrapper::TreeWrapper;
+    juce::String getId() const { return getString (ids::id); }
+    juce::String getDeviceName() const { return getString (ids::deviceName); } // empty = any device
+    int getMidiChannel() const { return getInt (ids::midiChannel); }           // 1..16, 0 = any channel
+    int getCc() const { return getInt (ids::cc); }                             // 0..127
+    juce::String getTarget() const { return getString (ids::target); }
+    float getMin() const { return getFloat (ids::min, 0.0f); }
+    float getMax() const { return getFloat (ids::max, 1.0f); }
+    void setTarget (const juce::String& v, juce::UndoManager* um) { set (ids::target, v, um); }
+    void setRange (float min, float max, juce::UndoManager* um)
+    {
+        set (ids::min, juce::jlimit (0.0f, 1.0f, min), um);
+        set (ids::max, juce::jlimit (0.0f, 1.0f, max), um);
+    }
+};
+
 class Route : public TreeWrapper
 {
 public:
@@ -374,6 +395,13 @@ public:
     std::vector<Automation> getAutomations() const;
     Automation findAutomation (const juce::String& id) const;
     Automation addAutomation (const juce::String& target, const juce::String& name, juce::UndoManager*);
+
+    // ---- MIDI controller mappings
+    std::vector<ControllerMapping> getControllerMappings() const;
+    /** Replaces an existing mapping of the same device, channel and controller. */
+    ControllerMapping addControllerMapping (const juce::String& deviceName, int midiChannel, int cc, const juce::String& target,
+                                            juce::UndoManager*);
+    void removeControllerMapping (const juce::String& id, juce::UndoManager*);
 
     // ---- mixer
     std::vector<MixerInsert> getInserts() const;
