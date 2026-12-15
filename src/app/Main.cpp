@@ -65,6 +65,8 @@ public:
             const juce::Rectangle<int> area = display->userBounds.toNearestInt();
             setBounds (frame ? frame->subtractedFrom (area) : area);
         }
+#elif JUCE_LINUX
+        maximiseWhenPlaced (kPlacementChecks);
 #else
         setFullScreen (true);
 #endif
@@ -88,6 +90,28 @@ public:
     }
 
 private:
+    void maximiseWhenPlaced (int checksLeft)
+    {
+        const juce::Component::SafePointer<MainWindow> self (this);
+        juce::Timer::callAfterDelay (kPlacementCheckMs,
+                                     [self, checksLeft]
+                                     {
+                                         if (self == nullptr || self->getPeer() == nullptr)
+                                             return;
+
+                                         if (checksLeft > 0 && !self->getPeer()->getFrameSizeIfPresent())
+                                         {
+                                             self->maximiseWhenPlaced (checksLeft - 1);
+                                             return;
+                                         }
+
+                                         self->setFullScreen (true);
+                                     });
+    }
+
+    static constexpr int kPlacementCheckMs = 100;
+    static constexpr int kPlacementChecks = 20;
+
     juce::Component::SafePointer<juce::Component> focusTarget;
 };
 
