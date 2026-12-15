@@ -45,6 +45,7 @@ add_library(syntra-ui STATIC
     ui/ChannelRack.cpp
     ui/Controls.cpp
     ui/Cursors.cpp
+    ui/DeletionEffect.cpp
     ui/DemoProject.cpp
     ui/DockLayout.cpp
     ui/HorizontalScroll.cpp

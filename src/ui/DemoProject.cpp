@@ -40,9 +40,17 @@ namespace
     }
 } // namespace
 
-std::unique_ptr<Project> createDemoProject (const juce::File& drumKit)
+std::unique_ptr<Project> createEmptyProject()
 {
     std::unique_ptr<Project> project = Project::createDefault();
+    project->getPatterns().front().setLengthTicks (kBar, nullptr);
+    project->getUndoManager().clearUndoHistory();
+    return project;
+}
+
+std::unique_ptr<Project> createDemoProject (const juce::File& drumKit)
+{
+    std::unique_ptr<Project> project = createEmptyProject();
     project->setName ("Demo", nullptr);
     project->setBpm (124.0, nullptr);
 
@@ -69,10 +77,10 @@ std::unique_ptr<Project> createDemoProject (const juce::File& drumKit)
     Pattern drums = project->getPatterns().front();
     drums.setName ("Drums", nullptr);
     drums.setColour (juce::Colour (0xff5fa8d3), nullptr);
-    addSteps (drums, channels[0], "x---x---x---x---", 4);
-    addSteps (drums, channels[1], "----x-------x---", 4);
-    addSteps (drums, channels[2], "x-o-x-o-x-o-x-oo", 4);
-    addSteps (drums, channels[3], "--x---x---x---x-", 4);
+    addSteps (drums, channels[0], "x---x---x---x---", 1);
+    addSteps (drums, channels[1], "----x-------x---", 1);
+    addSteps (drums, channels[2], "x-o-x-o-x-o-x-oo", 1);
+    addSteps (drums, channels[3], "--x---x---x---x-", 1);
 
     Pattern bass = addPattern (*project, "Bass", 0xffb388eb);
     NoteList bassNotes = bass.getNoteList (channels[4].getId(), true, nullptr);
@@ -107,7 +115,10 @@ std::unique_ptr<Project> createDemoProject (const juce::File& drumKit)
         const juce::int64 start = section * kBar * 4;
         if (section >= 1 && section != 5)
         {
-            project->addClip ("pattern", drums.getId(), 0, start, drums.getLengthTicks(), nullptr);
+            for (int bar = 0; bar < 4; ++bar)
+            {
+                project->addClip ("pattern", drums.getId(), 0, start + bar * kBar, kBar, nullptr);
+            }
         }
         if (section >= 2)
         {

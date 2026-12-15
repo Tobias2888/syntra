@@ -22,10 +22,13 @@ public:
     std::function<void()> onPress;
     std::function<void()> onFloatingMoved;
     std::function<void (PanelId)> onToggleFloating;
+    std::function<void (PanelId)> onToggleFullscreen;
+    std::function<void (juce::Component&)> onMenu;
     std::function<void (PanelId)> onSelectTab;
     std::function<void (PanelId, juce::Point<int>, bool)> onDockDrag;
 
     void setFloating (bool shouldFloat);
+    void setFullscreen (bool shouldFill);
     void setTabs (std::vector<Tab> newTabs);
 
     void paint (juce::Graphics& g) override;
@@ -44,6 +47,7 @@ private:
     PanelId id;
     juce::Path icon;
     juce::Component& content;
+    IconButton menuButton;
     IconButton closeButton;
     juce::ComponentDragger dragger;
     juce::ComponentBoundsConstrainer constrainer;
@@ -51,6 +55,7 @@ private:
     std::vector<Tab> tabs;
     PanelId pressedTab;
     bool floating = false;
+    bool fullscreen = false;
     bool draggingTitle = false;
 };
 
@@ -66,9 +71,14 @@ public:
     void showPanel (PanelId id);
     void togglePanel (PanelId id);
     void toggleFloating (PanelId id);
+    void toggleFullscreen (PanelId id);
+    void toggleAlwaysOnTop (PanelId id);
+    bool exitFullscreen();
     void dockPanel (PanelId id, PanelId target, DockZone zone);
     bool isPanelOpen (PanelId id) const;
     bool isPanelFloating (PanelId id) const;
+    bool isPanelFullscreen (PanelId id) const { return fullscreenPanel == id; }
+    bool isPanelAlwaysOnTop (PanelId id) const;
     juce::Component* getContent (PanelId id) const;
     PanelId getActivePanel() const { return activePanel; }
 
@@ -90,6 +100,7 @@ private:
         juce::Rectangle<float> floatingBounds;
         bool open = true;
         bool floating = false;
+        bool alwaysOnTop = false;
     };
 
     struct DropTarget
@@ -103,6 +114,8 @@ private:
     bool isDocked (PanelId id) const;
     void arrange();
     void layoutChanged();
+    void closePanel (PanelId id);
+    void showMenu (PanelId id, juce::Component& button);
     void dragPanel (PanelId id, juce::Point<int> position, bool released);
     std::optional<DropTarget> findDropTarget (PanelId dragged, juce::Point<int> position) const;
     void storeFloatingBounds (Panel& panel);
@@ -111,6 +124,7 @@ private:
     UiContext& context;
     DockLayout layout;
     PanelId activePanel = PanelId::ChannelRack;
+    std::optional<PanelId> fullscreenPanel;
     DockLayout::Arrangement arrangement;
     std::vector<std::unique_ptr<Panel>> panels;
     std::vector<std::unique_ptr<SplitterBar>> splitterBars;

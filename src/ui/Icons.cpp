@@ -139,6 +139,12 @@ juce::Path createIcon (Icon icon)
         addLine (path, 9.5f, 6.0f, 15.0f, 12.0f);
         path.lineTo (9.5f, 18.0f);
         return stroked (path);
+    case Icon::Menu:
+        for (const float y : {5.0f, 12.0f, 19.0f})
+        {
+            path.addEllipse (10.0f, y - 2.0f, 4.0f, 4.0f);
+        }
+        return path;
     }
 
     return path;

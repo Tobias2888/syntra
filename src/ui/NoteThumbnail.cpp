@@ -31,20 +31,17 @@ void drawPatternNotes (juce::Graphics& g, const Pattern& pattern, juce::Rectangl
     const float range = static_cast<float> (highest - lowest + 1);
     const float rowHeight = juce::jmin (area.getHeight() / range, 6.0f);
     const float top = area.getCentreY() - rowHeight * range * 0.5f;
-    const double patternWidth = static_cast<double> (pattern.getLengthTicks()) * pixelsPerTick;
-    const double firstX = static_cast<double> (area.getX()) - static_cast<double> (offset) * pixelsPerTick;
+    const double start = static_cast<double> (area.getX()) - static_cast<double> (offset) * pixelsPerTick;
+    const float end = static_cast<float> (start + static_cast<double> (pattern.getLengthTicks()) * pixelsPerTick);
+    const juce::Rectangle<float> visible = area.withRight (juce::jmin (area.getRight(), juce::jmax (area.getX(), end)));
     g.setColour (colour);
-    for (double start = firstX; start < static_cast<double> (area.getRight()) && patternWidth > 1.0; start += patternWidth)
+    for (const std::pair<int, Note>& item : notes)
     {
-        for (const std::pair<int, Note>& item : notes)
-        {
-            const float x = static_cast<float> (start + static_cast<double> (item.second.getStart()) * pixelsPerTick);
-            const float width =
-                juce::jmax (1.5f, static_cast<float> (static_cast<double> (item.second.getLength()) * pixelsPerTick) - 0.5f);
-            const float y = top + static_cast<float> (highest - item.first) * rowHeight;
-            const juce::Rectangle<float> shape (x, y, width, juce::jmax (1.2f, rowHeight - 0.8f));
-            g.fillRect (shape.getIntersection (area));
-        }
+        const float x = static_cast<float> (start + static_cast<double> (item.second.getStart()) * pixelsPerTick);
+        const float width = juce::jmax (1.5f, static_cast<float> (static_cast<double> (item.second.getLength()) * pixelsPerTick) - 0.5f);
+        const float y = top + static_cast<float> (highest - item.first) * rowHeight;
+        const juce::Rectangle<float> shape (x, y, width, juce::jmax (1.2f, rowHeight - 0.8f));
+        g.fillRect (shape.getIntersection (visible));
     }
 }
 } // namespace syntra

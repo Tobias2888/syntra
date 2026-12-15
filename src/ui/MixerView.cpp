@@ -2,6 +2,7 @@
 
 #include "engine/ProcessorRegistry.h"
 #include "ui/Assets.h"
+#include "ui/DeletionEffect.h"
 
 namespace syntra
 {
@@ -185,6 +186,7 @@ public:
         const juce::String text =
             target < 0 ? TRANS ("Output: audio device") : TRANS ("Output") + ": " + context.project.getInsert (target).getName();
         g.drawText (text, 8, y, getWidth() - 12, 20, juce::Justification::centredLeft);
+        deletions.paint (g);
     }
 
     void mouseMove (const juce::MouseEvent& event) override { setHovered (getSlotAt (event.getPosition())); }
@@ -312,6 +314,7 @@ private:
                               if (self != nullptr)
                               {
                                   UiContext& target = self->context;
+                                  self->deletions.add ([self, index] { return self->getSlotBounds (index).toFloat(); });
                                   target.project.getInsert (insertIndex).clearSlot (index, target.beginEdit (TRANS ("Remove effect")));
                               }
                           });
@@ -323,6 +326,7 @@ private:
 
     UiContext& context;
     int hovered = -1;
+    DeletionEffect deletions{*this};
 };
 
 MixerView::MixerView (UiContext& c) : ModelView (c), slots (std::make_unique<SlotRack> (c))

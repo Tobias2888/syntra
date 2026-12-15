@@ -18,7 +18,8 @@ enum class Icon
     Plus,
     Close,
     Previous,
-    Next
+    Next,
+    Menu
 };
 
 juce::Path createIcon (Icon icon);

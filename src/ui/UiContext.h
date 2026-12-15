@@ -2,6 +2,7 @@
 
 #include "engine/EngineFacade.h"
 #include "model/Model.h"
+#include "ui/TimeGrid.h"
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
@@ -47,6 +48,7 @@ public:
     EngineFacade& engine;
     std::function<void (PanelId)> showPanel;
     juce::ValueTree noteClipboard;
+    FollowMode followMode = FollowMode::Centre;
 
 private:
     static constexpr int kMaxMeters = 128;

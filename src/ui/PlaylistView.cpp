@@ -2,6 +2,7 @@
 
 #include "ui/Assets.h"
 #include "ui/Cursors.h"
+#include "ui/DeletionEffect.h"
 #include "ui/NoteThumbnail.h"
 #include "ui/TimeGrid.h"
 
@@ -91,6 +92,23 @@ public:
         }
     }
 
+    void mouseDrag (const juce::MouseEvent& event) override
+    {
+        juce::DragAndDropContainer* container = juce::DragAndDropContainer::findParentDragContainerFor (this);
+        const std::vector<Pattern> patterns = context.project.getPatterns();
+        const int index = event.getMouseDownY() / kPickerRowHeight;
+        if (container == nullptr || container->isDragAndDropActive() || !event.mods.isLeftButtonDown() ||
+            !event.mouseWasDraggedSinceMouseDown() || !juce::isPositiveAndBelow (index, static_cast<int> (patterns.size())))
+            return;
+
+        const Pattern& pattern = patterns[static_cast<size_t> (index)];
+        const juce::Rectangle<int> row = juce::Rectangle<int> (0, index * kPickerRowHeight, getWidth(), kPickerRowHeight).reduced (4, 2);
+        const juce::Image image = createComponentSnapshot (row).convertedToFormat (juce::Image::ARGB);
+        const juce::Point<int> offset = row.getPosition() - event.getMouseDownPosition();
+        container->startDragging (Asset{Asset::Kind::Pattern, pattern.getId(), pattern.getName()}.toDescription(), this,
+                                  juce::ScaledImage (image), false, &offset, &event.source);
+    }
+
 private:
     UiContext& context;
     NameEditor nameEditor;
@@ -100,9 +118,17 @@ class PlaylistCanvas final : public juce::Component, public juce::DragAndDropTar
 {
 public:
     explicit PlaylistCanvas (UiContext& c)
-        : context (c), horizontal (false), vertical (true), playhead ([this] { return getPlayheadPosition(); })
+        : context (c)
+        , horizontal (false)
+        , vertical (true)
+        , playhead (
+              [this]
+              {
+                  followPlayhead();
+                  return getPlayheadPosition();
+              })
     {
-        grid.pixelsPerTick = 0.0062;
+        grid.pixelsPerTick = 0.0125;
         grid.snapTicks = kPpq * 4;
         for (juce::ScrollBar* bar : {&horizontal, &vertical})
         {
@@ -150,6 +176,7 @@ public:
             {
                 paintClip (g, clip);
             }
+            deletions.paint (g);
         }
         if (context.project.getClips().empty())
         {
@@ -232,6 +259,7 @@ public:
             const Clip clip = findClipAt (event.position);
             if (clip.isValid())
             {
+                deletions.add ([this, clip] { return getClipBounds (clip); });
                 context.project.removeClip (clip.getId(), context.continueEdit());
             }
             return;
@@ -280,8 +308,8 @@ public:
         {
             const juce::Range<float> range = getTrackRange (track);
             const juce::int64 start = getDropTick (details);
-            dropArea = {static_cast<float> (kTrackHeaderWidth) + grid.tickToX (start), range.getStart(), grid.lengthToWidth (grid.barTicks),
-                        range.getLength()};
+            dropArea = {static_cast<float> (kTrackHeaderWidth) + grid.tickToX (start), range.getStart(),
+                        grid.lengthToWidth (getDropLength (details)), range.getLength()};
             tipText = formatExactPosition (start, grid.barTicks, grid.beatTicks);
             tipPosition = details.localPosition.toFloat();
         }
@@ -316,6 +344,10 @@ public:
 
     void mouseWheelMove (const juce::MouseEvent& event, const juce::MouseWheelDetails& wheel) override
     {
+        if (event.mods.isCommandDown() || event.mods.isShiftDown() || !juce::approximatelyEqual (wheel.deltaX, 0.0f))
+        {
+            pauseFollowing();
+        }
         if (event.mods.isCommandDown())
         {
             grid.zoom (std::exp (wheel.deltaY * 1.2f), event.position.x - static_cast<float> (kTrackHeaderWidth), 0.0005, 0.2);
@@ -407,6 +439,14 @@ private:
         return grid.snapDown (grid.xToTick (static_cast<float> (details.localPosition.x - kTrackHeaderWidth)));
     }
 
+    juce::int64 getDropLength (const SourceDetails& details) const
+    {
+        const std::optional<Asset> asset = Asset::fromDescription (details.description);
+        const bool isPattern = asset.has_value() && asset->kind == Asset::Kind::Pattern;
+        const Pattern pattern = isPattern ? context.project.findPattern (asset->value) : Pattern();
+        return pattern.isValid() ? pattern.getLengthTicks() : grid.barTicks;
+    }
+
     void showTip (juce::Point<float> position, const juce::String& text)
     {
         tipPosition = position;
@@ -452,6 +492,7 @@ private:
             {
                 context.selectPattern (dragged.getRefId());
             }
+            repaint();
             return;
         }
 
@@ -469,15 +510,39 @@ private:
         updateClipTip (event.position);
     }
 
-    void updateScrollBars()
+    void pauseFollowing() { followPausedUntil = juce::Time::getMillisecondCounter() + kFollowPauseMs; }
+
+    void followPlayhead()
     {
-        const juce::Rectangle<int> area = getClipArea();
+        const TransportState transport = context.engine.getTransportState();
+        if (!transport.playing || transport.mode != PlayMode::Song || drag != Drag::None)
+            return;
+        if (juce::Time::getMillisecondCounter() < followPausedUntil)
+            return;
+
+        if (grid.follow (context.followMode, static_cast<double> (transport.tick), static_cast<float> (getClipArea().getWidth()),
+                         static_cast<double> (getContentEnd())))
+        {
+            updateScrollBars();
+            repaint();
+        }
+    }
+
+    juce::int64 getContentEnd() const
+    {
         juce::int64 end = grid.barTicks * 32;
         for (const Clip& clip : context.project.getClips())
         {
             end = juce::jmax (end, clip.getStart() + clip.getLength() + grid.barTicks * 8);
         }
 
+        return end;
+    }
+
+    void updateScrollBars()
+    {
+        const juce::Rectangle<int> area = getClipArea();
+        const juce::int64 end = getContentEnd();
         const double visibleTicks = static_cast<double> (juce::jmax (1, area.getWidth())) / grid.pixelsPerTick;
         horizontal.setRangeLimits (0.0, juce::jmax (static_cast<double> (end), grid.scrollTick + visibleTicks), juce::dontSendNotification);
         horizontal.setCurrentRange (grid.scrollTick, visibleTicks, juce::dontSendNotification);
@@ -497,6 +562,7 @@ private:
     {
         if (bar == &horizontal)
         {
+            pauseFollowing();
             grid.scrollTick = start;
         }
         else
@@ -640,6 +706,8 @@ private:
     juce::String tipText;
     juce::Point<float> tipPosition;
     juce::Rectangle<float> dropArea;
+    juce::uint32 followPausedUntil = 0;
+    DeletionEffect deletions{*this};
 };
 
 PlaylistView::PlaylistView (UiContext& c)
@@ -666,6 +734,7 @@ PlaylistView::PlaylistView (UiContext& c)
         juce::UndoManager* undo = context.beginEdit (TRANS ("Add pattern"));
         Pattern pattern = context.project.addPattern (TRANS ("Pattern") + " " + juce::String (static_cast<int> (count) + 1), undo);
         pattern.setColour (juce::Colour (kPatternColours[count % kPatternColours.size()]), undo);
+        pattern.setLengthTicks (context.getBarTicks(), undo);
         context.selectPattern (pattern.getId());
     };
 

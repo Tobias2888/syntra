@@ -7,6 +7,9 @@
 
 namespace syntra
 {
+constexpr float kFineFactor = 0.1f;
+constexpr juce::uint32 kFollowPauseMs = 1500;
+
 class ParameterSlider : public juce::Slider
 {
 public:
@@ -20,6 +23,7 @@ public:
     void mouseDown (const juce::MouseEvent& event) override;
     void mouseDrag (const juce::MouseEvent& event) override;
     void mouseUp (const juce::MouseEvent& event) override;
+    void modifierKeysChanged (const juce::ModifierKeys&) override {}
 
 private:
     void startedDragging() override;
@@ -29,6 +33,8 @@ private:
     UiContext& context;
     juce::String editName;
     double initialValue;
+    juce::Point<float> lastPosition;
+    juce::Point<float> scaledPosition;
     bool dragging = false;
 };
 
@@ -41,9 +47,11 @@ public:
 class ValueBox final : public ParameterSlider
 {
 public:
-    ValueBox (UiContext& context, const juce::String& editName, juce::Range<double> range, double step, double defaultValue);
+    ValueBox (UiContext& context, const juce::String& editName, juce::Range<double> range, double step, double defaultValue,
+              double pixelsPerStep);
 
     void paint (juce::Graphics& g) override;
+    void mouseDrag (const juce::MouseEvent& event) override;
 };
 
 class LedButton final : public juce::Button
@@ -104,6 +112,7 @@ private:
     std::function<std::optional<float>()> getPosition;
 };
 
+juce::Point<float> getScaledDrag (const juce::MouseEvent& event, juce::Point<float>& lastPosition);
 juce::String formatFader (double value);
 juce::String formatPan (double value);
 juce::String formatPosition (juce::int64 tick, juce::int64 barTicks, juce::int64 beatTicks);

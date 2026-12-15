@@ -12,6 +12,8 @@ namespace
     constexpr int kMinimumHeight = 160;
     constexpr int kEdgeDropSize = 18;
     constexpr int kTabPadding = 14;
+    constexpr int kMenuButtonWidth = 18;
+    constexpr int kTitleTextX = 48;
     constexpr float kSideDropShare = 0.28f;
     const juce::Identifier kWorkspace ("WORKSPACE");
     const juce::Identifier kPanel ("PANEL");
@@ -19,6 +21,7 @@ namespace
     const juce::Identifier kId ("id");
     const juce::Identifier kOpen ("open");
     const juce::Identifier kFloating ("floating");
+    const juce::Identifier kAlwaysOnTop ("alwaysOnTop");
     const juce::Identifier kBounds ("bounds");
 
     juce::Rectangle<int> getZoneArea (juce::Rectangle<int> area, DockZone zone, float share)
@@ -116,17 +119,21 @@ PanelWindow::PanelWindow (PanelId panelId, const juce::String& title, Icon iconT
     , id (panelId)
     , icon (createIcon (iconType))
     , content (c)
+    , menuButton (Icon::Menu, TRANS ("Panel options"))
     , closeButton (Icon::Close, TRANS ("Close panel"))
     , border (this, &constrainer)
     , pressedTab (panelId)
 {
     constrainer.setMinimumSize (kMinimumWidth, kMinimumHeight);
     constrainer.setMinimumOnscreenAmounts (kTitleHeight, 60, kTitleHeight, 60);
+    menuButton.setFramed (false);
+    menuButton.onClick = [this] { juce::NullCheckedInvocation::invoke (onMenu, menuButton); };
     closeButton.setFramed (false);
     closeButton.onClick = [this] { juce::NullCheckedInvocation::invoke (onClose); };
 
     addChildComponent (border);
     addAndMakeVisible (content);
+    addAndMakeVisible (menuButton);
     addAndMakeVisible (closeButton);
     content.addMouseListener (this, true);
     border.addMouseListener (this, false);
@@ -138,6 +145,8 @@ void PanelWindow::setFloating (bool shouldFloat)
     border.setVisible (floating);
     resized();
 }
+
+void PanelWindow::setFullscreen (bool shouldFill) { fullscreen = shouldFill; }
 
 void PanelWindow::setTabs (std::vector<Tab> newTabs)
 {
@@ -154,13 +163,13 @@ void PanelWindow::paint (juce::Graphics& g)
         juce::ColourGradient::vertical (header.brighter (0.06f), 0.0f, header.darker (0.12f), static_cast<float> (kTitleHeight)));
     g.fillRect (title);
 
-    title.removeFromLeft (9);
+    title.removeFromLeft (kMenuButtonWidth + 6);
     const juce::Rectangle<int> iconArea = title.removeFromLeft (16).withSizeKeepingCentre (16, 16);
     g.setColour (findColour (themeAccent));
     g.fillPath (icon, juce::AffineTransform::scale (16.0f / 24.0f)
                           .translated (static_cast<float> (iconArea.getX()), static_cast<float> (iconArea.getY())));
 
-    title.removeFromLeft (7);
+    title.setLeft (kTitleTextX);
     g.setFont (juce::FontOptions (13.0f, juce::Font::bold));
     if (tabs.size() < 2)
     {
@@ -199,6 +208,7 @@ void PanelWindow::resized()
     const int margin = floating ? kBorder - 1 : 0;
     juce::Rectangle<int> area = getLocalBounds().reduced (1);
     closeButton.setBounds (area.removeFromTop (kTitleHeight - 1).removeFromRight (kTitleHeight).reduced (5));
+    menuButton.setBounds (4, 4, kMenuButtonWidth, kTitleHeight - 8);
     content.setBounds (area.withTrimmedLeft (margin).withTrimmedRight (margin).withTrimmedBottom (margin));
 }
 
@@ -210,7 +220,7 @@ bool PanelWindow::isTitleBarEvent (const juce::MouseEvent& event) const
 juce::Rectangle<int> PanelWindow::getTabArea (size_t index) const
 {
     const juce::Font font (juce::FontOptions (13.0f, juce::Font::bold));
-    int x = 32;
+    int x = kTitleTextX;
     for (size_t i = 0; i < index; ++i)
     {
         x += juce::GlyphArrangement::getStringWidthInt (font, tabs[i].title) + kTabPadding * 2;
@@ -250,7 +260,7 @@ void PanelWindow::mouseDown (const juce::MouseEvent& event)
 
 void PanelWindow::mouseDrag (const juce::MouseEvent& event)
 {
-    if (!draggingTitle || !event.mouseWasDraggedSinceMouseDown())
+    if (!draggingTitle || fullscreen || !event.mouseWasDraggedSinceMouseDown())
         return;
     if (floating)
     {
@@ -267,6 +277,13 @@ void PanelWindow::mouseUp (const juce::MouseEvent& event)
     const bool wasDraggingTitle = std::exchange (draggingTitle, false);
     const bool dragged = event.mouseWasDraggedSinceMouseDown();
     setMouseCursor (juce::MouseCursor::NormalCursor);
+    if (isTitleBarEvent (event) && event.mods.isPopupMenu())
+    {
+        juce::NullCheckedInvocation::invoke (onToggleFloating, getTabAt (event.getPosition()));
+        return;
+    }
+    if (fullscreen)
+        return;
     if (floating)
     {
         if (dragged && (wasDraggingTitle || event.eventComponent == &border))
@@ -290,9 +307,9 @@ void PanelWindow::mouseUp (const juce::MouseEvent& event)
 
 void PanelWindow::mouseDoubleClick (const juce::MouseEvent& event)
 {
-    if (isTitleBarEvent (event))
+    if (isTitleBarEvent (event) && !event.mods.isPopupMenu())
     {
-        juce::NullCheckedInvocation::invoke (onToggleFloating, getTabAt (event.getPosition()));
+        juce::NullCheckedInvocation::invoke (onToggleFullscreen, getTabAt (event.getPosition()));
     }
 }
 
@@ -308,11 +325,9 @@ void Workspace::addPanel (PanelId id, const juce::String& title, Icon icon, std:
     panel->title = title;
     panel->content = std::move (content);
     panel->window = std::make_unique<PanelWindow> (id, title, icon, *panel->content);
-    panel->window->onClose = [this, &reference]
-    {
-        reference.open = false;
-        layoutChanged();
-    };
+    panel->window->onClose = [this, id] { closePanel (id); };
+    panel->window->onMenu = [this, id] (juce::Component& button) { showMenu (id, button); };
+    panel->window->onToggleFullscreen = [this] (PanelId tab) { toggleFullscreen (tab); };
     panel->window->onPress = [this, id] { activePanel = id; };
     panel->window->onFloatingMoved = [this, &reference]
     {
@@ -343,6 +358,7 @@ void Workspace::restoreLayout()
             panel->floatingBounds = {bounds[0].getFloatValue(), bounds[1].getFloatValue(), bounds[2].getFloatValue(),
                                      bounds[3].getFloatValue()};
             panel->floating = static_cast<bool> (child[kFloating]) && !panel->floatingBounds.isEmpty();
+            panel->alwaysOnTop = child[kAlwaysOnTop];
         }
     }
 
@@ -356,8 +372,10 @@ void Workspace::resetLayout()
     {
         panel->open = true;
         panel->floating = false;
+        panel->alwaysOnTop = false;
     }
 
+    fullscreenPanel.reset();
     layoutChanged();
 }
 
@@ -369,6 +387,10 @@ void Workspace::showPanel (PanelId id)
 
     panel->open = true;
     activePanel = id;
+    if (!panel->floating && fullscreenPanel != id)
+    {
+        fullscreenPanel.reset();
+    }
     layout.activate (id);
     layoutChanged();
     if (panel->floating)
@@ -382,14 +404,80 @@ void Workspace::togglePanel (PanelId id)
     Panel* panel = findPanel (id);
     if (panel == nullptr)
         return;
-    if (!panel->open || !panel->window->isVisible())
+    const bool covered = fullscreenPanel.has_value() && fullscreenPanel != id && !panel->alwaysOnTop;
+    if (!panel->open || !panel->window->isVisible() || covered)
     {
         showPanel (id);
         return;
     }
 
-    panel->open = false;
+    closePanel (id);
+}
+
+void Workspace::closePanel (PanelId id)
+{
+    findPanel (id)->open = false;
+    if (fullscreenPanel == id)
+    {
+        fullscreenPanel.reset();
+    }
     layoutChanged();
+}
+
+void Workspace::toggleFullscreen (PanelId id)
+{
+    if (findPanel (id) == nullptr)
+        return;
+    if (exitFullscreen())
+        return;
+
+    fullscreenPanel = id;
+    showPanel (id);
+}
+
+bool Workspace::exitFullscreen()
+{
+    if (!fullscreenPanel.has_value())
+        return false;
+
+    fullscreenPanel.reset();
+    layoutChanged();
+    return true;
+}
+
+void Workspace::toggleAlwaysOnTop (PanelId id)
+{
+    Panel* panel = findPanel (id);
+    if (panel == nullptr)
+        return;
+
+    panel->alwaysOnTop = !panel->alwaysOnTop;
+    layoutChanged();
+}
+
+void Workspace::showMenu (PanelId id, juce::Component& button)
+{
+    const bool floating = isPanelFloating (id);
+    const juce::Component::SafePointer<Workspace> self (this);
+    const std::function<std::function<void()> (void (Workspace::*) (PanelId))> call = [self, id] (void (Workspace::*action) (PanelId))
+    {
+        return [self, id, action]
+        {
+            if (self != nullptr)
+            {
+                (self.getComponent()->*action) (id);
+            }
+        };
+    };
+
+    juce::PopupMenu menu;
+    menu.addItem ((floating ? TRANS ("Dock") : TRANS ("Undock")) + "   (" + TRANS ("right click") + ")", call (&Workspace::toggleFloating));
+    menu.addItem (TRANS ("Fullscreen") + "   (" + TRANS ("double click") + ")", true, isPanelFullscreen (id),
+                  call (&Workspace::toggleFullscreen));
+    menu.addItem (TRANS ("Always on top"), floating, isPanelAlwaysOnTop (id), call (&Workspace::toggleAlwaysOnTop));
+    menu.addSeparator();
+    menu.addItem (TRANS ("Close"), call (&Workspace::closePanel));
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (button));
 }
 
 void Workspace::toggleFloating (PanelId id)
@@ -398,6 +486,8 @@ void Workspace::toggleFloating (PanelId id)
     if (panel == nullptr || getWidth() <= 0 || getHeight() <= 0)
         return;
 
+    fullscreenPanel.reset();
+    arrange();
     panel->floating = !panel->floating;
     if (panel->floating && panel->floatingBounds.isEmpty())
     {
@@ -441,6 +531,12 @@ bool Workspace::isPanelFloating (PanelId id) const
     return panel != nullptr && panel->floating;
 }
 
+bool Workspace::isPanelAlwaysOnTop (PanelId id) const
+{
+    const Panel* panel = findPanel (id);
+    return panel != nullptr && panel->alwaysOnTop;
+}
+
 juce::Component* Workspace::getContent (PanelId id) const
 {
     const Panel* panel = findPanel (id);
@@ -479,7 +575,9 @@ void Workspace::arrange()
     for (const std::unique_ptr<Panel>& panel : panels)
     {
         const bool floating = panel->open && panel->floating;
-        panel->window->setFloating (panel->floating);
+        panel->window->setFloating (panel->floating && fullscreenPanel != panel->id);
+        panel->window->setFullscreen (fullscreenPanel == panel->id);
+        panel->window->setAlwaysOnTop (floating && panel->alwaysOnTop && fullscreenPanel != panel->id);
         if (floating)
         {
             const juce::Rectangle<float> bounds (panel->floatingBounds.getX() * width, panel->floatingBounds.getY() * height,
@@ -506,6 +604,14 @@ void Workspace::arrange()
         PanelWindow& window = *findPanel (stack.active)->window;
         window.setTabs (std::move (tabs));
         window.setBounds (stack.area);
+    }
+
+    Panel* filled = fullscreenPanel.has_value() ? findPanel (*fullscreenPanel) : nullptr;
+    if (filled != nullptr)
+    {
+        filled->window->setTabs ({});
+        filled->window->setBounds (getLocalBounds());
+        filled->window->setVisible (true);
     }
 
     while (splitterBars.size() < arrangement.splitters.size())
@@ -541,6 +647,10 @@ void Workspace::layoutChanged()
         {
             panel->window->toBack();
         }
+    }
+    if (fullscreenPanel.has_value())
+    {
+        findPanel (*fullscreenPanel)->window->toFront (false);
     }
 
     store();
@@ -620,6 +730,7 @@ void Workspace::store()
                             {{kId, static_cast<int> (panel->id)},
                              {kOpen, panel->open},
                              {kFloating, panel->floating},
+                             {kAlwaysOnTop, panel->alwaysOnTop},
                              {kBounds, values.joinIntoString (" ")}}},
                            nullptr);
     }

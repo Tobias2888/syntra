@@ -8,6 +8,8 @@ namespace
 {
     constexpr double kMinimumLineGap = 7.0;
     constexpr double kMinimumLabelGap = 34.0;
+    constexpr double kPageTurn = 0.95;
+    constexpr double kFollowEdge = 0.85;
 } // namespace
 
 float TimeGrid::tickToX (juce::int64 tick) const { return static_cast<float> ((static_cast<double> (tick) - scrollTick) * pixelsPerTick); }
@@ -28,6 +30,36 @@ void TimeGrid::zoom (double factor, float anchorX, double minimum, double maximu
     const double anchorTick = static_cast<double> (anchorX) / pixelsPerTick + scrollTick;
     pixelsPerTick = juce::jlimit (minimum, maximum, pixelsPerTick * factor);
     scrollTick = juce::jmax (0.0, anchorTick - static_cast<double> (anchorX) / pixelsPerTick);
+}
+
+bool TimeGrid::follow (FollowMode mode, double tick, float width, double endTick)
+{
+    if (mode == FollowMode::Off || width <= 0.0f)
+        return false;
+
+    const double visible = static_cast<double> (width) / pixelsPerTick;
+    const double offset = tick - scrollTick;
+    double target = scrollTick;
+    if (mode == FollowMode::Centre)
+    {
+        target = tick - visible * 0.5;
+    }
+    if (mode == FollowMode::Page && (offset < 0.0 || offset > visible * kPageTurn))
+    {
+        target = tick - visible * (1.0 - kPageTurn);
+    }
+    if (mode == FollowMode::Edge && (offset < 0.0 || offset > visible * kFollowEdge))
+    {
+        target = tick - visible * (offset < 0.0 ? 1.0 - kFollowEdge : kFollowEdge);
+    }
+
+    target = juce::jlimit (0.0, juce::jmax (0.0, endTick - visible), target);
+    target = std::round (target * pixelsPerTick) / pixelsPerTick;
+    if (std::abs (target - scrollTick) * pixelsPerTick < 0.5)
+        return false;
+
+    scrollTick = target;
+    return true;
 }
 
 void TimeGrid::drawLines (juce::Graphics& g, juce::Rectangle<int> area, const juce::Component& colours) const

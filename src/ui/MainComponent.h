@@ -25,6 +25,9 @@ public:
 
     FileActions fileActions;
 
+    std::function<void (FollowMode)> onFollowModeChanged;
+    void setFollowMode (FollowMode mode) { context.followMode = mode; }
+
     juce::Image screenshot (const juce::String& panel) override;
     void showPanel (const juce::String& panel) override;
     void selectPattern (const juce::String& patternId) override;

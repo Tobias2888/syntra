@@ -1,6 +1,7 @@
 #include "ui/PianoRoll.h"
 
 #include "ui/Cursors.h"
+#include "ui/DeletionEffect.h"
 #include "ui/TimeGrid.h"
 
 namespace syntra
@@ -26,7 +27,15 @@ class PianoRollCanvas final : public juce::Component, private juce::ScrollBar::L
 {
 public:
     explicit PianoRollCanvas (UiContext& c)
-        : context (c), horizontal (false), vertical (true), playhead ([this] { return getPlayheadPosition(); })
+        : context (c)
+        , horizontal (false)
+        , vertical (true)
+        , playhead (
+              [this]
+              {
+                  followPlayhead();
+                  return getPlayheadPosition();
+              })
     {
         grid.pixelsPerTick = 0.044;
         setWantsKeyboardFocus (true);
@@ -130,7 +139,7 @@ public:
         {
             context.beginEdit (TRANS ("Edit velocity"));
             drag = Drag::Velocity;
-            mouseDrag (event);
+            startVelocityEdit (event);
             return;
         }
         if (!getNoteArea().contains (event.getPosition()))
@@ -165,7 +174,7 @@ public:
             seek (event);
             return;
         case Drag::Velocity:
-            editVelocity (event.position);
+            dragVelocity (event);
             return;
         case Drag::Erase:
             eraseAt (event.position);
@@ -198,6 +207,7 @@ public:
     {
         if (event.mods.isCommandDown())
         {
+            pauseFollowing();
             grid.zoom (std::exp (wheel.deltaY * 1.2f), event.position.x - static_cast<float> (kKeyboardWidth), 0.004, 0.6);
         }
         else if (event.mods.isAltDown())
@@ -206,10 +216,15 @@ public:
         }
         else if (event.mods.isShiftDown())
         {
+            pauseFollowing();
             grid.scrollTick = juce::jmax (0.0, grid.scrollTick - static_cast<double> (wheel.deltaY) * 400.0 / grid.pixelsPerTick);
         }
         else
         {
+            if (!juce::approximatelyEqual (wheel.deltaX, 0.0f))
+            {
+                pauseFollowing();
+            }
             grid.scrollTick = juce::jmax (0.0, grid.scrollTick - static_cast<double> (wheel.deltaX) * 400.0 / grid.pixelsPerTick);
             scrollY -= wheel.deltaY * 300.0f;
         }
@@ -440,9 +455,51 @@ private:
         if (note.isValid())
         {
             selection.erase (std::remove (selection.begin(), selection.end(), note), selection.end());
+            showDeletion (note);
             getNoteList().removeNote (note, context.continueEdit());
         }
     }
+
+    void showDeletion (const Note& note)
+    {
+        deletions.add ([this, note] { return getNoteBounds (note); });
+    }
+
+    void startVelocityEdit (const juce::MouseEvent& event)
+    {
+        velocityPosition = event.position;
+        lastDragPosition = event.position;
+        if (!event.mods.isShiftDown())
+        {
+            editVelocity (velocityPosition);
+            return;
+        }
+
+        const juce::Rectangle<float> area = getVelocityArea().toFloat().reduced (0.0f, 4.0f);
+        for (const Note& note : getNotes())
+        {
+            if (isVelocityHandleAt (note, event.position.x))
+            {
+                velocityPosition.y = area.getBottom() - note.getVelocity() * area.getHeight();
+            }
+        }
+    }
+
+    void dragVelocity (const juce::MouseEvent& event)
+    {
+        const juce::Point<float> delta = getScaledDrag (event, lastDragPosition);
+        if (event.mods.isShiftDown())
+        {
+            velocityPosition.y += delta.y;
+        }
+        else
+        {
+            velocityPosition = event.position;
+        }
+        editVelocity (velocityPosition);
+    }
+
+    bool isVelocityHandleAt (const Note& note, float x) const { return std::abs (getNoteBounds (note).getX() + 3.0f - x) < 6.0f; }
 
     void editVelocity (juce::Point<float> position)
     {
@@ -451,10 +508,11 @@ private:
         const bool onlySelection = selection.size() > 1;
         for (Note note : getNotes())
         {
-            const float x = getNoteBounds (note).getX();
-            if (std::abs (x + 3.0f - position.x) < 6.0f && (!onlySelection || isSelected (note)))
+            if (isVelocityHandleAt (note, position.x) && (!onlySelection || isSelected (note)))
             {
                 note.setVelocity (velocity, context.continueEdit());
+                tipText = TRANS ("Velocity") + " " + juce::String (velocity * 100.0f, 1) + "%";
+                tipPosition = position;
             }
         }
     }
@@ -482,6 +540,7 @@ private:
         juce::UndoManager* undo = context.beginEdit (TRANS ("Delete notes"));
         for (const Note& note : selection)
         {
+            showDeletion (note);
             list.removeNote (note, undo);
         }
         selection.clear();
@@ -550,13 +609,36 @@ private:
         centred = true;
     }
 
+    void pauseFollowing() { followPausedUntil = juce::Time::getMillisecondCounter() + kFollowPauseMs; }
+
+    void followPlayhead()
+    {
+        const TransportState transport = context.engine.getTransportState();
+        const Pattern pattern = context.getSelectedPattern();
+        if (!transport.playing || transport.mode != PlayMode::Pattern || !pattern.isValid() || drag != Drag::None)
+            return;
+        if (juce::Time::getMillisecondCounter() < followPausedUntil)
+            return;
+
+        const double tick = static_cast<double> (transport.tick % pattern.getLengthTicks());
+        if (grid.follow (context.followMode, tick, static_cast<float> (getNoteArea().getWidth()), getContentEnd()))
+        {
+            updateScrollBars();
+            repaint();
+        }
+    }
+
+    double getContentEnd() const
+    {
+        const Pattern pattern = context.getSelectedPattern();
+        return static_cast<double> (pattern.isValid() ? pattern.getLengthTicks() : grid.barTicks * 4) * 1.25;
+    }
+
     void updateScrollBars()
     {
         const juce::Rectangle<int> area = getNoteArea();
-        const Pattern pattern = context.getSelectedPattern();
-        const double length = static_cast<double> (pattern.isValid() ? pattern.getLengthTicks() : grid.barTicks * 4);
         const double visibleTicks = static_cast<double> (juce::jmax (1, area.getWidth())) / grid.pixelsPerTick;
-        horizontal.setRangeLimits (0.0, juce::jmax (length * 1.25, grid.scrollTick + visibleTicks), juce::dontSendNotification);
+        horizontal.setRangeLimits (0.0, juce::jmax (getContentEnd(), grid.scrollTick + visibleTicks), juce::dontSendNotification);
         horizontal.setCurrentRange (grid.scrollTick, visibleTicks, juce::dontSendNotification);
 
         const float total = static_cast<float> (kNumKeys) * keyHeight;
@@ -570,6 +652,7 @@ private:
     {
         if (bar == &horizontal)
         {
+            pauseFollowing();
             grid.scrollTick = start;
         }
         else
@@ -639,6 +722,7 @@ private:
         {
             paintNote (g, note, channel.getColourValue());
         }
+        deletions.paint (g);
 
         const int end = area.getX() + juce::roundToInt (grid.tickToX (pattern.getLengthTicks()));
         g.setColour (findColour (themeBackground).withAlpha (0.55f));
@@ -761,6 +845,10 @@ private:
     juce::String tipText;
     juce::Point<float> tipPosition;
     juce::String previewChannel;
+    juce::Point<float> velocityPosition;
+    juce::Point<float> lastDragPosition;
+    juce::uint32 followPausedUntil = 0;
+    DeletionEffect deletions{*this};
 };
 
 PianoRoll::PianoRoll (UiContext& c) : ModelView (c), canvas (std::make_unique<PianoRollCanvas> (c))

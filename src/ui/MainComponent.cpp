@@ -31,8 +31,14 @@ namespace
         menuPianoRoll,
         menuMixer,
         menuResetLayout,
-        menuAudioSettings
+        menuAudioSettings,
+        menuFollowFirst
     };
+
+    constexpr std::array<std::pair<const char*, FollowMode>, 4> kFollowModes{{{"Keep the playhead centred", FollowMode::Centre},
+                                                                              {"Scroll when it gets near the edge", FollowMode::Edge},
+                                                                              {"Turn the page at the edge", FollowMode::Page},
+                                                                              {"Do not follow", FollowMode::Off}}};
 
     constexpr std::array<std::pair<const char*, PanelId>, 5> kPanelNames{{{"browser", PanelId::Browser},
                                                                           {"channel_rack", PanelId::ChannelRack},
@@ -173,6 +179,8 @@ bool MainComponent::handleShortcut (const juce::KeyPress& key)
         context.engine.togglePlay();
         return true;
     }
+    if (key == juce::KeyPress::escapeKey && workspace.exitFullscreen())
+        return true;
     if (key == juce::KeyPress::F2Key)
     {
         renameSelection();
@@ -254,6 +262,14 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
     }
     if (index == 3)
     {
+        juce::PopupMenu followMenu;
+        int itemId = menuFollowFirst;
+        for (const std::pair<const char*, FollowMode>& entry : kFollowModes)
+        {
+            followMenu.addItem (itemId++, juce::translate (entry.first), true, context.followMode == entry.second);
+        }
+        menu.addSubMenu (TRANS ("Follow playhead"), followMenu);
+        menu.addSeparator();
         menu.addItem (menuAudioSettings, TRANS ("Audio settings..."));
     }
 
@@ -262,6 +278,14 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
 
 void MainComponent::menuItemSelected (int itemId, int)
 {
+    const int followIndex = itemId - menuFollowFirst;
+    if (juce::isPositiveAndBelow (followIndex, static_cast<int> (kFollowModes.size())))
+    {
+        context.followMode = kFollowModes[static_cast<size_t> (followIndex)].second;
+        juce::NullCheckedInvocation::invoke (onFollowModeChanged, context.followMode);
+        return;
+    }
+
     switch (itemId)
     {
     case menuQuit:

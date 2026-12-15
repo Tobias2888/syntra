@@ -7,8 +7,9 @@
 namespace syntra
 {
 class ChannelRow;
+class DeletionEffect;
 
-class ChannelRack final : public ModelView, public juce::DragAndDropTarget
+class ChannelRack final : public ModelView, public juce::DragAndDropTarget, private juce::ScrollBar::Listener, private juce::Timer
 {
 public:
     explicit ChannelRack (UiContext& context);
@@ -26,22 +27,43 @@ public:
     void itemDropped (const SourceDetails& details) override;
 
 private:
+    class LengthHandle;
+
+    struct Drop
+    {
+        int index;
+        bool replace;
+    };
+
+    struct Pull
+    {
+        float x;
+        bool free;
+    };
+
     void modelChanged() override;
+    void scrollBarMoved (juce::ScrollBar* bar, double start) override;
+    void timerCallback() override;
     void showAddMenu();
-    void updatePage();
-    void triggerRefresh();
-    const ChannelRow* findRowAt (juce::Point<int> position) const;
+    void rebuildRows (const std::vector<Channel>& channels);
+    void setStepScroll (float newScroll);
+    void pullLength();
+    float getVisibleStepWidth() const;
+    juce::String getLengthText() const;
+    Drop findDrop (juce::Point<int> position) const;
 
     juce::Viewport viewport;
     juce::Component rowContainer;
     std::vector<std::unique_ptr<ChannelRow>> rows;
     juce::TextButton addButton;
     Knob swingKnob;
-    IconButton previousPage;
-    IconButton nextPage;
-    int page = 0;
-    int visiblePages = 1;
-    int fittingPages = 1;
-    std::optional<juce::Rectangle<int>> dropArea;
+    juce::ScrollBar stepScrollBar;
+    std::unique_ptr<LengthHandle> lengthHandle;
+    std::unique_ptr<DeletionEffect> deletions;
+    juce::String shownPattern;
+    float stepScroll = 0.0f;
+    juce::uint32 followPausedUntil = 0;
+    std::optional<Drop> drop;
+    std::optional<Pull> pull;
 };
 } // namespace syntra

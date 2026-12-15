@@ -209,6 +209,13 @@ public:
 
         std::unique_ptr<MainComponent> content = std::make_unique<MainComponent> (*project, *engine);
         content->fileActions = createFileActions();
+        const int followMode = settings->getProperties().getIntValue (kFollowModeKey, static_cast<int> (FollowMode::Centre));
+        content->setFollowMode (static_cast<FollowMode> (juce::jlimit (0, static_cast<int> (FollowMode::Off), followMode)));
+        content->onFollowModeChanged = [this] (FollowMode mode)
+        {
+            settings->getProperties().setValue (kFollowModeKey, static_cast<int> (mode));
+            settings->save();
+        };
         const juce::Rectangle<int> bounds = mainWindow->getBounds();
         const bool keepSize = mainWindow->isVisible();
         mainWindow->setContentOwned (content.release(), !keepSize);
@@ -225,6 +232,7 @@ public:
     }
 
 private:
+    static constexpr const char* kFollowModeKey = "followMode";
     static constexpr int kScreenshotDelayMs = 400;
     static constexpr int kCancel = 0;
     static constexpr int kSaveChanges = 1;
@@ -239,8 +247,8 @@ private:
     {
         const auto later = [this] (std::function<void()> action)
         { return [this, action] { juce::MessageManager::callAsync ([this, action] { whenChangesAreHandled (action); }); }; };
-        return {later ([this] { replaceProject (Project::createDefault(), {}); }), later ([this] { chooseProject(); }),
-                [this] { save ({}); }, [this] { saveAs ({}); }};
+        return {later ([this] { replaceProject (createEmptyProject(), {}); }), later ([this] { chooseProject(); }), [this] { save ({}); },
+                [this] { saveAs ({}); }};
     }
 
     void whenChangesAreHandled (std::function<void()> action)
@@ -251,26 +259,42 @@ private:
             return;
         }
 
-        const juce::MessageBoxOptions options = juce::MessageBoxOptions()
-                                                    .withIconType (juce::MessageBoxIconType::QuestionIcon)
-                                                    .withTitle (TRANS ("Save changes?"))
-                                                    .withMessage (TRANS ("Your project has changes that are not saved yet."))
-                                                    .withButton (TRANS ("Save"), kSaveChanges)
-                                                    .withButton (TRANS ("Don't save"), kDiscardChanges)
-                                                    .withButton (TRANS ("Cancel"), kCancel)
-                                                    .withAssociatedComponent (mainWindow.get());
-        messageBox = juce::AlertWindow::showScopedAsync (options,
-                                                         [this, action] (int result)
+        const juce::MessageBoxOptions options =
+            juce::MessageBoxOptions()
+                .withIconType (juce::MessageBoxIconType::QuestionIcon)
+                .withTitle (TRANS ("Save changes?"))
+                .withMessage (TRANS ("Your project has changes that are not saved yet."))
+                .withButton (juce::MessageBoxButtonOptions (TRANS ("Save"), kSaveChanges).withPreferredAction())
+                .withButton (TRANS ("Don't save"), kDiscardChanges)
+                .withButton (juce::MessageBoxButtonOptions (TRANS ("Cancel"), kCancel).withRole (juce::MessageBoxButtonRole::cancel));
+        showMessage (options,
+                     [this, action] (int result)
+                     {
+                         if (result == kSaveChanges)
+                         {
+                             save (action);
+                         }
+                         if (result == kDiscardChanges)
+                         {
+                             action();
+                         }
+                     });
+    }
+
+    void showMessage (const juce::MessageBoxOptions& options, std::function<void (int)> onResult)
+    {
+        messageBox = juce::AlertWindow::showScopedAsync (options.withParentComponent (mainWindow->getContentComponent()),
+                                                         [this, onResult = std::move (onResult)] (int result)
                                                          {
-                                                             mainWindow->focusContent();
-                                                             if (result == kSaveChanges)
-                                                             {
-                                                                 save (action);
-                                                             }
-                                                             if (result == kDiscardChanges)
-                                                             {
-                                                                 action();
-                                                             }
+                                                             juce::MessageManager::callAsync (
+                                                                 [this, onResult, result]
+                                                                 {
+                                                                     if (mainWindow == nullptr)
+                                                                         return;
+
+                                                                     mainWindow->focusContent();
+                                                                     juce::NullCheckedInvocation::invoke (onResult, result);
+                                                                 });
                                                          });
     }
 
@@ -355,8 +379,12 @@ private:
 
     void showError (const juce::String& title, const juce::String& message)
     {
-        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, title, message, {}, mainWindow.get(),
-                                                juce::ModalCallbackFunction::create ([this] (int) { mainWindow->focusContent(); }));
+        showMessage (juce::MessageBoxOptions()
+                         .withIconType (juce::MessageBoxIconType::WarningIcon)
+                         .withTitle (title)
+                         .withMessage (message)
+                         .withButton (juce::MessageBoxButtonOptions (TRANS ("OK"), kCancel).withRole (juce::MessageBoxButtonRole::cancel)),
+                     nullptr);
     }
 
     void updateTitle()

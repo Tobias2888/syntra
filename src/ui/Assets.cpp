@@ -90,7 +90,10 @@ namespace
         pattern.setColour (juce::Colour (kPatternColours[count % kPatternColours.size()]), undo);
         NoteList list = pattern.getNoteList (channel.getId(), true, undo);
         if (asset.kind != Asset::Kind::Sound)
+        {
+            pattern.setLengthTicks (context.getBarTicks(), undo);
             return pattern;
+        }
 
         const juce::int64 length = getSoundLength (context, juce::File (asset.value));
         const juce::int64 bar = context.getBarTicks();

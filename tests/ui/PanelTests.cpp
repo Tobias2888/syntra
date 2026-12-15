@@ -143,11 +143,11 @@ TEST_CASE ("The playlist places, moves and deletes clips", "[ui][playlist]")
     CHECK (clip.getRefId() == ui.context.getSelectedPattern().getId());
 
     const juce::int64 start = clip.getStart();
-    drag (playlist, emptyTrack, emptyTrack.translated (48, 48));
+    drag (playlist, emptyTrack, emptyTrack.translated (96, 48));
     CHECK (clip.getStart() == start + kPpq * 8);
     CHECK (clip.getTrack() == 6);
 
-    click (playlist, emptyTrack.translated (48, 48), kRight);
+    click (playlist, emptyTrack.translated (96, 48), kRight);
     CHECK (ui.project->getClips().size() == before);
 }
 
@@ -297,9 +297,9 @@ TEST_CASE ("Channel actions edit steps and channels", "[ui][rack]")
     const Channel kick = ui.project->getChannels().front();
     juce::UndoManager* undo = ui.context.beginEdit ("Fill");
     fillSteps (drums, kick.getId(), 2, 0, undo);
-    CHECK (countNotes (drums, kick) == 32);
+    CHECK (countNotes (drums, kick) == 8);
     fillSteps (drums, kick.getId(), 4, 2, undo);
-    CHECK (countNotes (drums, kick) == 16);
+    CHECK (countNotes (drums, kick) == 4);
 
     Pattern pattern = drums;
     const Note first = pattern.getNoteList (kick.getId(), false, nullptr).getNotes().front();
@@ -310,7 +310,7 @@ TEST_CASE ("Channel actions edit steps and channels", "[ui][rack]")
     CHECK (ui.project->getChannels()[1].getId() == clone.getId());
     CHECK (clone.getId() != kick.getId());
     pasteNotes (drums, clone.getId(), copyNotes (drums, kick.getId()), undo);
-    CHECK (countNotes (drums, clone) == 16);
+    CHECK (countNotes (drums, clone) == 4);
     CHECK (findFreeInsert (*ui.project) == 9);
 }
 
@@ -375,4 +375,130 @@ TEST_CASE ("Letter shortcuts work in lower case, as Linux reports them", "[ui][s
     CHECK_FALSE (kick.isMuted());
     CHECK (main.keyPressed (juce::KeyPress ('S', juce::ModifierKeys::ctrlModifier | juce::ModifierKeys::commandModifier, 0)));
     CHECK (saves == 1);
+}
+
+TEST_CASE ("Pulling the line in the channel rack changes the pattern length", "[ui][rack]")
+{
+    UiFixture ui;
+    ChannelRack rack (ui.context);
+    rack.setSize (900, 340);
+    const Pattern drums = ui.project->getPatterns().front();
+    const juce::int64 bar = kPpq * 4;
+    REQUIRE (drums.getLengthTicks() == bar);
+
+    const juce::Point<int> line (218 + 304 + 2, 100);
+    drag (rack, line, line.translated (290, 0));
+    CHECK (drums.getLengthTicks() == bar * 2);
+    CHECK (ui.project->getUndoManager().undo());
+    CHECK (drums.getLengthTicks() == bar);
+
+    const juce::ModifierKeys alt (juce::ModifierKeys::leftButtonModifier | juce::ModifierKeys::altModifier);
+    ChannelRack refreshed (ui.context);
+    refreshed.setSize (900, 340);
+    drag (refreshed, line, line.translated (-40, 0), alt);
+    CHECK (drums.getLengthTicks() == bar - kStepTicks * 2);
+}
+
+TEST_CASE ("Sounds dropped between two channels are inserted there", "[ui][rack]")
+{
+    registerInstrumentBuiltins();
+    UiFixture ui;
+    ChannelRack rack (ui.context);
+    rack.setSize (670, 340);
+    const Asset asset{Asset::Kind::Sound, "/missing/Snare.wav", "Snare"};
+    const std::vector<Channel> before = ui.project->getChannels();
+
+    rack.itemDropped ({asset.toDescription(), &rack, {100, 30 + 26 * 2 + 3}});
+    CHECK (ui.project->getChannels().size() == before.size() + 1);
+    CHECK (ui.project->getChannels()[2].getName() == "Snare");
+    CHECK (ui.project->getUndoManager().undo());
+    CHECK (ui.project->getChannels().size() == before.size());
+
+    rack.itemDropped ({asset.toDescription(), &rack, {100, 32}});
+    CHECK (ui.project->getChannels().front().getName() == "Snare");
+    ChannelRack refreshed (ui.context);
+    refreshed.setSize (670, 340);
+    refreshed.itemDropped ({asset.toDescription(), &refreshed, {100, 300}});
+    CHECK (ui.project->getChannels().back().getName() == "Snare");
+}
+
+TEST_CASE ("The view follows the playhead within the scroll limits", "[ui][follow]")
+{
+    TimeGrid grid;
+    grid.pixelsPerTick = 0.1;
+    const float width = 100.0f;
+    const double end = 5000.0;
+
+    CHECK_FALSE (grid.follow (FollowMode::Centre, 300.0, width, end));
+    CHECK (grid.follow (FollowMode::Centre, 1500.0, width, end));
+    CHECK (juce::approximatelyEqual (grid.scrollTick, 1000.0));
+    CHECK (grid.follow (FollowMode::Centre, 4900.0, width, end));
+    CHECK (juce::approximatelyEqual (grid.scrollTick, 4000.0));
+
+    grid.scrollTick = 0.0;
+    CHECK_FALSE (grid.follow (FollowMode::Page, 900.0, width, end));
+    CHECK (grid.follow (FollowMode::Page, 960.0, width, end));
+    CHECK (grid.scrollTick > 900.0);
+
+    grid.scrollTick = 0.0;
+    CHECK_FALSE (grid.follow (FollowMode::Edge, 840.0, width, end));
+    CHECK (grid.follow (FollowMode::Edge, 900.0, width, end));
+    CHECK (juce::approximatelyEqual (grid.scrollTick, 50.0));
+    CHECK_FALSE (grid.follow (FollowMode::Off, 4000.0, width, end));
+}
+
+TEST_CASE ("Shift makes value changes much finer", "[ui][controls]")
+{
+    UiFixture ui;
+    const juce::ModifierKeys shift (juce::ModifierKeys::leftButtonModifier | juce::ModifierKeys::shiftModifier);
+    ValueBox tempo (ui.context, "Tempo", {10.0, 999.0}, 0.1, 130.0, 0.25);
+    tempo.setSize (62, 28);
+    drag (tempo, {30, 20}, {30, -20});
+    CHECK (std::abs (tempo.getValue() - 146.0) < 0.2);
+    tempo.setValue (130.0, juce::dontSendNotification);
+    drag (tempo, {30, 20}, {30, -20}, shift);
+    CHECK (std::abs (tempo.getValue() - 131.6) < 0.2);
+
+    ParameterSlider fader (ui.context, "Volume", juce::Slider::LinearVertical, {0.0, 1.0}, 0.8);
+    fader.setSize (24, 220);
+    click (fader, {12, 200}, shift);
+    CHECK (std::abs (fader.getValue() - 0.8) < 0.01);
+    click (fader, {12, 200});
+    CHECK (fader.getValue() < 0.2);
+}
+
+TEST_CASE ("Fullscreen is temporary and gives way to other panels", "[ui][workspace]")
+{
+    UiFixture ui;
+    Workspace workspace (ui.context);
+    for (const PanelId id : {PanelId::Browser, PanelId::ChannelRack, PanelId::PianoRoll, PanelId::Mixer, PanelId::Playlist})
+    {
+        workspace.addPanel (id, "Panel", Icon::Mixer, std::make_unique<juce::Component>());
+    }
+    workspace.setSize (1200, 700);
+    workspace.restoreLayout();
+    const juce::Component* mixer = workspace.getContent (PanelId::Mixer)->getParentComponent();
+    const juce::Rectangle<int> docked = mixer->getBounds();
+
+    workspace.toggleFullscreen (PanelId::Mixer);
+    CHECK (mixer->getBounds() == workspace.getLocalBounds());
+    const juce::Component* playlist = workspace.getContent (PanelId::Playlist)->getParentComponent();
+    CHECK (workspace.getIndexOfChildComponent (mixer) > workspace.getIndexOfChildComponent (playlist));
+    workspace.toggleFullscreen (PanelId::Mixer);
+    CHECK (mixer->getBounds() == docked);
+
+    workspace.toggleFullscreen (PanelId::Mixer);
+    workspace.togglePanel (PanelId::PianoRoll);
+    CHECK (workspace.isPanelOpen (PanelId::PianoRoll));
+    CHECK (mixer->getBounds() == docked);
+
+    workspace.toggleFullscreen (PanelId::Mixer);
+    workspace.toggleFloating (PanelId::Mixer);
+    CHECK (workspace.isPanelFloating (PanelId::Mixer));
+    CHECK_FALSE (workspace.isPanelFullscreen (PanelId::Mixer));
+    workspace.toggleAlwaysOnTop (PanelId::Mixer);
+    CHECK (mixer->isAlwaysOnTop());
+    workspace.toggleFloating (PanelId::Mixer);
+    CHECK (mixer->getBounds() == docked);
+    CHECK_FALSE (mixer->isAlwaysOnTop());
 }

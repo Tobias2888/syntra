@@ -9,6 +9,7 @@ namespace
     constexpr float kMeterFloorDb = -60.0f;
     constexpr float kMeterCeilingDb = 6.0f;
     constexpr float kMeterHighDb = -9.0f;
+    constexpr float kThumbGrabDistance = 12.0f;
 
     float levelToProportion (float gain)
     {
@@ -41,7 +42,14 @@ void ParameterSlider::mouseDown (const juce::MouseEvent& event)
 {
     if (!event.mods.isPopupMenu())
     {
-        Slider::mouseDown (event);
+        lastPosition = event.position;
+        scaledPosition = event.position;
+        const float thumb = getSliderStyle() == LinearVertical ? getPositionOfValue (getValue()) : event.position.y;
+        if (event.mods.isShiftDown() || std::abs (thumb - event.position.y) < kThumbGrabDistance)
+        {
+            scaledPosition.y = thumb;
+        }
+        Slider::mouseDown (event.withNewPosition (scaledPosition));
         return;
     }
     if (dragging || !isEnabled())
@@ -54,7 +62,8 @@ void ParameterSlider::mouseDrag (const juce::MouseEvent& event)
 {
     if (!event.mods.isPopupMenu())
     {
-        Slider::mouseDrag (event);
+        scaledPosition += getScaledDrag (event, lastPosition);
+        Slider::mouseDrag (event.withNewPosition (scaledPosition));
     }
 }
 
@@ -99,13 +108,23 @@ Knob::Knob (UiContext& c, const juce::String& name, juce::Range<double> range, d
     setPopupDisplayEnabled (true, false, nullptr);
 }
 
-ValueBox::ValueBox (UiContext& c, const juce::String& name, juce::Range<double> range, double step, double defaultValue)
+ValueBox::ValueBox (UiContext& c, const juce::String& name, juce::Range<double> range, double step, double defaultValue,
+                    double pixelsPerStep)
     : ParameterSlider (c, name, LinearBarVertical, range, defaultValue)
 {
     setRange (range, step);
     setValue (defaultValue, juce::dontSendNotification);
-    setVelocityBasedMode (true);
-    setVelocityModeParameters (0.6, 1, 0.05, false);
+    setSliderSnapsToMousePosition (false);
+    setMouseDragSensitivity (juce::roundToInt (range.getLength() / step * pixelsPerStep));
+}
+
+void ValueBox::mouseDrag (const juce::MouseEvent& event)
+{
+    if (event.mods.isLeftButtonDown())
+    {
+        event.source.enableUnboundedMouseMovement (true, true);
+    }
+    ParameterSlider::mouseDrag (event);
 }
 
 void ValueBox::paint (juce::Graphics& g)
@@ -252,6 +271,13 @@ void Playhead::timerCallback()
     {
         setTopLeftPosition (juce::roundToInt (*position) - kWidth / 2, getY());
     }
+}
+
+juce::Point<float> getScaledDrag (const juce::MouseEvent& event, juce::Point<float>& lastPosition)
+{
+    const juce::Point<float> delta = event.position - lastPosition;
+    lastPosition = event.position;
+    return event.mods.isShiftDown() ? delta * kFineFactor : delta;
 }
 
 juce::String formatFader (double value)
