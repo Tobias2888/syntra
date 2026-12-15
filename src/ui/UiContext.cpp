@@ -490,7 +490,8 @@ void ModelView::updateEverything()
 void ModelView::valueTreePropertyChanged (juce::ValueTree& tree, const juce::Identifier& property)
 {
     const std::array<juce::Identifier, 6> adjustable{ids::swing, ids::masterVolume, ids::bpm, ids::volume, ids::pan, ids::processorState};
-    if (std::find (adjustable.begin(), adjustable.end(), property) == adjustable.end())
+    const bool placesClip = tree.hasType (ids::CLIP) && (property == ids::start || property == ids::length || property == ids::track);
+    if (!placesClip && std::find (adjustable.begin(), adjustable.end(), property) == adjustable.end())
     {
         updateEverything();
         return;

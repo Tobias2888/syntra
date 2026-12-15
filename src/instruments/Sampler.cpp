@@ -106,10 +106,11 @@ bool Sampler::loadFile (const juce::File& file)
     return true;
 }
 
-juce::String Sampler::createState (const juce::File& file)
+juce::String Sampler::createState (const juce::File& file, bool oneShot)
 {
     Sampler sampler;
     sampler.sampleFile = file;
+    sampler.apvts.getParameter (kParameterIds[oneShotIndex])->setValueNotifyingHost (oneShot ? 1.0f : 0.0f);
     return encodeProcessorState (sampler);
 }
 

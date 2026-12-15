@@ -41,9 +41,9 @@ namespace
         return asset.kind == Asset::Kind::Sound ? makeBuiltinProcessorType (Sampler::kTypeId) : asset.value;
     }
 
-    juce::String getProcessorState (const Asset& asset)
+    juce::String getProcessorState (const Asset& asset, bool oneShot = true)
     {
-        return asset.kind == Asset::Kind::Sound ? Sampler::createState (juce::File (asset.value)) : juce::String();
+        return asset.kind == Asset::Kind::Sound ? Sampler::createState (juce::File (asset.value), oneShot) : juce::String();
     }
 
     juce::int64 getSoundLength (const UiContext& context, const juce::File& file)
@@ -62,7 +62,7 @@ namespace
     Channel findSoundChannel (const UiContext& context, const Asset& asset)
     {
         const juce::String type = getProcessorType (asset);
-        const juce::String state = getProcessorState (asset);
+        const juce::String state = getProcessorState (asset, false);
         for (const Channel& channel : context.project.getChannels())
         {
             if (channel.getProcessorType() == type && channel.getProcessorState() == state)
@@ -206,6 +206,7 @@ Clip addAssetClip (UiContext& context, const Asset& asset, int track, juce::int6
         if (!channel.isValid())
         {
             channel = addAssetChannel (context, asset, undo);
+            channel.setProcessorState (getProcessorState (asset, false), undo);
         }
 
         pattern = findSoundPattern (context, asset, channel);

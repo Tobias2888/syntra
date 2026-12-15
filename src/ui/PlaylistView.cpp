@@ -4,6 +4,7 @@
 #include "ui/ChannelActions.h"
 #include "ui/Cursors.h"
 #include "ui/DeletionEffect.h"
+#include "ui/EditThrottle.h"
 #include "ui/KeyboardCursor.h"
 #include "ui/LoopBar.h"
 #include "ui/NoteThumbnail.h"
@@ -493,23 +494,32 @@ public:
         if (!dragged.isValid() || !event.mouseWasDraggedSinceMouseDown())
             return;
 
+        edits.run ([this, tick, free, position = event.position] { dragClips (tick, free, position); });
+    }
+
+    void dragClips (juce::int64 tick, bool free, juce::Point<float> position)
+    {
+        if (!dragged.isValid())
+            return;
+
         juce::UndoManager* undo = context.continueEdit();
         if (drag == Drag::Resize)
         {
             const juce::int64 end = free ? tick : grid.snapNearest (tick);
             resizeClips (end - dragged.getStart(), free ? kShortestClip : grid.snapTicks, undo);
-            updateClipTip (event.position);
+            updateClipTip (position);
             return;
         }
 
-        const int track = getTrackAt (event.position.y);
+        const int track = getTrackAt (position.y);
         const juce::int64 start = juce::jmax (static_cast<juce::int64> (0), tick - grabOffset);
         moveClips (free ? start : grid.snapNearest (start), track < 0 ? dragged.getTrack() : track, undo);
-        updateClipTip (event.position);
+        updateClipTip (position);
     }
 
     void mouseUp (const juce::MouseEvent& event) override
     {
+        edits.finish();
         if (clickedInSelection && !event.mouseWasDraggedSinceMouseDown())
         {
             selection.assign (1, dragged);
@@ -1378,6 +1388,7 @@ private:
     std::vector<Clip> selection;
     std::optional<juce::int64> pasteTick;
     std::vector<Original> originals;
+    EditThrottle edits;
     Original grabbed{};
     juce::Rectangle<float> marquee;
     std::optional<KeyCursor> keyCursor;
@@ -1513,6 +1524,10 @@ void PlaylistView::paintOverChildren (juce::Graphics& g)
     g.reduceClipRegion (pickerViewport.getBounds());
     paintKeyCursor (g, getLocalArea (picker.get(), row).toFloat(), *this);
 }
+
+bool PlaylistView::showsValue (const juce::ValueTree& tree, const juce::Identifier&) const { return tree.hasType (ids::CLIP); }
+
+void PlaylistView::valuesChanged() { canvas->refresh(); }
 
 bool PlaylistView::stepPattern (int offset, bool move)
 {

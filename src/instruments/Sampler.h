@@ -17,7 +17,7 @@ public:
     bool loadFile (const juce::File& file);
     const juce::File& getFile() const noexcept { return sampleFile; }
 
-    static juce::String createState (const juce::File& file);
+    static juce::String createState (const juce::File& file, bool oneShot = true);
 
     void prepareToPlay (double newSampleRate, int maxBlockSize) override;
     void releaseResources() override {}

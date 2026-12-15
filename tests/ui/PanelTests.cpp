@@ -1,5 +1,7 @@
 #include "content/StarterKit.h"
+#include "engine/Engine.h"
 #include "instruments/Instruments.h"
+#include "instruments/Sampler.h"
 #include "io/Render.h"
 #include "ui/Assets.h"
 #include "ui/ChannelActions.h"
@@ -1738,4 +1740,97 @@ TEST_CASE ("A previewed sound can be stopped", "[ui][browser]")
     CHECK (ui.context.isSoundStarted());
     ui.context.stopSound();
     CHECK_FALSE (ui.context.isSoundStarted());
+}
+
+TEST_CASE ("A sound in the playlist stops with its clip, in the rack it plays to the end", "[ui][browser]")
+{
+    const juce::TemporaryFile file (".wav");
+    {
+        juce::WavAudioFormat format;
+        std::unique_ptr<juce::OutputStream> stream = file.getFile().createOutputStream();
+        const std::unique_ptr<juce::AudioFormatWriter> writer = format.createWriterFor (
+            stream, juce::AudioFormatWriterOptions{}.withSampleRate (44100.0).withNumChannels (1).withBitsPerSample (16));
+        REQUIRE (writer != nullptr);
+        juce::AudioBuffer<float> audio (1, 44100);
+        for (int i = 0; i < audio.getNumSamples(); ++i)
+        {
+            audio.setSample (0, i, 0.5f * std::sin (static_cast<float> (i) * 0.06f));
+        }
+        writer->writeFromAudioSampleBuffer (audio, 0, audio.getNumSamples());
+    }
+
+    UiFixture ui;
+    const Asset asset{Asset::Kind::Sound, file.getFile().getFullPathName(), "Long"};
+    const Clip clip = addAssetClip (ui.context, asset, 6, 0, nullptr);
+    REQUIRE (clip.isValid());
+    const Channel inPlaylist = ui.project->getChannels().back();
+    const Channel inRack = addAssetChannel (ui.context, asset, nullptr);
+    CHECK (inPlaylist.getProcessorState() == Sampler::createState (file.getFile(), false));
+    CHECK (inRack.getProcessorState() == Sampler::createState (file.getFile(), true));
+    CHECK (inPlaylist.getProcessorState() != inRack.getProcessorState());
+
+    const size_t channels = ui.project->getChannels().size();
+    addAssetClip (ui.context, asset, 7, 0, nullptr);
+    CHECK (ui.project->getChannels().size() == channels);
+}
+
+TEST_CASE ("Shortening a sound and moving the playhead both stop it", "[ui][browser]")
+{
+    const juce::TemporaryFile file (".wav");
+    {
+        juce::WavAudioFormat format;
+        std::unique_ptr<juce::OutputStream> stream = file.getFile().createOutputStream();
+        const std::unique_ptr<juce::AudioFormatWriter> writer = format.createWriterFor (
+            stream, juce::AudioFormatWriterOptions{}.withSampleRate (48000.0).withNumChannels (1).withBitsPerSample (16));
+        REQUIRE (writer != nullptr);
+        juce::AudioBuffer<float> audio (1, 48000 * 4);
+        for (int i = 0; i < audio.getNumSamples(); ++i)
+        {
+            audio.setSample (0, i, 0.5f * std::sin (static_cast<float> (i) * 0.06f));
+        }
+        writer->writeFromAudioSampleBuffer (audio, 0, audio.getNumSamples());
+    }
+
+    registerCoreBuiltins();
+    registerInstrumentBuiltins();
+    const std::unique_ptr<Project> project = Project::createDefault();
+    project->setBpm (60.0, nullptr);
+    EngineOptions options;
+    options.openAudioDevice = false;
+    Engine engine (project->getState(), project->getUndoManager(), options);
+    UiContext context (*project, engine);
+    const Asset asset{Asset::Kind::Sound, file.getFile().getFullPathName(), "Long"};
+    Clip clip = addAssetClip (context, asset, 0, 0, nullptr);
+    const Pattern silence = project->addPattern ("Silence", nullptr);
+    project->addClip ("pattern", silence.getId(), 1, 0, kPpq * 64, nullptr);
+    engine.setPlayMode (PlayMode::Song);
+
+    SECTION ("the clip ends after one second")
+    {
+        clip.setLength (kPpq, nullptr);
+        engine.rebuildNow();
+        engine.play();
+        juce::AudioBuffer<float> playing (2, 43200);
+        engine.renderOffline (playing);
+        CHECK (playing.getRMSLevel (0, 24000, 12000) > 0.01f);
+        juce::AudioBuffer<float> release (2, 9600);
+        engine.renderOffline (release);
+        juce::AudioBuffer<float> after (2, 24000);
+        engine.renderOffline (after);
+        CHECK (after.getMagnitude (0, 24000) < 0.0001f);
+    }
+    SECTION ("the playhead moves past the clip")
+    {
+        engine.rebuildNow();
+        engine.play();
+        juce::AudioBuffer<float> playing (2, 48000);
+        engine.renderOffline (playing);
+        CHECK (playing.getRMSLevel (0, 24000, 12000) > 0.01f);
+        engine.setPositionTicks (kPpq * 16);
+        juce::AudioBuffer<float> release (2, 9600);
+        engine.renderOffline (release);
+        juce::AudioBuffer<float> after (2, 24000);
+        engine.renderOffline (after);
+        CHECK (after.getMagnitude (0, 24000) < 0.0001f);
+    }
 }

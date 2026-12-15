@@ -26,6 +26,8 @@ public:
 
 private:
     void modelChanged() override;
+    void valuesChanged() override;
+    bool showsValue (const juce::ValueTree& tree, const juce::Identifier& property) const override;
     bool stepPattern (int offset, bool move);
 
     juce::Viewport pickerViewport;
