@@ -1,0 +1,320 @@
+#include "instruments/Sampler.h"
+
+#include <juce_audio_formats/juce_audio_formats.h>
+
+namespace syntra
+{
+namespace
+{
+    constexpr int kRootKey = 60;
+    constexpr double kMaximumSeconds = 300.0;
+    constexpr float kFastReleaseSeconds = 0.004f;
+
+    enum ParameterIndex : size_t
+    {
+        gainIndex,
+        pitchIndex,
+        attackIndex,
+        decayIndex,
+        sustainIndex,
+        releaseIndex,
+        startIndex,
+        endIndex,
+        oneShotIndex,
+        loopIndex,
+        reverseIndex
+    };
+
+    constexpr std::array<const char*, 11> kParameterIds{"gain",  "pitch", "attack",  "decay", "sustain", "release",
+                                                        "start", "end",   "oneshot", "loop",  "reverse"};
+
+    std::unique_ptr<juce::AudioParameterFloat> createFloat (const char* id, const char* name, juce::NormalisableRange<float> range,
+                                                            float initial, const char* unit)
+    {
+        return std::make_unique<juce::AudioParameterFloat> (juce::ParameterID (id, 1), name, range, initial,
+                                                            juce::AudioParameterFloatAttributes().withLabel (unit));
+    }
+
+    std::unique_ptr<juce::AudioParameterBool> createBool (const char* id, const char* name, bool initial)
+    {
+        return std::make_unique<juce::AudioParameterBool> (juce::ParameterID (id, 1), name, initial);
+    }
+
+    juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
+    {
+        const juce::NormalisableRange<float> time (0.0f, 10000.0f, 0.0f, 0.25f);
+        juce::AudioProcessorValueTreeState::ParameterLayout layout;
+        layout.add (createFloat ("gain", "Gain", {0.0f, 2.0f}, 1.0f, ""));
+        layout.add (createFloat ("pitch", "Pitch", {-24.0f, 24.0f}, 0.0f, "st"));
+        layout.add (createFloat ("attack", "Attack", time, 0.0f, "ms"));
+        layout.add (createFloat ("decay", "Decay", time, 0.0f, "ms"));
+        layout.add (createFloat ("sustain", "Sustain", {0.0f, 1.0f}, 1.0f, ""));
+        layout.add (createFloat ("release", "Release", time, 30.0f, "ms"));
+        layout.add (createFloat ("start", "Start", {0.0f, 1.0f}, 0.0f, ""));
+        layout.add (createFloat ("end", "End", {0.0f, 1.0f}, 1.0f, ""));
+        layout.add (createBool ("oneshot", "One shot", true));
+        layout.add (createBool ("loop", "Loop", false));
+        layout.add (createBool ("reverse", "Reverse", false));
+        return layout;
+    }
+
+    float interpolate (const float* data, int length, double position) noexcept
+    {
+        const int index = static_cast<int> (position);
+        const float fraction = static_cast<float> (position - index);
+        const float before = data[juce::jmax (0, index - 1)];
+        const float current = data[index];
+        const float next = data[juce::jmin (length - 1, index + 1)];
+        const float after = data[juce::jmin (length - 1, index + 2)];
+        const float slope = (next - before) * 0.5f;
+        const float bend = before - 2.5f * current + 2.0f * next - 0.5f * after;
+        const float twist = (after - before) * 0.5f + (current - next) * 1.5f;
+        return ((twist * fraction + bend) * fraction + slope) * fraction + current;
+    }
+} // namespace
+
+Sampler::Sampler() : BuiltinProcessor (kTypeId, ProcessorKind::Instrument, defaultBuses (ProcessorKind::Instrument), createLayout())
+{
+    for (size_t i = 0; i < parameters.size(); ++i)
+    {
+        parameters[i] = apvts.getRawParameterValue (kParameterIds[i]);
+    }
+}
+
+bool Sampler::loadFile (const juce::File& file)
+{
+    sampleFile = file;
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    const std::unique_ptr<juce::AudioFormatReader> reader (file.existsAsFile() ? formats.createReaderFor (file) : nullptr);
+    if (reader == nullptr || reader->lengthInSamples <= 0 || reader->sampleRate <= 0.0 || reader->numChannels == 0)
+    {
+        publish (nullptr);
+        return false;
+    }
+
+    const double maximum = reader->sampleRate * kMaximumSeconds;
+    const int numSamples = static_cast<int> (juce::jmin (static_cast<double> (reader->lengthInSamples), maximum));
+    const int numChannels = juce::jmin (2, static_cast<int> (reader->numChannels));
+    std::unique_ptr<Sample> sample = std::make_unique<Sample>();
+    sample->sampleRate = reader->sampleRate;
+    sample->audio.setSize (numChannels, numSamples);
+    reader->read (&sample->audio, 0, numSamples, 0, true, numChannels > 1);
+    publish (std::move (sample));
+    return true;
+}
+
+juce::String Sampler::createState (const juce::File& file)
+{
+    Sampler sampler;
+    sampler.sampleFile = file;
+    return encodeProcessorState (sampler);
+}
+
+void Sampler::publish (std::unique_ptr<const Sample> sample)
+{
+    const Sample* current = published.load();
+    if (inUse.load() == current)
+    {
+        samples.erase (std::remove_if (samples.begin(), samples.end(),
+                                       [current] (const std::unique_ptr<const Sample>& old) { return old.get() != current; }),
+                       samples.end());
+    }
+
+    published.store (sample.get());
+    if (sample != nullptr)
+    {
+        samples.push_back (std::move (sample));
+    }
+}
+
+void Sampler::prepareToPlay (double newSampleRate, int)
+{
+    sampleRate = newSampleRate;
+    voices = {};
+}
+
+void Sampler::saveExtraState (juce::ValueTree& extra) { extra.setProperty ("file", sampleFile.getFullPathName(), nullptr); }
+
+void Sampler::loadExtraState (const juce::ValueTree& extra)
+{
+    const juce::String path = extra["file"].toString();
+    loadFile (juce::File::isAbsolutePath (path) ? juce::File (path) : juce::File());
+}
+
+float Sampler::getParameter (size_t index) const noexcept { return parameters[index]->load (std::memory_order_relaxed); }
+
+Sampler::Settings Sampler::readSettings (const Sample& sample) const noexcept
+{
+    const float samplesPerMs = static_cast<float> (sampleRate * 0.001);
+    const double length = sample.audio.getNumSamples();
+    const double start = std::floor (static_cast<double> (getParameter (startIndex)) * (length - 1.0));
+    const double end = std::floor (static_cast<double> (getParameter (endIndex)) * length);
+    return {getParameter (gainIndex),
+            1.0f / juce::jmax (1.0f, getParameter (attackIndex) * samplesPerMs),
+            1.0f / juce::jmax (1.0f, getParameter (decayIndex) * samplesPerMs),
+            getParameter (sustainIndex),
+            juce::jmax (1.0f, getParameter (releaseIndex) * samplesPerMs),
+            start,
+            juce::jmin (length, juce::jmax (start + 1.0, end)),
+            getParameter (oneShotIndex) > 0.5f,
+            getParameter (loopIndex) > 0.5f,
+            getParameter (reverseIndex) > 0.5f};
+}
+
+void Sampler::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
+{
+    const juce::ScopedNoDenormals noDenormals;
+    buffer.clear();
+
+    const Sample* sample = published.load();
+    if (sample != inUse.load (std::memory_order_relaxed))
+    {
+        voices = {};
+        inUse.store (sample);
+    }
+    if (sample == nullptr)
+        return;
+
+    const Settings settings = readSettings (*sample);
+    const auto render = [&] (int start, int end)
+    {
+        for (Voice& voice : voices)
+        {
+            renderVoice (voice, *sample, settings, buffer, start, end - start);
+        }
+    };
+
+    int position = 0;
+    for (const juce::MidiMessageMetadata event : midi)
+    {
+        const int eventPosition = juce::jlimit (position, buffer.getNumSamples(), event.samplePosition);
+        render (position, eventPosition);
+        handleMidi (event.getMessage(), *sample, settings);
+        position = eventPosition;
+    }
+    render (position, buffer.getNumSamples());
+}
+
+void Sampler::handleMidi (const juce::MidiMessage& message, const Sample& sample, const Settings& settings) noexcept
+{
+    if (message.isNoteOn())
+    {
+        startVoice (message.getNoteNumber(), message.getFloatVelocity(), sample, settings);
+        return;
+    }
+
+    const bool stopAll = message.isAllNotesOff() || message.isAllSoundOff();
+    const bool noteOff = message.isNoteOff() && (!settings.oneShot || settings.loop);
+    for (Voice& voice : voices)
+    {
+        if (stopAll || (noteOff && voice.key == message.getNoteNumber()))
+        {
+            releaseVoice (voice, settings.releaseSamples);
+        }
+    }
+}
+
+void Sampler::startVoice (int key, float velocity, const Sample& sample, const Settings& settings) noexcept
+{
+    Voice* target = &voices[0];
+    for (Voice& voice : voices)
+    {
+        if (voice.stage == Stage::Off)
+        {
+            target = &voice;
+            break;
+        }
+        if (voice.age < target->age)
+        {
+            target = &voice;
+        }
+    }
+
+    const float semitones = static_cast<float> (key - kRootKey) + getParameter (pitchIndex);
+    const double increment = std::exp2 (static_cast<double> (semitones) / 12.0) * sample.sampleRate / sampleRate;
+    *target = {};
+    target->stage = Stage::Attack;
+    target->key = key;
+    target->position = settings.reverse ? settings.end - 1.0 : settings.start;
+    target->increment = settings.reverse ? -increment : increment;
+    target->velocity = velocity;
+    target->age = ++voiceCounter;
+}
+
+void Sampler::releaseVoice (Voice& voice, float numSamples) const noexcept
+{
+    if (voice.stage == Stage::Off || voice.stage == Stage::Release)
+        return;
+
+    const float shortest = kFastReleaseSeconds * static_cast<float> (sampleRate);
+    voice.stage = Stage::Release;
+    voice.releaseStep = voice.level / juce::jmax (shortest, numSamples);
+}
+
+float Sampler::advanceEnvelope (Voice& voice, const Settings& settings) const noexcept
+{
+    switch (voice.stage)
+    {
+    case Stage::Off:
+        return 0.0f;
+    case Stage::Attack:
+        voice.level += settings.attackStep;
+        if (voice.level >= 1.0f)
+        {
+            voice.level = 1.0f;
+            voice.stage = Stage::Decay;
+        }
+        return voice.level;
+    case Stage::Decay:
+        voice.level -= settings.decayStep * (1.0f - settings.sustain);
+        if (voice.level <= settings.sustain || settings.sustain >= 1.0f)
+        {
+            voice.level = settings.sustain;
+            voice.stage = Stage::Sustain;
+        }
+        return voice.level;
+    case Stage::Sustain:
+        return voice.level;
+    case Stage::Release:
+        voice.level -= voice.releaseStep;
+        if (voice.level <= 0.0f)
+        {
+            voice.level = 0.0f;
+            voice.stage = Stage::Off;
+        }
+        return voice.level;
+    }
+
+    return 0.0f;
+}
+
+void Sampler::renderVoice (Voice& voice, const Sample& sample, const Settings& settings, juce::AudioBuffer<float>& buffer, int start,
+                           int numSamples) noexcept
+{
+    const int length = sample.audio.getNumSamples();
+    const double region = settings.end - settings.start;
+    for (int i = 0; i < numSamples && voice.stage != Stage::Off; ++i)
+    {
+        if (voice.position >= settings.end || voice.position < settings.start)
+        {
+            if (!settings.loop)
+            {
+                voice.stage = Stage::Off;
+                return;
+            }
+
+            const double offset = std::fmod (voice.position - settings.start, region);
+            voice.position = settings.start + (offset < 0.0 ? offset + region : offset);
+        }
+
+        const float gain = advanceEnvelope (voice, settings) * voice.velocity * settings.gain;
+        for (int channel = 0; channel < buffer.getNumChannels(); ++channel)
+        {
+            const int source = juce::jmin (channel, sample.audio.getNumChannels() - 1);
+            buffer.addSample (channel, start + i, interpolate (sample.audio.getReadPointer (source), length, voice.position) * gain);
+        }
+        voice.position += voice.increment;
+    }
+}
+} // namespace syntra

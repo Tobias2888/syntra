@@ -1,33 +1,55 @@
 #pragma once
-// TEMPORARY M0 window from Session A, to prove audio works. Session B owns src/ui and will replace it.
 
-#include "engine/EngineFacade.h"
-#include "model/Model.h"
+#include "mcp/ToolRegistry.h"
+#include "ui/BrowserPanel.h"
+#include "ui/Toolbar.h"
+#include "ui/Workspace.h"
 
-#include <juce_gui_basics/juce_gui_basics.h>
-
-#include <set>
+#include <map>
 
 namespace syntra
 {
-class MainComponent final : public juce::Component, private juce::Timer
+class MainComponent final : public juce::Component, public mcp::UiBridge, public juce::DragAndDropContainer, private juce::MenuBarModel
 {
 public:
-    MainComponent (EngineFacade&, Project&, juce::String previewChannelId);
+    MainComponent (Project& project, EngineFacade& engine);
     ~MainComponent() override;
 
-    void paint (juce::Graphics&) override;
-    bool keyPressed (const juce::KeyPress&) override;
+    struct FileActions
+    {
+        std::function<void()> newProject;
+        std::function<void()> open;
+        std::function<void()> save;
+        std::function<void()> saveAs;
+    };
+
+    FileActions fileActions;
+
+    juce::Image screenshot (const juce::String& panel) override;
+    void showPanel (const juce::String& panel) override;
+    void selectPattern (const juce::String& patternId) override;
+
+    void paint (juce::Graphics& g) override;
+    void resized() override;
+    bool keyPressed (const juce::KeyPress& key) override;
     bool keyStateChanged (bool isKeyDown) override;
 
 private:
-    void timerCallback() override;
-    static int noteForKey (int keyCode);
+    juce::StringArray getMenuBarNames() override;
+    juce::PopupMenu getMenuForIndex (int index, const juce::String& name) override;
+    void menuItemSelected (int itemId, int menuIndex) override;
 
-    EngineFacade& engine;
-    Project& project;
-    juce::String previewChannelId;
-    std::set<int> heldKeys;
-    float meterL = 0.0f, meterR = 0.0f;
+    bool handleShortcut (const juce::KeyPress& key);
+    void updatePanelButtons();
+    void showAudioSettings();
+    void undo (bool redo);
+    void renameSelection();
+
+    UiContext context;
+    juce::MenuBarComponent menuBar;
+    Toolbar toolbar;
+    Workspace workspace;
+    juce::TooltipWindow tooltips;
+    std::map<int, juce::String> heldKeys;
 };
 } // namespace syntra

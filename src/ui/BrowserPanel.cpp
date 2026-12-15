@@ -1,0 +1,394 @@
+#include "ui/BrowserPanel.h"
+
+#include "engine/ProcessorRegistry.h"
+#include "ui/Assets.h"
+#include "ui/Theme.h"
+
+namespace syntra
+{
+namespace
+{
+    constexpr int kTabHeight = 30;
+    constexpr int kItemHeight = 22;
+    constexpr int kMaximumMatches = 300;
+    const juce::Colour kInstrumentColour (0xffb388eb);
+    const juce::Colour kEffectColour (0xffe07a5f);
+    const juce::Colour kSoundColour (0xff81b29a);
+    const juce::Colour kChannelColour (0xff5fa8d3);
+
+    class BrowserItem : public juce::TreeViewItem
+    {
+    public:
+        BrowserItem (const juce::String& itemText, juce::Colour itemColour) : text (itemText), colour (itemColour) {}
+
+        std::function<void()> onSelect;
+        std::function<void()> onOpen;
+        std::function<void()> onMenu;
+        std::optional<Asset> asset;
+
+        bool mightContainSubItems() override { return getNumSubItems() > 0; }
+        int getItemHeight() const override { return kItemHeight; }
+        juce::String getUniqueName() const override { return asset.has_value() ? text + asset->value : text; }
+        juce::var getDragSourceDescription() override { return asset.has_value() ? asset->toDescription() : juce::var(); }
+
+        void paintItem (juce::Graphics& g, int width, int height) override
+        {
+            const juce::TreeView& view = *getOwnerView();
+            const bool isCategory = getParentItem() != nullptr && getParentItem()->getParentItem() == nullptr;
+            const juce::Rectangle<float> area = juce::Rectangle<int> (width, height).toFloat();
+            g.setColour (colour);
+            g.fillRoundedRectangle (area.withWidth (9.0f).withSizeKeepingCentre (9.0f, isCategory ? 9.0f : 5.0f), 2.0f);
+            g.setColour (view.findColour (isCategory || isSelected() ? themeText : themeTextDim));
+            g.setFont (juce::FontOptions (13.0f, isCategory ? juce::Font::bold : juce::Font::plain));
+            g.drawText (text, area.withTrimmedLeft (15.0f), juce::Justification::centredLeft);
+        }
+
+        void itemClicked (const juce::MouseEvent& event) override
+        {
+            juce::NullCheckedInvocation::invoke (event.mods.isPopupMenu() ? onMenu : onSelect);
+        }
+
+        void itemDoubleClicked (const juce::MouseEvent&) override
+        {
+            if (onOpen == nullptr)
+            {
+                setOpen (!isOpen());
+                return;
+            }
+
+            onOpen();
+        }
+
+    protected:
+        juce::String text;
+        juce::Colour colour;
+    };
+
+    void addToRack (UiContext& context, const Asset& asset)
+    {
+        addAssetChannel (context, asset, context.beginEdit (TRANS ("Add channel")));
+        juce::NullCheckedInvocation::invoke (context.showPanel, PanelId::ChannelRack);
+    }
+
+    class FileItem final : public BrowserItem
+    {
+    public:
+        FileItem (UiContext& c, const juce::File& f, const juce::String& name) : BrowserItem (name, kSoundColour), context (c), file (f)
+        {
+            isFolder = file.isDirectory();
+            if (isFolder)
+                return;
+
+            asset = Asset{Asset::Kind::Sound, file.getFullPathName(), file.getFileNameWithoutExtension()};
+            onSelect = [this] { context.engine.previewFile (file); };
+            onOpen = [this] { addToRack (context, *asset); };
+        }
+
+        bool mightContainSubItems() override { return isFolder; }
+        juce::String getUniqueName() const override { return file.getFullPathName(); }
+
+        void itemOpennessChanged (bool isNowOpen) override
+        {
+            if (!isNowOpen || getNumSubItems() > 0)
+                return;
+
+            const int hidden = juce::File::ignoreHiddenFiles;
+            juce::Array<juce::File> children = file.findChildFiles (juce::File::findDirectories | hidden, false);
+            juce::Array<juce::File> sounds = file.findChildFiles (juce::File::findFiles | hidden, false, getSoundWildcard());
+            children.sort();
+            sounds.sort();
+            children.addArray (sounds);
+            for (const juce::File& child : children)
+            {
+                addSubItem (new FileItem (context, child, child.isDirectory() ? child.getFileName() : child.getFileNameWithoutExtension()));
+            }
+        }
+
+    private:
+        UiContext& context;
+        juce::File file;
+        bool isFolder = false;
+    };
+
+    BrowserItem* addCategory (juce::TreeViewItem& root, const juce::String& name, juce::Colour colour)
+    {
+        BrowserItem* category = new BrowserItem (name, colour);
+        root.addSubItem (category);
+        return category;
+    }
+
+    bool matches (const juce::String& name, const juce::String& filter) { return filter.isEmpty() || name.containsIgnoreCase (filter); }
+} // namespace
+
+class BrowserPanel::TabBar final : public juce::Component
+{
+public:
+    explicit TabBar (BrowserPanel& p) : panel (p) { setRepaintsOnMouseActivity (true); }
+
+    void paint (juce::Graphics& g) override
+    {
+        g.fillAll (findColour (themePanelHeader).darker (0.15f));
+        paintTab (g, getLocalBounds().withWidth (getWidth() / 2), TRANS ("Assets"), panel.tab == Tab::Assets);
+        paintTab (g, getLocalBounds().withTrimmedLeft (getWidth() / 2), TRANS ("Project"), panel.tab == Tab::Project);
+    }
+
+    void mouseDown (const juce::MouseEvent& event) override { panel.setTab (event.x < getWidth() / 2 ? Tab::Assets : Tab::Project); }
+
+private:
+    void paintTab (juce::Graphics& g, juce::Rectangle<int> area, const juce::String& text, bool active) const
+    {
+        if (active)
+        {
+            g.setColour (findColour (themePanel));
+            g.fillRect (area);
+            g.setColour (findColour (themeAccent));
+            g.fillRect (area.withHeight (2));
+        }
+
+        const bool hovered = area.contains (getMouseXYRelative());
+        g.setColour (findColour (active || hovered ? themeText : themeTextDim));
+        g.setFont (juce::FontOptions (13.0f, active ? juce::Font::bold : juce::Font::plain));
+        g.drawText (text, area, juce::Justification::centred);
+    }
+
+    BrowserPanel& panel;
+};
+
+BrowserPanel::BrowserPanel (UiContext& c)
+    : ModelView (c), tabBar (std::make_unique<TabBar> (*this)), addFolderButton (Icon::Plus, TRANS ("Add a folder with your own sounds"))
+{
+    search.setTextToShowWhenEmpty (TRANS ("Search"), findColour (themeTextDim));
+    search.setFont (juce::FontOptions (13.0f));
+    search.setIndents (8, 5);
+    search.onTextChange = [this] { rebuild(); };
+    search.onEscapeKey = [this] { search.clear(); };
+    addFolderButton.onClick = [this] { chooseFolder(); };
+    tree.setRootItemVisible (false);
+    tree.setIndentSize (14);
+    tree.setDefaultOpenness (false);
+    for (juce::Component* child : std::initializer_list<juce::Component*>{tabBar.get(), &search, &addFolderButton, &tree})
+    {
+        addAndMakeVisible (child);
+    }
+
+    shownProject = describeProject();
+    rebuild();
+}
+
+BrowserPanel::~BrowserPanel() { tree.setRootItem (nullptr); }
+
+void BrowserPanel::setTab (Tab newTab)
+{
+    if (tab == newTab)
+        return;
+    if (!shownFiltered)
+    {
+        openness[static_cast<size_t> (tab)] = tree.getOpennessState (true);
+    }
+
+    tab = newTab;
+    tree.setRootItem (nullptr);
+    addFolderButton.setVisible (tab == Tab::Assets);
+    resized();
+    rebuild();
+    tabBar->repaint();
+}
+
+void BrowserPanel::paint (juce::Graphics& g) { g.fillAll (findColour (themePanel)); }
+
+void BrowserPanel::resized()
+{
+    juce::Rectangle<int> area = getLocalBounds();
+    tabBar->setBounds (area.removeFromTop (kTabHeight));
+    area.removeFromTop (6);
+    juce::Rectangle<int> header = area.removeFromTop (28).reduced (8, 0);
+    if (addFolderButton.isVisible())
+    {
+        addFolderButton.setBounds (header.removeFromRight (28));
+        header.removeFromRight (4);
+    }
+    search.setBounds (header);
+    area.removeFromTop (6);
+    tree.setBounds (area.withTrimmedLeft (2));
+}
+
+juce::String BrowserPanel::describeProject() const
+{
+    juce::String description;
+    for (const Pattern& pattern : context.project.getPatterns())
+    {
+        description << pattern.getId() << pattern.getName() << pattern.getColourValue().toString();
+    }
+    for (const Channel& channel : context.project.getChannels())
+    {
+        description << channel.getId() << channel.getName() << channel.getColourValue().toString();
+    }
+
+    return description;
+}
+
+void BrowserPanel::modelChanged()
+{
+    const juce::String description = describeProject();
+    if (description == shownProject)
+        return;
+
+    shownProject = description;
+    if (tab == Tab::Project)
+    {
+        rebuild();
+    }
+}
+
+void BrowserPanel::rebuild()
+{
+    const juce::String filter = search.getText().trim();
+    std::unique_ptr<juce::XmlElement>& saved = openness[static_cast<size_t> (tab)];
+    if (tree.getRootItem() != nullptr && !shownFiltered)
+    {
+        saved = tree.getOpennessState (true);
+    }
+
+    tree.setRootItem (nullptr);
+    root = std::make_unique<BrowserItem> ("root", juce::Colours::transparentBlack);
+    if (tab == Tab::Assets)
+    {
+        buildAssets (filter);
+    }
+    else
+    {
+        buildProject (filter);
+    }
+
+    tree.setRootItem (root.get());
+    shownFiltered = filter.isNotEmpty();
+    for (int i = 0; i < root->getNumSubItems(); ++i)
+    {
+        root->getSubItem (i)->setOpen (true);
+    }
+    if (!shownFiltered && saved != nullptr)
+    {
+        tree.restoreOpennessState (*saved, true);
+    }
+}
+
+void BrowserPanel::buildAssets (const juce::String& filter)
+{
+    BrowserItem* instruments = addCategory (*root, TRANS ("Instruments"), kInstrumentColour);
+    BrowserItem* effects = addCategory (*root, TRANS ("Effects"), kEffectColour);
+    for (const BuiltinInfo& info : getBuiltins())
+    {
+        if (info.kind == ProcessorKind::MidiFx || !matches (info.displayName, filter))
+            continue;
+
+        const bool isInstrument = info.kind == ProcessorKind::Instrument;
+        BrowserItem* item = new BrowserItem (info.displayName, isInstrument ? kInstrumentColour : kEffectColour);
+        item->asset =
+            Asset{isInstrument ? Asset::Kind::Instrument : Asset::Kind::Effect, makeBuiltinProcessorType (info.typeId), info.displayName};
+        if (isInstrument)
+        {
+            item->onOpen = [this, asset = *item->asset] { addToRack (context, asset); };
+        }
+        (isInstrument ? instruments : effects)->addSubItem (item);
+    }
+    if (effects->getNumSubItems() == 0 && filter.isEmpty())
+    {
+        effects->addSubItem (new BrowserItem (TRANS ("No effects available yet"), juce::Colours::transparentBlack));
+    }
+
+    BrowserItem* sounds = addCategory (*root, TRANS ("Sounds"), kSoundColour);
+    juce::Array<juce::File> folders = getSoundsFolder().findChildFiles (juce::File::findDirectories, false);
+    folders.sort();
+    const juce::Array<juce::File> userFolders = loadUserFolders();
+    if (filter.isNotEmpty())
+    {
+        folders.addArray (userFolders);
+        for (const juce::File& folder : folders)
+        {
+            for (const juce::DirectoryEntry& entry :
+                 juce::RangedDirectoryIterator (folder, true, getSoundWildcard(), juce::File::findFiles | juce::File::ignoreHiddenFiles))
+            {
+                const juce::File file = entry.getFile();
+                if (sounds->getNumSubItems() >= kMaximumMatches)
+                    return;
+                if (matches (file.getFileNameWithoutExtension(), filter))
+                {
+                    sounds->addSubItem (new FileItem (context, file, file.getFileNameWithoutExtension()));
+                }
+            }
+        }
+        return;
+    }
+
+    for (const juce::File& folder : folders)
+    {
+        sounds->addSubItem (new FileItem (context, folder, folder.getFileName()));
+    }
+
+    BrowserItem* own = addCategory (*root, TRANS ("My folders"), kSoundColour);
+    const juce::File music = juce::File::getSpecialLocation (juce::File::userMusicDirectory);
+    own->addSubItem (new FileItem (context, music, TRANS ("Music")));
+    for (const juce::File& folder : userFolders)
+    {
+        FileItem* item = new FileItem (context, folder, folder.getFileName());
+        item->onMenu = [this, folder]
+        {
+            const juce::Component::SafePointer<BrowserPanel> self (this);
+            juce::PopupMenu menu;
+            menu.addItem (TRANS ("Remove folder from the browser"),
+                          [self, folder]
+                          {
+                              if (self != nullptr)
+                              {
+                                  removeUserFolder (folder);
+                                  self->rebuild();
+                              }
+                          });
+            menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition());
+        };
+        own->addSubItem (item);
+    }
+}
+
+void BrowserPanel::buildProject (const juce::String& filter)
+{
+    BrowserItem* patterns = addCategory (*root, TRANS ("Patterns"), findColour (themeAccent));
+    for (const Pattern& pattern : context.project.getPatterns())
+    {
+        if (!matches (pattern.getName(), filter))
+            continue;
+
+        BrowserItem* item = new BrowserItem (pattern.getName(), pattern.getColourValue());
+        item->asset = Asset{Asset::Kind::Pattern, pattern.getId(), pattern.getName()};
+        item->onSelect = [this, id = pattern.getId()] { context.selectPattern (id); };
+        patterns->addSubItem (item);
+    }
+
+    BrowserItem* channels = addCategory (*root, TRANS ("Channels"), kChannelColour);
+    for (const Channel& channel : context.project.getChannels())
+    {
+        if (!matches (channel.getName(), filter))
+            continue;
+
+        BrowserItem* item = new BrowserItem (channel.getName(), channel.getColourValue());
+        item->onSelect = [this, id = channel.getId()] { context.selectChannel (id); };
+        item->onOpen = [this] { juce::NullCheckedInvocation::invoke (context.showPanel, PanelId::PianoRoll); };
+        channels->addSubItem (item);
+    }
+}
+
+void BrowserPanel::chooseFolder()
+{
+    chooser = std::make_unique<juce::FileChooser> (TRANS ("Add a folder with your own sounds"),
+                                                   juce::File::getSpecialLocation (juce::File::userHomeDirectory));
+    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
+                          [this] (const juce::FileChooser& result)
+                          {
+                              if (result.getResult().isDirectory())
+                              {
+                                  addUserFolder (result.getResult());
+                                  rebuild();
+                              }
+                          });
+}
+} // namespace syntra

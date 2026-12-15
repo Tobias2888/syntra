@@ -1,0 +1,174 @@
+#include "ui/Icons.h"
+
+#include "ui/Theme.h"
+
+namespace syntra
+{
+namespace
+{
+    constexpr float kIconSize = 24.0f;
+
+    void addLine (juce::Path& path, float x1, float y1, float x2, float y2)
+    {
+        path.startNewSubPath (x1, y1);
+        path.lineTo (x2, y2);
+    }
+
+    juce::Path stroked (const juce::Path& source)
+    {
+        juce::Path result;
+        juce::PathStrokeType (2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded).createStrokedPath (result, source);
+        return result;
+    }
+
+    juce::Path createChannelRack()
+    {
+        juce::Path path;
+        for (int row = 0; row < 3; ++row)
+        {
+            for (int column = 0; column < 4; ++column)
+            {
+                path.addRoundedRectangle (3.0f + static_cast<float> (column) * 4.8f, 5.0f + static_cast<float> (row) * 5.2f, 3.6f, 3.8f,
+                                          0.8f);
+            }
+        }
+
+        return path;
+    }
+
+    juce::Path createPianoRoll()
+    {
+        juce::Path path;
+        path.setUsingNonZeroWinding (false);
+        path.addRoundedRectangle (3.0f, 5.0f, 18.0f, 14.0f, 1.5f);
+        path.addRectangle (7.0f, 5.0f, 3.4f, 8.0f);
+        path.addRectangle (13.6f, 5.0f, 3.4f, 8.0f);
+        path.addRectangle (8.3f, 13.0f, 0.9f, 6.0f);
+        path.addRectangle (14.9f, 13.0f, 0.9f, 6.0f);
+        return path;
+    }
+
+    juce::Path createPlaylist()
+    {
+        juce::Path path;
+        path.addRoundedRectangle (3.0f, 5.0f, 9.0f, 3.8f, 1.0f);
+        path.addRoundedRectangle (8.0f, 10.1f, 13.0f, 3.8f, 1.0f);
+        path.addRoundedRectangle (5.0f, 15.2f, 8.0f, 3.8f, 1.0f);
+        return path;
+    }
+
+    juce::Path createMixer()
+    {
+        juce::Path path;
+        for (int i = 0; i < 3; ++i)
+        {
+            const float x = 5.0f + static_cast<float> (i) * 7.0f;
+            const float cap = i == 1 ? 13.0f : 7.0f;
+            path.addRoundedRectangle (x - 0.8f, 4.0f, 1.6f, 16.0f, 0.8f);
+            path.addRoundedRectangle (x - 2.6f, cap, 5.2f, 4.0f, 1.0f);
+        }
+
+        return path;
+    }
+
+    juce::Path createBrowser()
+    {
+        juce::Path path;
+        path.startNewSubPath (3.0f, 6.0f);
+        path.lineTo (9.5f, 6.0f);
+        path.lineTo (11.5f, 8.5f);
+        path.lineTo (21.0f, 8.5f);
+        path.lineTo (21.0f, 19.0f);
+        path.lineTo (3.0f, 19.0f);
+        path.closeSubPath();
+        return path;
+    }
+
+    juce::Path createMetronome()
+    {
+        juce::Path path;
+        path.startNewSubPath (9.5f, 4.0f);
+        path.lineTo (14.5f, 4.0f);
+        path.lineTo (18.5f, 20.0f);
+        path.lineTo (5.5f, 20.0f);
+        path.closeSubPath();
+        addLine (path, 12.0f, 16.0f, 18.5f, 6.5f);
+        return stroked (path);
+    }
+} // namespace
+
+juce::Path createIcon (Icon icon)
+{
+    juce::Path path;
+    switch (icon)
+    {
+    case Icon::Play:
+        path.addTriangle (7.0f, 4.5f, 20.0f, 12.0f, 7.0f, 19.5f);
+        return path;
+    case Icon::Stop:
+        path.addRoundedRectangle (6.0f, 6.0f, 12.0f, 12.0f, 1.5f);
+        return path;
+    case Icon::Record:
+        path.addEllipse (6.0f, 6.0f, 12.0f, 12.0f);
+        return path;
+    case Icon::Metronome:
+        return createMetronome();
+    case Icon::ChannelRack:
+        return createChannelRack();
+    case Icon::PianoRoll:
+        return createPianoRoll();
+    case Icon::Playlist:
+        return createPlaylist();
+    case Icon::Mixer:
+        return createMixer();
+    case Icon::Browser:
+        return createBrowser();
+    case Icon::Plus:
+        addLine (path, 12.0f, 5.5f, 12.0f, 18.5f);
+        addLine (path, 5.5f, 12.0f, 18.5f, 12.0f);
+        return stroked (path);
+    case Icon::Close:
+        addLine (path, 7.0f, 7.0f, 17.0f, 17.0f);
+        addLine (path, 17.0f, 7.0f, 7.0f, 17.0f);
+        return stroked (path);
+    case Icon::Previous:
+        addLine (path, 14.5f, 6.0f, 9.0f, 12.0f);
+        path.lineTo (14.5f, 18.0f);
+        return stroked (path);
+    case Icon::Next:
+        addLine (path, 9.5f, 6.0f, 15.0f, 12.0f);
+        path.lineTo (9.5f, 18.0f);
+        return stroked (path);
+    }
+
+    return path;
+}
+
+IconButton::IconButton (Icon icon, const juce::String& tooltip) : Button (tooltip), path (createIcon (icon))
+{
+    setTooltip (tooltip);
+    setWantsKeyboardFocus (false);
+    setMouseClickGrabsKeyboardFocus (false);
+}
+
+void IconButton::setActiveColour (juce::Colour colour) { activeColour = colour; }
+
+void IconButton::setFramed (bool shouldBeFramed) { framed = shouldBeFramed; }
+
+void IconButton::paintButton (juce::Graphics& g, bool highlighted, bool down)
+{
+    const juce::Rectangle<float> area = getLocalBounds().toFloat().reduced (0.5f);
+    const juce::Colour active = activeColour.isTransparent() ? findColour (themeAccent) : activeColour;
+    if (framed || highlighted)
+    {
+        const juce::Colour base = findColour (themeControl).brighter (down ? 0.2f : (highlighted ? 0.1f : 0.0f));
+        g.setColour (getToggleState() ? active.withAlpha (0.2f).overlaidWith (base.withAlpha (0.3f)) : base);
+        g.fillRoundedRectangle (area, 4.0f);
+    }
+
+    const float size = juce::jmin (area.getWidth(), area.getHeight()) * (framed ? 0.66f : 0.8f);
+    const juce::Rectangle<float> iconArea = juce::Rectangle<float> (size, size).withCentre (area.getCentre());
+    g.setColour (getToggleState() ? active : findColour (themeText).withAlpha (isEnabled() ? 0.85f : 0.3f));
+    g.fillPath (path, juce::AffineTransform::scale (size / kIconSize).translated (iconArea.getX(), iconArea.getY()));
+}
+} // namespace syntra

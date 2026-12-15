@@ -1,0 +1,115 @@
+#pragma once
+
+#include "ui/Theme.h"
+#include "ui/UiContext.h"
+
+#include <optional>
+
+namespace syntra
+{
+class ParameterSlider : public juce::Slider
+{
+public:
+    ParameterSlider (UiContext& context, const juce::String& editName, SliderStyle style, juce::Range<double> range, double defaultValue);
+
+    std::function<void (float, juce::UndoManager*)> onEdit;
+
+    void showValue (double value);
+
+    juce::String getTooltip() override;
+    void mouseDown (const juce::MouseEvent& event) override;
+    void mouseDrag (const juce::MouseEvent& event) override;
+    void mouseUp (const juce::MouseEvent& event) override;
+
+private:
+    void startedDragging() override;
+    void stoppedDragging() override;
+    void valueChanged() override;
+
+    UiContext& context;
+    juce::String editName;
+    double initialValue;
+    bool dragging = false;
+};
+
+class Knob final : public ParameterSlider
+{
+public:
+    Knob (UiContext& context, const juce::String& editName, juce::Range<double> range, double defaultValue);
+};
+
+class ValueBox final : public ParameterSlider
+{
+public:
+    ValueBox (UiContext& context, const juce::String& editName, juce::Range<double> range, double step, double defaultValue);
+
+    void paint (juce::Graphics& g) override;
+};
+
+class LedButton final : public juce::Button
+{
+public:
+    LedButton (const juce::String& tooltip, ThemeColour colour);
+
+    std::function<void (bool)> onPress;
+
+private:
+    void clicked (const juce::ModifierKeys& modifiers) override;
+    void paintButton (juce::Graphics& g, bool highlighted, bool down) override;
+
+    ThemeColour litColour;
+};
+
+class NameEditor final : public juce::TextEditor
+{
+public:
+    NameEditor();
+
+    void open (juce::Rectangle<int> area, const juce::String& name, std::function<void (const juce::String&)> newOnRename);
+
+private:
+    void finish (bool accept);
+
+    std::function<void (const juce::String&)> onRename;
+};
+
+class LevelMeter final : public juce::Component, private juce::Timer
+{
+public:
+    LevelMeter (UiContext& context, int insert);
+
+    void paint (juce::Graphics& g) override;
+
+private:
+    void timerCallback() override;
+
+    UiContext& context;
+    int insert;
+    MeterReading shown;
+};
+
+class Playhead final : public juce::Component, private juce::Timer
+{
+public:
+    static constexpr int kWidth = 13;
+    static constexpr int kHeadHeight = 9;
+
+    explicit Playhead (std::function<std::optional<float>()> position);
+
+    void paint (juce::Graphics& g) override;
+
+private:
+    void timerCallback() override;
+
+    std::function<std::optional<float>()> getPosition;
+};
+
+juce::String formatFader (double value);
+juce::String formatPan (double value);
+juce::String formatPosition (juce::int64 tick, juce::int64 barTicks, juce::int64 beatTicks);
+juce::String formatExactPosition (juce::int64 tick, juce::int64 barTicks, juce::int64 beatTicks);
+juce::String formatLength (juce::int64 ticks, juce::int64 beatTicks);
+void drawCursorTip (juce::Graphics& g, juce::Rectangle<int> area, juce::Point<float> cursor, const juce::String& text,
+                    const juce::Component& colours);
+void drawEmptyHint (juce::Graphics& g, juce::Rectangle<int> area, const juce::String& text, juce::Colour colour);
+} // namespace syntra

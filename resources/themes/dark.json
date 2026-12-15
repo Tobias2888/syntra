@@ -1,0 +1,21 @@
+{
+  "name": "SYNTRA Dark",
+  "colours": {
+    "background": "ff131619",
+    "panel": "ff23282d",
+    "panelHeader": "ff2d343a",
+    "canvas": "ff1a1e22",
+    "canvasAlt": "ff1f2428",
+    "grid": "ff2a3036",
+    "gridStrong": "ff414b54",
+    "control": "ff363e46",
+    "outline": "ff46515b",
+    "text": "ffe6eaed",
+    "textDim": "ff94a0aa",
+    "accent": "fff2a33a",
+    "accentText": "ff1b1f23",
+    "meter": "ff7bd36f",
+    "meterHigh": "fff2d04a",
+    "warning": "ffe5484d"
+  }
+}

@@ -22,15 +22,51 @@ target_compile_definitions(syntra-core PUBLIC SYNTRA_VERSION="${PROJECT_VERSION}
 
 # ---- syntra-instruments: built-in instruments and MIDI FX (Session B) ------------------------
 add_library(syntra-instruments STATIC
-    instruments/Instruments.cpp)
+    instruments/Instruments.cpp
+    instruments/Sampler.cpp)
 target_include_directories(syntra-instruments PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(syntra-instruments PUBLIC syntra-core PRIVATE syntra-warnings)
 
 # ---- syntra-ui: editors, windows, look and feel (Session B) ----------------------------------
+juce_add_binary_data(syntra-resources
+    HEADER_NAME "SyntraResources.h"
+    NAMESPACE syntraResources
+    SOURCES
+        ../resources/fonts/Inter-Regular.ttf
+        ../resources/fonts/Inter-SemiBold.ttf
+        ../resources/i18n/de.txt
+        ../resources/themes/dark.json)
+
 add_library(syntra-ui STATIC
-    ui/MainComponent.cpp)
+    content/StarterKit.cpp
+    ui/Assets.cpp
+    ui/BrowserPanel.cpp
+    ui/ChannelActions.cpp
+    ui/ChannelRack.cpp
+    ui/Controls.cpp
+    ui/Cursors.cpp
+    ui/DemoProject.cpp
+    ui/DockLayout.cpp
+    ui/HorizontalScroll.cpp
+    ui/Icons.cpp
+    ui/Localisation.cpp
+    ui/MainComponent.cpp
+    ui/MixerView.cpp
+    ui/NoteThumbnail.cpp
+    ui/PianoRoll.cpp
+    ui/PlaylistView.cpp
+    ui/SyntraLookAndFeel.cpp
+    ui/Theme.cpp
+    ui/TimeGrid.cpp
+    ui/Toolbar.cpp
+    ui/UiContext.cpp
+    ui/Workspace.cpp)
 target_include_directories(syntra-ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(syntra-ui PUBLIC syntra-core PRIVATE syntra-warnings)
+target_link_libraries(syntra-ui PUBLIC syntra-core syntra-instruments PRIVATE syntra-resources syntra-warnings)
+if(UNIX AND NOT APPLE)
+    find_package(X11 REQUIRED COMPONENTS Xi Xcursor)
+    target_link_libraries(syntra-ui PRIVATE X11::X11 X11::Xi X11::Xcursor)
+endif()
 
 # ---- syntra: the GUI application (Session B owns app/) ---------------------------------------
 juce_add_gui_app(syntra

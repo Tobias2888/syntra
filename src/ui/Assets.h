@@ -1,0 +1,39 @@
+#pragma once
+
+#include "ui/UiContext.h"
+
+#include <optional>
+
+namespace syntra
+{
+struct Asset
+{
+    enum class Kind
+    {
+        Instrument,
+        Effect,
+        Sound,
+        Pattern
+    };
+
+    Kind kind;
+    juce::String value;
+    juce::String name;
+
+    juce::var toDescription() const;
+    static std::optional<Asset> fromDescription (const juce::var& description);
+
+    bool isPlayable() const { return kind == Kind::Instrument || kind == Kind::Sound; }
+};
+
+juce::File getSoundsFolder();
+juce::String getSoundWildcard();
+juce::Array<juce::File> loadUserFolders();
+void addUserFolder (const juce::File& folder);
+void removeUserFolder (const juce::File& folder);
+
+Channel addAssetChannel (UiContext& context, const Asset& asset, juce::UndoManager* undo);
+void replaceChannelAsset (UiContext& context, Channel channel, const Asset& asset, juce::UndoManager* undo);
+Clip addAssetClip (UiContext& context, const Asset& asset, int track, juce::int64 start, juce::UndoManager* undo);
+bool addAssetEffect (MixerInsert insert, int slot, const Asset& asset, juce::UndoManager* undo);
+} // namespace syntra

@@ -1,0 +1,272 @@
+#include "ui/Toolbar.h"
+
+namespace syntra
+{
+namespace
+{
+    constexpr int kButtonSize = 34;
+    constexpr int kGap = 12;
+} // namespace
+
+class ModeSwitch final : public juce::Component, public juce::SettableTooltipClient
+{
+public:
+    explicit ModeSwitch (UiContext& c) : context (c) { setTooltip (TRANS ("Play the selected pattern or the whole song")); }
+
+    void refresh()
+    {
+        const PlayMode current = context.engine.getTransportState().mode;
+        if (current == mode)
+            return;
+
+        mode = current;
+        repaint();
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        juce::Rectangle<float> area = getLocalBounds().toFloat();
+        g.setColour (findColour (themeCanvas));
+        g.fillRoundedRectangle (area, 4.0f);
+        const juce::Rectangle<float> top = area.removeFromTop (area.getHeight() * 0.5f);
+        paintHalf (g, top, TRANS ("PATTERN"), mode == PlayMode::Pattern);
+        paintHalf (g, area, TRANS ("SONG"), mode == PlayMode::Song);
+    }
+
+    void mouseDown (const juce::MouseEvent& event) override
+    {
+        context.engine.setPlayMode (event.y < getHeight() / 2 ? PlayMode::Pattern : PlayMode::Song);
+        refresh();
+    }
+
+private:
+    void paintHalf (juce::Graphics& g, juce::Rectangle<float> area, const juce::String& text, bool active) const
+    {
+        if (active)
+        {
+            g.setColour (findColour (themeAccent));
+            g.fillRoundedRectangle (area.reduced (2.0f, 1.5f), 3.0f);
+        }
+
+        g.setColour (findColour (active ? themeAccentText : themeTextDim));
+        g.setFont (juce::FontOptions (10.5f, juce::Font::bold));
+        g.drawText (text, area, juce::Justification::centred);
+    }
+
+    UiContext& context;
+    PlayMode mode = PlayMode::Pattern;
+};
+
+Toolbar::Toolbar (UiContext& c)
+    : ModelView (c)
+    , modeSwitch (std::make_unique<ModeSwitch> (c))
+    , playButton (Icon::Play, TRANS ("Play or stop (Space)"))
+    , stopButton (Icon::Stop, TRANS ("Stop and return to the start"))
+    , recordButton (Icon::Record, TRANS ("Record"))
+    , metronomeButton (Icon::Metronome, TRANS ("Metronome"))
+    , tempo (c, TRANS ("Tempo"), {10.0, 999.0}, 0.1, 130.0)
+    , previousPattern (Icon::Previous, TRANS ("Previous pattern"))
+    , nextPattern (Icon::Next, TRANS ("Next pattern"))
+    , browserButton (Icon::Browser, TRANS ("Browser (Alt+F8)"))
+    , playlistButton (Icon::Playlist, TRANS ("Playlist (F5)"))
+    , rackButton (Icon::ChannelRack, TRANS ("Channel rack (F6)"))
+    , pianoButton (Icon::PianoRoll, TRANS ("Piano roll (F7)"))
+    , mixerButton (Icon::Mixer, TRANS ("Mixer (F9)"))
+    , masterVolume (c, TRANS ("Master volume"), {0.0, 1.0}, 0.8)
+    , masterMeter (c, 0)
+{
+    playButton.setActiveColour (findColour (themeMeter));
+    playButton.onClick = [this] { context.engine.togglePlay(); };
+    stopButton.onClick = [this]
+    {
+        context.engine.stop();
+        context.engine.setPositionTicks (0);
+    };
+    recordButton.setActiveColour (findColour (themeWarning));
+    recordButton.onClick = [this]
+    {
+        recordArmed = !recordArmed;
+        context.engine.setRecordArmed (recordArmed);
+        recordButton.setToggleState (recordArmed, juce::dontSendNotification);
+    };
+    metronomeButton.onClick = [this]
+    {
+        metronome = !metronome;
+        context.engine.setMetronome (metronome);
+        metronomeButton.setToggleState (metronome, juce::dontSendNotification);
+    };
+
+    tempo.setNumDecimalPlacesToDisplay (1);
+    tempo.onEdit = [this] (float value, juce::UndoManager* undo) { context.project.setBpm (static_cast<double> (value), undo); };
+    masterVolume.textFromValueFunction = formatFader;
+    masterVolume.onEdit = [this] (float value, juce::UndoManager* undo) { context.project.setMasterVolume (value, undo); };
+
+    patternBox.setWantsKeyboardFocus (false);
+    patternBox.setTooltip (TRANS ("Selected pattern"));
+    patternBox.onChange = [this]
+    {
+        const std::vector<Pattern> patterns = context.project.getPatterns();
+        const int index = patternBox.getSelectedItemIndex();
+        if (juce::isPositiveAndBelow (index, static_cast<int> (patterns.size())))
+        {
+            context.selectPattern (patterns[static_cast<size_t> (index)].getId());
+        }
+    };
+    previousPattern.onClick = [this] { stepPattern (-1); };
+    nextPattern.onClick = [this] { stepPattern (1); };
+
+    browserButton.onClick = [this] { juce::NullCheckedInvocation::invoke (onTogglePanel, PanelId::Browser); };
+    playlistButton.onClick = [this] { juce::NullCheckedInvocation::invoke (onTogglePanel, PanelId::Playlist); };
+    rackButton.onClick = [this] { juce::NullCheckedInvocation::invoke (onTogglePanel, PanelId::ChannelRack); };
+    pianoButton.onClick = [this] { juce::NullCheckedInvocation::invoke (onTogglePanel, PanelId::PianoRoll); };
+    mixerButton.onClick = [this] { juce::NullCheckedInvocation::invoke (onTogglePanel, PanelId::Mixer); };
+
+    for (juce::Component* child : std::initializer_list<juce::Component*>{
+             modeSwitch.get(), &playButton, &stopButton, &recordButton, &metronomeButton, &tempo, &patternBox, &previousPattern,
+             &nextPattern, &browserButton, &playlistButton, &rackButton, &pianoButton, &mixerButton, &masterVolume, &masterMeter})
+    {
+        addAndMakeVisible (child);
+    }
+
+    modelChanged();
+    timerCallback();
+    startTimerHz (30);
+}
+
+Toolbar::~Toolbar() { stopTimer(); }
+
+void Toolbar::setPanelState (PanelId id, bool open)
+{
+    switch (id)
+    {
+    case PanelId::ChannelRack:
+        rackButton.setToggleState (open, juce::dontSendNotification);
+        return;
+    case PanelId::Playlist:
+        playlistButton.setToggleState (open, juce::dontSendNotification);
+        return;
+    case PanelId::PianoRoll:
+        pianoButton.setToggleState (open, juce::dontSendNotification);
+        return;
+    case PanelId::Mixer:
+        mixerButton.setToggleState (open, juce::dontSendNotification);
+        return;
+    case PanelId::Browser:
+        browserButton.setToggleState (open, juce::dontSendNotification);
+        return;
+    }
+}
+
+void Toolbar::paint (juce::Graphics& g)
+{
+    const juce::Colour base = findColour (themePanelHeader);
+    g.setGradientFill (juce::ColourGradient::vertical (base.brighter (0.05f), 0.0f, base.darker (0.15f), static_cast<float> (getHeight())));
+    g.fillAll();
+    g.setColour (findColour (themeBackground));
+    g.fillRect (0, getHeight() - 1, getWidth(), 1);
+
+    g.setColour (findColour (themeCanvas));
+    g.fillRoundedRectangle (positionArea.toFloat(), 4.0f);
+    g.setColour (findColour (themeGridStrong));
+    g.drawRoundedRectangle (positionArea.toFloat().reduced (0.5f), 4.0f, 1.0f);
+    g.setColour (findColour (themeAccent));
+    g.setFont (juce::FontOptions (21.0f, juce::Font::bold));
+    g.drawText (positionText, positionArea, juce::Justification::centred);
+
+    g.setColour (findColour (themeTextDim));
+    g.setFont (juce::FontOptions (10.5f, juce::Font::bold));
+    g.drawText ("BPM", tempoLabelArea, juce::Justification::centredLeft);
+    juce::Rectangle<int> cpu = cpuArea;
+    g.drawText ("CPU", cpu.removeFromTop (cpu.getHeight() / 2), juce::Justification::centredBottom);
+    g.setColour (findColour (cpuPercent > 80 ? themeWarning : themeText));
+    g.setFont (juce::FontOptions (12.0f));
+    g.drawText (juce::String (cpuPercent) + "%", cpu, juce::Justification::centredTop);
+}
+
+void Toolbar::resized()
+{
+    juce::Rectangle<int> area = getLocalBounds().reduced (10, 0);
+    const auto place = [&area] (juce::Component& component, int width, int height)
+    {
+        component.setBounds (area.removeFromLeft (width).withSizeKeepingCentre (width, height));
+        area.removeFromLeft (4);
+    };
+
+    place (*modeSwitch, 68, 38);
+    place (playButton, kButtonSize, kButtonSize);
+    place (stopButton, kButtonSize, kButtonSize);
+    place (recordButton, kButtonSize, kButtonSize);
+    place (metronomeButton, kButtonSize, kButtonSize);
+    area.removeFromLeft (kGap);
+    positionArea = area.removeFromLeft (124).withSizeKeepingCentre (124, kButtonSize);
+    area.removeFromLeft (kGap);
+    place (tempo, 62, 28);
+    tempoLabelArea = area.removeFromLeft (28);
+    area.removeFromLeft (kGap);
+    place (previousPattern, 24, 28);
+    place (patternBox, 150, 28);
+    place (nextPattern, 24, 28);
+
+    juce::Rectangle<int> right = getLocalBounds().reduced (10, 0);
+    masterMeter.setBounds (right.removeFromRight (14).withSizeKeepingCentre (14, 40));
+    right.removeFromRight (6);
+    masterVolume.setBounds (right.removeFromRight (38).withSizeKeepingCentre (38, 38));
+    right.removeFromRight (6);
+    cpuArea = right.removeFromRight (36);
+    right.removeFromRight (kGap);
+    for (IconButton* button : {&mixerButton, &pianoButton, &rackButton, &playlistButton, &browserButton})
+    {
+        button->setBounds (right.removeFromRight (kButtonSize).withSizeKeepingCentre (kButtonSize, kButtonSize));
+        right.removeFromRight (4);
+    }
+}
+
+void Toolbar::modelChanged()
+{
+    const Pattern selected = context.getSelectedPattern();
+    patternBox.clear (juce::dontSendNotification);
+    int id = 1;
+    for (const Pattern& pattern : context.project.getPatterns())
+    {
+        patternBox.addItem (pattern.getName().isEmpty() ? juce::String ("-") : pattern.getName(), id);
+        if (pattern == selected)
+        {
+            patternBox.setSelectedId (id, juce::dontSendNotification);
+        }
+        ++id;
+    }
+
+    tempo.showValue (context.project.getBpm());
+    masterVolume.showValue (context.project.getMasterVolume());
+}
+
+void Toolbar::timerCallback()
+{
+    const TransportState transport = context.engine.getTransportState();
+    playButton.setToggleState (transport.playing, juce::dontSendNotification);
+    modeSwitch->refresh();
+
+    const Pattern pattern = context.getSelectedPattern();
+    const bool wraps = transport.mode == PlayMode::Pattern && pattern.isValid();
+    const juce::int64 tick = wraps ? transport.tick % pattern.getLengthTicks() : transport.tick;
+    const juce::String position = formatPosition (tick, context.getBarTicks(), context.getBeatTicks());
+    const int cpu = juce::roundToInt (context.engine.getCpuLoad() * 100.0f);
+    if (position == positionText && cpu == cpuPercent)
+        return;
+
+    positionText = position;
+    cpuPercent = cpu;
+    repaint (positionArea);
+    repaint (cpuArea);
+}
+
+void Toolbar::stepPattern (int direction)
+{
+    const std::vector<Pattern> patterns = context.project.getPatterns();
+    const int index = patternBox.getSelectedItemIndex() + direction;
+    if (juce::isPositiveAndBelow (index, static_cast<int> (patterns.size())))
+    {
+        context.selectPattern (patterns[static_cast<size_t> (index)].getId());
+    }
+}
+} // namespace syntra

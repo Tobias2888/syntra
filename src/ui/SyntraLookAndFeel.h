@@ -1,0 +1,39 @@
+#pragma once
+
+#include "ui/Theme.h"
+
+#include <juce_gui_basics/juce_gui_basics.h>
+
+namespace syntra
+{
+class SyntraLookAndFeel final : public juce::LookAndFeel_V4
+{
+public:
+    explicit SyntraLookAndFeel (const Theme& theme = Theme::createDark());
+
+    void applyTheme (const Theme& theme);
+
+    juce::Typeface::Ptr getTypefaceForFont (const juce::Font& font) override;
+    void drawRotarySlider (juce::Graphics& g, int x, int y, int width, int height, float position, float startAngle, float endAngle,
+                           juce::Slider& slider) override;
+    void drawButtonBackground (juce::Graphics& g, juce::Button& button, const juce::Colour& colour, bool highlighted, bool down) override;
+    void drawLinearSlider (juce::Graphics& g, int x, int y, int width, int height, float position, float minimum, float maximum,
+                           juce::Slider::SliderStyle style, juce::Slider& slider) override;
+    void drawComboBox (juce::Graphics& g, int width, int height, bool down, int buttonX, int buttonY, int buttonWidth, int buttonHeight,
+                       juce::ComboBox& box) override;
+    void drawScrollbar (juce::Graphics& g, juce::ScrollBar& bar, int x, int y, int width, int height, bool vertical, int thumbStart,
+                        int thumbSize, bool over, bool down) override;
+    void drawMenuBarBackground (juce::Graphics& g, int width, int height, bool active, juce::MenuBarComponent& menuBar) override;
+    juce::Font getMenuBarFont (juce::MenuBarComponent& menuBar, int index, const juce::String& text) override;
+    void drawTreeviewPlusMinusBox (juce::Graphics& g, const juce::Rectangle<float>& area, juce::Colour background, bool open,
+                                   bool over) override;
+    juce::Font getPopupMenuFont() override;
+    juce::Font getComboBoxFont (juce::ComboBox& box) override;
+    juce::Font getTextButtonFont (juce::TextButton& button, int height) override;
+    int getDefaultScrollbarWidth() override;
+
+private:
+    juce::Typeface::Ptr regular;
+    juce::Typeface::Ptr semiBold;
+};
+} // namespace syntra

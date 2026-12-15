@@ -1,0 +1,81 @@
+#include "ui/TimeGrid.h"
+
+#include "ui/Theme.h"
+
+namespace syntra
+{
+namespace
+{
+    constexpr double kMinimumLineGap = 7.0;
+    constexpr double kMinimumLabelGap = 34.0;
+} // namespace
+
+float TimeGrid::tickToX (juce::int64 tick) const { return static_cast<float> ((static_cast<double> (tick) - scrollTick) * pixelsPerTick); }
+
+juce::int64 TimeGrid::xToTick (float x) const
+{
+    return juce::jmax (static_cast<juce::int64> (0), static_cast<juce::int64> (static_cast<double> (x) / pixelsPerTick + scrollTick));
+}
+
+juce::int64 TimeGrid::snapDown (juce::int64 tick) const { return tick - tick % snapTicks; }
+
+juce::int64 TimeGrid::snapNearest (juce::int64 tick) const { return snapDown (tick + snapTicks / 2); }
+
+float TimeGrid::lengthToWidth (juce::int64 ticks) const { return static_cast<float> (static_cast<double> (ticks) * pixelsPerTick); }
+
+void TimeGrid::zoom (double factor, float anchorX, double minimum, double maximum)
+{
+    const double anchorTick = static_cast<double> (anchorX) / pixelsPerTick + scrollTick;
+    pixelsPerTick = juce::jlimit (minimum, maximum, pixelsPerTick * factor);
+    scrollTick = juce::jmax (0.0, anchorTick - static_cast<double> (anchorX) / pixelsPerTick);
+}
+
+void TimeGrid::drawLines (juce::Graphics& g, juce::Rectangle<int> area, const juce::Component& colours) const
+{
+    juce::int64 spacing = juce::jmax (snapTicks, static_cast<juce::int64> (60));
+    while (static_cast<double> (spacing) * pixelsPerTick < kMinimumLineGap)
+    {
+        spacing = spacing < beatTicks ? juce::jmin (beatTicks, spacing * 2) : (spacing < barTicks ? barTicks : spacing * 2);
+    }
+
+    const juce::int64 first = xToTick (0.0f) / spacing * spacing;
+    for (juce::int64 tick = first; tickToX (tick) < static_cast<float> (area.getWidth()); tick += spacing)
+    {
+        const float x = tickToX (tick);
+        if (x < 0.0f)
+            continue;
+
+        const bool isBar = tick % barTicks == 0;
+        const bool isBeat = tick % beatTicks == 0;
+        const juce::Colour strong = colours.findColour (themeGridStrong);
+        g.setColour (isBar ? strong : (isBeat ? strong.withAlpha (0.5f) : colours.findColour (themeGrid)));
+        g.drawVerticalLine (area.getX() + juce::roundToInt (x), static_cast<float> (area.getY()), static_cast<float> (area.getBottom()));
+    }
+}
+
+void TimeGrid::drawRuler (juce::Graphics& g, juce::Rectangle<int> area, const juce::Component& colours) const
+{
+    g.setColour (colours.findColour (themePanelHeader));
+    g.fillRect (area);
+
+    juce::int64 spacing = barTicks;
+    while (static_cast<double> (spacing) * pixelsPerTick < kMinimumLabelGap)
+    {
+        spacing *= 2;
+    }
+
+    g.setFont (juce::FontOptions (11.0f));
+    const juce::int64 first = xToTick (0.0f) / spacing * spacing;
+    for (juce::int64 tick = first; tickToX (tick) < static_cast<float> (area.getWidth()); tick += spacing)
+    {
+        const int x = area.getX() + juce::roundToInt (tickToX (tick));
+        if (x < area.getX())
+            continue;
+
+        g.setColour (colours.findColour (themeOutline));
+        g.fillRect (x, area.getY() + 4, 1, area.getHeight() - 4);
+        g.setColour (colours.findColour (themeTextDim));
+        g.drawText (juce::String (tick / barTicks + 1), x + 4, area.getY(), 40, area.getHeight(), juce::Justification::centredLeft);
+    }
+}
+} // namespace syntra

@@ -7,8 +7,13 @@ add_executable(syntra-tests
     engine/SequenceTests.cpp
     mcp/ToolRegistryTests.cpp
     mcp/McpProtocolTests.cpp
-    io/IoTests.cpp)
-target_link_libraries(syntra-tests PRIVATE syntra-core Catch2::Catch2 syntra-warnings)
+    io/IoTests.cpp
+    instruments/SamplerTests.cpp
+    ui/LocalisationTests.cpp
+    ui/LookAndFeelTests.cpp
+    ui/PanelTests.cpp)
+target_link_libraries(syntra-tests PRIVATE syntra-ui syntra-core Catch2::Catch2 syntra-warnings)
+target_compile_definitions(syntra-tests PRIVATE SYNTRA_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 
 include(${Catch2_SOURCE_DIR}/extras/Catch.cmake)
 catch_discover_tests(syntra-tests DISCOVERY_MODE PRE_TEST)
@@ -21,4 +26,7 @@ if(Python3_FOUND AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/mcp/test_mcp.py
                 --cli $<TARGET_FILE:syntra-cli> --bridge $<TARGET_FILE:syntra-mcp>)
     set_tests_properties(mcp_end_to_end PROPERTIES TIMEOUT 180)
+endif()
+if(Python3_FOUND AND Python3_VERSION VERSION_GREATER_EQUAL 3.11)
+    add_test(NAME content-scripts COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/content/test_fetch_content.py)
 endif()

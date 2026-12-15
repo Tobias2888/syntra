@@ -1,0 +1,719 @@
+#include "ui/PlaylistView.h"
+
+#include "ui/Assets.h"
+#include "ui/Cursors.h"
+#include "ui/NoteThumbnail.h"
+#include "ui/TimeGrid.h"
+
+namespace syntra
+{
+namespace
+{
+    constexpr int kToolbarHeight = 36;
+    constexpr int kPickerWidth = 128;
+    constexpr int kPickerRowHeight = 40;
+    constexpr int kRulerHeight = 22;
+    constexpr int kTrackHeaderWidth = 112;
+    constexpr int kScrollBarSize = 12;
+    constexpr float kClipHeaderHeight = 14.0f;
+    constexpr float kResizeEdge = 7.0f;
+    constexpr juce::int64 kShortestClip = 60;
+    constexpr std::array<juce::uint32, 8> kPatternColours{0xff5fa8d3, 0xffe07a5f, 0xff81b29a, 0xfff2cc8f,
+                                                          0xffb388eb, 0xff4ecdc4, 0xffff6b9d, 0xffc7d36f};
+} // namespace
+
+class PatternPicker final : public juce::Component
+{
+public:
+    explicit PatternPicker (UiContext& c) : context (c) { addChildComponent (nameEditor); }
+
+    juce::Rectangle<int> renameSelected()
+    {
+        const Pattern selected = context.getSelectedPattern();
+        int y = 0;
+        for (const Pattern& pattern : context.project.getPatterns())
+        {
+            if (pattern == selected)
+            {
+                break;
+            }
+            y += kPickerRowHeight;
+        }
+
+        const juce::Rectangle<int> row (0, y, getWidth(), kPickerRowHeight);
+        if (selected.isValid())
+        {
+            nameEditor.open (row.reduced (4, 2).withHeight (22), selected.getName(), [this, selected] (const juce::String& name)
+                             { Pattern (selected).setName (name, context.beginEdit (TRANS ("Rename pattern"))); });
+        }
+        return row;
+    }
+
+    void refresh()
+    {
+        setSize (getWidth(), static_cast<int> (context.project.getPatterns().size()) * kPickerRowHeight);
+        repaint();
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        const Pattern selected = context.getSelectedPattern();
+        int y = 0;
+        for (const Pattern& pattern : context.project.getPatterns())
+        {
+            const juce::Rectangle<float> area = juce::Rectangle<int> (0, y, getWidth(), kPickerRowHeight).toFloat().reduced (4.0f, 2.0f);
+            const bool isSelected = pattern == selected;
+            g.setColour (pattern.getColourValue().interpolatedWith (findColour (themePanel), isSelected ? 0.55f : 0.78f));
+            g.fillRoundedRectangle (area, 4.0f);
+            g.setColour (findColour (isSelected ? themeText : themeTextDim));
+            g.setFont (juce::FontOptions (12.0f, isSelected ? juce::Font::bold : juce::Font::plain));
+            g.drawText (pattern.getName(), area.reduced (8.0f, 2.0f).withHeight (15.0f), juce::Justification::centredLeft);
+
+            const juce::Rectangle<float> notes = area.reduced (8.0f, 3.0f).withTrimmedTop (15.0f);
+            drawPatternNotes (g, pattern, notes, static_cast<double> (notes.getWidth()) / static_cast<double> (pattern.getLengthTicks()), 0,
+                              pattern.getColourValue().withAlpha (0.9f));
+            if (isSelected)
+            {
+                g.setColour (findColour (themeAccent));
+                g.drawRoundedRectangle (area.reduced (0.5f), 4.0f, 1.2f);
+            }
+            y += kPickerRowHeight;
+        }
+    }
+
+    void mouseDown (const juce::MouseEvent& event) override
+    {
+        const std::vector<Pattern> patterns = context.project.getPatterns();
+        const int index = event.y / kPickerRowHeight;
+        if (juce::isPositiveAndBelow (index, static_cast<int> (patterns.size())))
+        {
+            context.selectPattern (patterns[static_cast<size_t> (index)].getId());
+        }
+    }
+
+private:
+    UiContext& context;
+    NameEditor nameEditor;
+};
+
+class PlaylistCanvas final : public juce::Component, public juce::DragAndDropTarget, private juce::ScrollBar::Listener
+{
+public:
+    explicit PlaylistCanvas (UiContext& c)
+        : context (c), horizontal (false), vertical (true), playhead ([this] { return getPlayheadPosition(); })
+    {
+        grid.pixelsPerTick = 0.0062;
+        grid.snapTicks = kPpq * 4;
+        for (juce::ScrollBar* bar : {&horizontal, &vertical})
+        {
+            bar->setAutoHide (false);
+            bar->addListener (this);
+            addAndMakeVisible (*bar);
+        }
+        addChildComponent (playhead);
+    }
+
+    void setSnap (juce::int64 ticks)
+    {
+        grid.snapTicks = ticks;
+        repaint();
+    }
+
+    void refresh()
+    {
+        grid.beatTicks = context.getBeatTicks();
+        grid.barTicks = context.getBarTicks();
+        updateScrollBars();
+        repaint();
+    }
+
+    void resized() override
+    {
+        juce::Rectangle<int> area = getLocalBounds();
+        horizontal.setBounds (area.removeFromBottom (kScrollBarSize).withTrimmedLeft (kTrackHeaderWidth).withTrimmedRight (kScrollBarSize));
+        vertical.setBounds (area.removeFromRight (kScrollBarSize).withTrimmedTop (kRulerHeight));
+        playhead.setBounds (playhead.getX(), kRulerHeight - Playhead::kHeadHeight, Playhead::kWidth,
+                            juce::jmax (0, area.getHeight() - kRulerHeight + Playhead::kHeadHeight));
+        updateScrollBars();
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        g.fillAll (findColour (themeCanvas));
+        const juce::Rectangle<int> area = getClipArea();
+        {
+            const juce::Graphics::ScopedSaveState state (g);
+            g.reduceClipRegion (area);
+            paintTrackRows (g);
+            grid.drawLines (g, area, *this);
+            for (const Clip& clip : context.project.getClips())
+            {
+                paintClip (g, clip);
+            }
+        }
+        if (context.project.getClips().empty())
+        {
+            drawEmptyHint (g, area, TRANS ("Click to place the selected pattern"), findColour (themeTextDim));
+        }
+
+        paintTrackHeaders (g);
+        grid.drawRuler (g, getRulerArea(), *this);
+        g.setColour (findColour (themePanelHeader));
+        g.fillRect (0, 0, kTrackHeaderWidth, kRulerHeight);
+        if (!dropArea.isEmpty())
+        {
+            g.setColour (findColour (themeAccent).withAlpha (0.3f));
+            g.fillRoundedRectangle (dropArea, 3.0f);
+            g.setColour (findColour (themeAccent));
+            g.drawRoundedRectangle (dropArea, 3.0f, 1.5f);
+        }
+        drawCursorTip (g, getContentArea(), tipPosition, tipText, *this);
+    }
+
+    void mouseMove (const juce::MouseEvent& event) override
+    {
+        const Clip clip = findClipAt (event.position);
+        const bool overEdge = clip.isValid() && isOverEdge (clip, event.position);
+        if (overEdge)
+        {
+            setMouseCursor (juce::MouseCursor::LeftRightResizeCursor);
+            return;
+        }
+
+        const bool grabbable = clip.isValid() || getRulerArea().contains (event.getPosition());
+        setMouseCursor (grabbable ? getOpenHandCursor() : juce::MouseCursor (juce::MouseCursor::NormalCursor));
+    }
+
+    void mouseDown (const juce::MouseEvent& event) override
+    {
+        drag = Drag::None;
+        dragged = {};
+        if (getRulerArea().contains (event.getPosition()))
+        {
+            drag = Drag::Seek;
+            setMouseCursor (getClosedHandCursor());
+            mouseDrag (event);
+            return;
+        }
+
+        const int track = getTrackAt (event.position.y);
+        if (track < 0 || event.y < kRulerHeight)
+            return;
+        if (event.x < kTrackHeaderWidth)
+        {
+            toggleTrackMute (track, event.mods.isCommandDown());
+            return;
+        }
+        if (event.mods.isRightButtonDown())
+        {
+            context.beginEdit (TRANS ("Delete clips"));
+            drag = Drag::Erase;
+            mouseDrag (event);
+            return;
+        }
+
+        startClipDrag (track, event);
+    }
+
+    void mouseDrag (const juce::MouseEvent& event) override
+    {
+        const juce::int64 tick = grid.xToTick (event.position.x - static_cast<float> (kTrackHeaderWidth));
+        const bool free = event.mods.isAltDown();
+        if (drag == Drag::Seek)
+        {
+            const juce::int64 target = free ? tick : grid.snapNearest (tick);
+            context.engine.setPlayMode (PlayMode::Song);
+            context.engine.setPositionTicks (target);
+            showTip (event.position, formatExactPosition (target, grid.barTicks, grid.beatTicks));
+            return;
+        }
+        if (drag == Drag::Erase)
+        {
+            const Clip clip = findClipAt (event.position);
+            if (clip.isValid())
+            {
+                context.project.removeClip (clip.getId(), context.continueEdit());
+            }
+            return;
+        }
+        if (!dragged.isValid() || !event.mouseWasDraggedSinceMouseDown())
+            return;
+
+        juce::UndoManager* undo = context.continueEdit();
+        if (drag == Drag::Resize)
+        {
+            const juce::int64 end = free ? tick : grid.snapNearest (tick);
+            dragged.setLength (juce::jmax (free ? kShortestClip : grid.snapTicks, end - dragged.getStart()), undo);
+            updateClipTip (event.position);
+            return;
+        }
+
+        const int track = getTrackAt (event.position.y);
+        const juce::int64 start = juce::jmax (static_cast<juce::int64> (0), tick - grabOffset);
+        dragged.setStart (free ? start : grid.snapNearest (start), undo);
+        if (track >= 0)
+        {
+            dragged.setTrack (track, undo);
+        }
+        updateClipTip (event.position);
+    }
+
+    void mouseUp (const juce::MouseEvent& event) override
+    {
+        drag = Drag::None;
+        tipText.clear();
+        mouseMove (event);
+        repaint();
+    }
+
+    bool isInterestedInDragSource (const SourceDetails& details) override
+    {
+        const std::optional<Asset> asset = Asset::fromDescription (details.description);
+        return asset.has_value() && asset->kind != Asset::Kind::Effect;
+    }
+
+    void itemDragMove (const SourceDetails& details) override
+    {
+        const int track = getTrackAt (static_cast<float> (details.localPosition.y));
+        dropArea = {};
+        if (track >= 0 && getClipArea().contains (details.localPosition))
+        {
+            const juce::Range<float> range = getTrackRange (track);
+            const juce::int64 start = getDropTick (details);
+            dropArea = {static_cast<float> (kTrackHeaderWidth) + grid.tickToX (start), range.getStart(), grid.lengthToWidth (grid.barTicks),
+                        range.getLength()};
+            tipText = formatExactPosition (start, grid.barTicks, grid.beatTicks);
+            tipPosition = details.localPosition.toFloat();
+        }
+        repaint();
+    }
+
+    void itemDragExit (const SourceDetails&) override
+    {
+        dropArea = {};
+        tipText.clear();
+        repaint();
+    }
+
+    void itemDropped (const SourceDetails& details) override
+    {
+        const std::optional<Asset> asset = Asset::fromDescription (details.description);
+        const int track = getTrackAt (static_cast<float> (details.localPosition.y));
+        itemDragExit (details);
+        if (!asset.has_value() || track < 0 || !getClipArea().contains (details.localPosition))
+            return;
+
+        addAssetClip (context, *asset, track, getDropTick (details), context.beginEdit (TRANS ("Place clip")));
+    }
+
+    void mouseDoubleClick (const juce::MouseEvent& event) override
+    {
+        if (findClipAt (event.position).isValid())
+        {
+            juce::NullCheckedInvocation::invoke (context.showPanel, PanelId::ChannelRack);
+        }
+    }
+
+    void mouseWheelMove (const juce::MouseEvent& event, const juce::MouseWheelDetails& wheel) override
+    {
+        if (event.mods.isCommandDown())
+        {
+            grid.zoom (std::exp (wheel.deltaY * 1.2f), event.position.x - static_cast<float> (kTrackHeaderWidth), 0.0005, 0.2);
+        }
+        else
+        {
+            const float sideways = event.mods.isShiftDown() ? wheel.deltaY : wheel.deltaX;
+            grid.scrollTick = juce::jmax (0.0, grid.scrollTick - static_cast<double> (sideways) * 400.0 / grid.pixelsPerTick);
+            scrollY -= event.mods.isShiftDown() ? 0.0f : wheel.deltaY * 200.0f;
+        }
+
+        updateScrollBars();
+        repaint();
+    }
+
+private:
+    enum class Drag
+    {
+        None,
+        Seek,
+        Erase,
+        Move,
+        Resize
+    };
+
+    juce::Rectangle<int> getContentArea() const
+    {
+        return getLocalBounds().withTrimmedRight (kScrollBarSize).withTrimmedBottom (kScrollBarSize);
+    }
+    juce::Rectangle<int> getRulerArea() const { return getContentArea().withHeight (kRulerHeight).withTrimmedLeft (kTrackHeaderWidth); }
+    juce::Rectangle<int> getClipArea() const { return getContentArea().withTrimmedTop (kRulerHeight).withTrimmedLeft (kTrackHeaderWidth); }
+
+    juce::Range<float> getTrackRange (int index) const
+    {
+        float y = static_cast<float> (kRulerHeight) - scrollY;
+        for (const Track& track : context.project.getTracks())
+        {
+            const float height = static_cast<float> (track.getHeight());
+            if (track.getIndex() == index)
+                return {y, y + height};
+
+            y += height;
+        }
+
+        return {};
+    }
+
+    int getTrackAt (float y) const
+    {
+        for (const Track& track : context.project.getTracks())
+        {
+            if (getTrackRange (track.getIndex()).contains (y))
+                return track.getIndex();
+        }
+
+        return -1;
+    }
+
+    juce::Rectangle<float> getClipBounds (const Clip& clip) const
+    {
+        const juce::Range<float> track = getTrackRange (clip.getTrack());
+        return {static_cast<float> (kTrackHeaderWidth) + grid.tickToX (clip.getStart()), track.getStart(),
+                grid.lengthToWidth (clip.getLength()), track.getLength()};
+    }
+
+    Clip findClipAt (juce::Point<float> position) const
+    {
+        if (!getClipArea().toFloat().contains (position))
+            return {};
+
+        const std::vector<Clip> clips = context.project.getClips();
+        for (auto clip = clips.rbegin(); clip != clips.rend(); ++clip)
+        {
+            if (getClipBounds (*clip).contains (position))
+                return *clip;
+        }
+
+        return {};
+    }
+
+    bool isOverEdge (const Clip& clip, juce::Point<float> position) const
+    {
+        const juce::Rectangle<float> bounds = getClipBounds (clip);
+        return position.x > bounds.getRight() - juce::jmin (kResizeEdge, bounds.getWidth() * 0.4f);
+    }
+
+    juce::int64 getDropTick (const SourceDetails& details) const
+    {
+        return grid.snapDown (grid.xToTick (static_cast<float> (details.localPosition.x - kTrackHeaderWidth)));
+    }
+
+    void showTip (juce::Point<float> position, const juce::String& text)
+    {
+        tipPosition = position;
+        tipText = text;
+        repaint();
+    }
+
+    void updateClipTip (juce::Point<float> position)
+    {
+        const juce::String start = formatExactPosition (dragged.getStart(), grid.barTicks, grid.beatTicks);
+        showTip (position, drag == Drag::Resize ? start + "   " + formatLength (dragged.getLength(), grid.beatTicks) : start);
+    }
+
+    void toggleTrackMute (int index, bool solo)
+    {
+        if (solo)
+        {
+            context.toggleTrackSolo (index);
+            return;
+        }
+
+        for (Track track : context.project.getTracks())
+        {
+            if (track.getIndex() == index)
+            {
+                track.setMuted (!track.isMuted(), context.beginEdit (TRANS ("Mute track")));
+            }
+        }
+    }
+
+    void startClipDrag (int track, const juce::MouseEvent& event)
+    {
+        const juce::int64 tick = grid.xToTick (event.position.x - static_cast<float> (kTrackHeaderWidth));
+        dragged = findClipAt (event.position);
+        if (dragged.isValid())
+        {
+            context.beginEdit (TRANS ("Move clip"));
+            const bool resizing = isOverEdge (dragged, event.position);
+            drag = resizing ? Drag::Resize : Drag::Move;
+            setMouseCursor (resizing ? juce::MouseCursor (juce::MouseCursor::LeftRightResizeCursor) : getClosedHandCursor());
+            grabOffset = tick - dragged.getStart();
+            if (dragged.getKind() == "pattern")
+            {
+                context.selectPattern (dragged.getRefId());
+            }
+            return;
+        }
+
+        const Pattern pattern = context.getSelectedPattern();
+        if (!pattern.isValid())
+            return;
+
+        const bool resizing = event.mods.isShiftDown();
+        const juce::int64 start = event.mods.isAltDown() ? tick : grid.snapDown (tick);
+        dragged = context.project.addClip ("pattern", pattern.getId(), track, start, pattern.getLengthTicks(),
+                                           context.beginEdit (TRANS ("Place clip")));
+        drag = resizing ? Drag::Resize : Drag::Move;
+        setMouseCursor (resizing ? juce::MouseCursor (juce::MouseCursor::LeftRightResizeCursor) : getClosedHandCursor());
+        grabOffset = tick - start;
+        updateClipTip (event.position);
+    }
+
+    void updateScrollBars()
+    {
+        const juce::Rectangle<int> area = getClipArea();
+        juce::int64 end = grid.barTicks * 32;
+        for (const Clip& clip : context.project.getClips())
+        {
+            end = juce::jmax (end, clip.getStart() + clip.getLength() + grid.barTicks * 8);
+        }
+
+        const double visibleTicks = static_cast<double> (juce::jmax (1, area.getWidth())) / grid.pixelsPerTick;
+        horizontal.setRangeLimits (0.0, juce::jmax (static_cast<double> (end), grid.scrollTick + visibleTicks), juce::dontSendNotification);
+        horizontal.setCurrentRange (grid.scrollTick, visibleTicks, juce::dontSendNotification);
+
+        float total = 0.0f;
+        for (const Track& track : context.project.getTracks())
+        {
+            total += static_cast<float> (track.getHeight());
+        }
+        const float visible = static_cast<float> (juce::jmax (1, area.getHeight()));
+        scrollY = juce::jlimit (0.0f, juce::jmax (0.0f, total - visible), scrollY);
+        vertical.setRangeLimits (0.0, juce::jmax (total, visible), juce::dontSendNotification);
+        vertical.setCurrentRange (scrollY, visible, juce::dontSendNotification);
+    }
+
+    void scrollBarMoved (juce::ScrollBar* bar, double start) override
+    {
+        if (bar == &horizontal)
+        {
+            grid.scrollTick = start;
+        }
+        else
+        {
+            scrollY = static_cast<float> (start);
+        }
+        repaint();
+    }
+
+    std::optional<float> getPlayheadPosition() const
+    {
+        const TransportState transport = context.engine.getTransportState();
+        const float x = static_cast<float> (kTrackHeaderWidth) + grid.tickToX (transport.tick);
+        const juce::Rectangle<float> area = getClipArea().toFloat();
+        if (transport.mode != PlayMode::Song || x < area.getX() || x > area.getRight())
+            return std::nullopt;
+
+        return x;
+    }
+
+    void paintTrackRows (juce::Graphics& g) const
+    {
+        const juce::Rectangle<int> area = getClipArea();
+        for (const Track& track : context.project.getTracks())
+        {
+            const juce::Range<float> range = getTrackRange (track.getIndex());
+            const juce::Rectangle<float> row (static_cast<float> (area.getX()), range.getStart(), static_cast<float> (area.getWidth()),
+                                              range.getLength());
+            g.setColour (findColour (track.getIndex() % 2 == 0 ? themeCanvasAlt : themeCanvas));
+            g.fillRect (row);
+            g.setColour (findColour (themeGrid));
+            g.fillRect (row.withTop (row.getBottom() - 1.0f));
+        }
+    }
+
+    void paintTrackHeaders (juce::Graphics& g) const
+    {
+        const juce::Rectangle<int> area = getContentArea().withTrimmedTop (kRulerHeight).withWidth (kTrackHeaderWidth);
+        const juce::Graphics::ScopedSaveState state (g);
+        g.reduceClipRegion (area);
+        g.fillAll (findColour (themePanel));
+        for (const Track& track : context.project.getTracks())
+        {
+            const juce::Range<float> range = getTrackRange (track.getIndex());
+            const juce::Rectangle<float> row (0.0f, range.getStart(), static_cast<float> (kTrackHeaderWidth), range.getLength());
+            g.setColour (findColour (themePanelHeader).withAlpha (track.getIndex() % 2 == 0 ? 0.9f : 0.5f));
+            g.fillRect (row.withTrimmedBottom (1.0f));
+            g.setColour (track.getColourValue());
+            g.fillRect (row.withWidth (3.0f).withTrimmedBottom (1.0f));
+            g.setColour (findColour (track.isMuted() ? themeTextDim : themeText));
+            g.setFont (juce::FontOptions (12.0f));
+            g.drawText (track.getName(), row.reduced (10.0f, 0.0f).withTrimmedRight (14.0f), juce::Justification::centredLeft);
+
+            const juce::Rectangle<float> led = juce::Rectangle<float> (8.0f, 8.0f).withCentre ({row.getRight() - 12.0f, row.getCentreY()});
+            g.setColour (findColour (track.isMuted() ? themeBackground : themeMeter));
+            g.fillEllipse (led);
+            g.setColour (findColour (themeOutline));
+            g.drawEllipse (led, 1.0f);
+        }
+    }
+
+    void paintClip (juce::Graphics& g, const Clip& clip) const
+    {
+        const juce::Rectangle<float> bounds = getClipBounds (clip).reduced (0.5f, 1.0f);
+        if (!bounds.intersects (getClipArea().toFloat()))
+            return;
+
+        const Pattern pattern = context.project.findPattern (clip.getRefId());
+        const Automation automation = context.project.findAutomation (clip.getRefId());
+        const bool isPattern = clip.getKind() == "pattern";
+        const juce::Colour colour = isPattern && pattern.isValid() ? pattern.getColourValue() : findColour (themeAccent);
+        const float alpha = clip.isMuted() ? 0.35f : 1.0f;
+
+        g.setColour (colour.interpolatedWith (findColour (themeCanvas), 0.68f).withMultipliedAlpha (alpha));
+        g.fillRoundedRectangle (bounds, 3.0f);
+        {
+            const juce::Graphics::ScopedSaveState state (g);
+            g.reduceClipRegion (bounds.withHeight (kClipHeaderHeight).toNearestInt());
+            g.setColour (colour.withMultipliedAlpha (0.85f * alpha));
+            g.fillRoundedRectangle (bounds.withHeight (kClipHeaderHeight + 4.0f), 3.0f);
+            g.setColour (colour.contrasting (0.9f).withMultipliedAlpha (alpha));
+            g.setFont (juce::FontOptions (11.0f, juce::Font::bold));
+            const juce::String name = isPattern ? pattern.getName() : (automation.isValid() ? automation.getName() : TRANS ("Audio"));
+            g.drawText (name, bounds.withHeight (kClipHeaderHeight).reduced (5.0f, 0.0f), juce::Justification::centredLeft);
+        }
+
+        const juce::Rectangle<float> body = bounds.withTrimmedTop (kClipHeaderHeight + 2.0f).withTrimmedBottom (3.0f);
+        if (isPattern)
+        {
+            drawPatternNotes (g, pattern, body, grid.pixelsPerTick, clip.getOffset(), colour.brighter (0.35f).withMultipliedAlpha (alpha));
+        }
+        else if (automation.isValid())
+        {
+            paintAutomation (g, automation, body, colour.withMultipliedAlpha (alpha));
+        }
+
+        g.setColour (dragged == clip && drag != Drag::None ? findColour (themeText) : colour.darker (0.5f));
+        g.drawRoundedRectangle (bounds, 3.0f, 1.0f);
+    }
+
+    void paintAutomation (juce::Graphics& g, const Automation& automation, juce::Rectangle<float> area, juce::Colour colour) const
+    {
+        const std::vector<AutomationPoint> points = automation.getPoints();
+        if (points.empty())
+            return;
+
+        juce::Path line;
+        for (const AutomationPoint& point : points)
+        {
+            const juce::Point<float> position (area.getX() + grid.lengthToWidth (point.getTick()),
+                                               area.getBottom() - point.getValue() * area.getHeight());
+            if (line.isEmpty())
+            {
+                line.startNewSubPath (area.getX(), position.y);
+            }
+            line.lineTo (position);
+        }
+        line.lineTo (area.getRight(), line.getCurrentPosition().y);
+
+        juce::Path fill (line);
+        fill.lineTo (area.getBottomRight());
+        fill.lineTo (area.getBottomLeft());
+        fill.closeSubPath();
+        const juce::Graphics::ScopedSaveState state (g);
+        g.reduceClipRegion (area.expanded (0.0f, 2.0f).toNearestInt());
+        g.setColour (colour.withMultipliedAlpha (0.22f));
+        g.fillPath (fill);
+        g.setColour (colour);
+        g.strokePath (line, juce::PathStrokeType (1.6f));
+    }
+
+    UiContext& context;
+    TimeGrid grid;
+    juce::ScrollBar horizontal;
+    juce::ScrollBar vertical;
+    Playhead playhead;
+    float scrollY = 0.0f;
+    Drag drag = Drag::None;
+    Clip dragged;
+    juce::int64 grabOffset = 0;
+    juce::String tipText;
+    juce::Point<float> tipPosition;
+    juce::Rectangle<float> dropArea;
+};
+
+PlaylistView::PlaylistView (UiContext& c)
+    : ModelView (c)
+    , picker (std::make_unique<PatternPicker> (c))
+    , addPatternButton ("+  " + TRANS ("Pattern"))
+    , canvas (std::make_unique<PlaylistCanvas> (c))
+{
+    const juce::StringArray snapNames{TRANS ("Bar"), TRANS ("Beat"), "1/16"};
+    snapBox.addItemList (snapNames, 1);
+    snapBox.setSelectedId (1, juce::dontSendNotification);
+    snapBox.setTooltip (TRANS ("Snap to grid"));
+    snapBox.setWantsKeyboardFocus (false);
+    snapBox.onChange = [this]
+    {
+        const int id = snapBox.getSelectedId();
+        canvas->setSnap (id == 1 ? context.getBarTicks() : (id == 2 ? context.getBeatTicks() : kPpq / 4));
+    };
+
+    addPatternButton.setWantsKeyboardFocus (false);
+    addPatternButton.onClick = [this]
+    {
+        const size_t count = context.project.getPatterns().size();
+        juce::UndoManager* undo = context.beginEdit (TRANS ("Add pattern"));
+        Pattern pattern = context.project.addPattern (TRANS ("Pattern") + " " + juce::String (static_cast<int> (count) + 1), undo);
+        pattern.setColour (juce::Colour (kPatternColours[count % kPatternColours.size()]), undo);
+        context.selectPattern (pattern.getId());
+    };
+
+    pickerViewport.setViewedComponent (picker.get(), false);
+    pickerViewport.setScrollBarsShown (true, false);
+    for (juce::Component* child : std::initializer_list<juce::Component*>{&pickerViewport, &addPatternButton, &snapBox, canvas.get()})
+    {
+        addAndMakeVisible (child);
+    }
+    modelChanged();
+}
+
+PlaylistView::~PlaylistView() = default;
+
+void PlaylistView::renameSelectedPattern()
+{
+    const juce::Rectangle<int> row = picker->renameSelected();
+    pickerViewport.setViewPosition (
+        0, juce::jlimit (juce::jmax (0, row.getBottom() - pickerViewport.getViewHeight()), row.getY(), pickerViewport.getViewPositionY()));
+}
+
+void PlaylistView::paint (juce::Graphics& g)
+{
+    g.fillAll (findColour (themePanel));
+    g.setColour (findColour (themeText));
+    g.setFont (juce::FontOptions (14.0f, juce::Font::bold));
+    g.drawText (context.project.getName(), kPickerWidth + 12, 0, juce::jmax (0, getWidth() - kPickerWidth - 160), kToolbarHeight,
+                juce::Justification::centredLeft);
+    g.setColour (findColour (themeTextDim));
+    g.setFont (juce::FontOptions (12.0f));
+    g.drawText (TRANS ("Snap"), snapBox.getX() - 52, 0, 46, kToolbarHeight, juce::Justification::centredRight);
+}
+
+void PlaylistView::resized()
+{
+    juce::Rectangle<int> area = getLocalBounds();
+    juce::Rectangle<int> header = area.removeFromTop (kToolbarHeight);
+    addPatternButton.setBounds (header.removeFromLeft (kPickerWidth).reduced (4, 6));
+    snapBox.setBounds (header.reduced (8, 6).removeFromRight (74));
+    pickerViewport.setBounds (area.removeFromLeft (kPickerWidth));
+    picker->setSize (pickerViewport.getMaximumVisibleWidth(), picker->getHeight());
+    canvas->setBounds (area);
+}
+
+void PlaylistView::modelChanged()
+{
+    picker->refresh();
+    canvas->refresh();
+    repaint();
+}
+} // namespace syntra

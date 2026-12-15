@@ -4,6 +4,15 @@ Generated from `content/manifest.json` by `scripts/fetch_content.py credits`. Do
 
 Licenses last verified against the upstream projects on 2026-12-15.
 
+## Part of the SYNTRA repository
+
+### Inter 4.1
+
+- License: [OFL-1.1](https://github.com/rsms/inter/blob/v4.1/LICENSE.txt)
+- Homepage: <https://rsms.me/inter/>
+- Attribution: Copyright (c) 2016 The Inter Project Authors (https://github.com/rsms/inter)
+- Notes: Regular and SemiBold, in resources/fonts/.
+
 ## Core content (always in the installer)
 
 ### FluidR3 GM 3.1

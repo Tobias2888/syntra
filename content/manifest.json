@@ -3,6 +3,21 @@
   "verified": "2026-12-15",
   "entries": [
     {
+      "id": "inter-font",
+      "name": "Inter",
+      "kind": "font",
+      "version": "4.1",
+      "homepage": "https://rsms.me/inter/",
+      "license": "OFL-1.1",
+      "licenseUrl": "https://github.com/rsms/inter/blob/v4.1/LICENSE.txt",
+      "redistributable": true,
+      "delivery": "repository",
+      "linuxAvailable": true,
+      "attribution": "Copyright (c) 2016 The Inter Project Authors (https://github.com/rsms/inter)",
+      "notes": "Regular and SemiBold, in resources/fonts/.",
+      "downloads": []
+    },
+    {
       "id": "surge-xt",
       "name": "Surge XT",
       "kind": "instrument",
