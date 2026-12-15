@@ -106,6 +106,31 @@ private:
     juce::AudioDeviceManager deviceManager;
     PluginManager pluginManager;
     Renderer renderer;
+    // ---- recording knob movements into automation (message thread) ----
+    struct ParamListener final : juce::AudioProcessorListener
+    {
+        explicit ParamListener (Engine& e) : engine (e) {}
+        void audioProcessorParameterChanged (juce::AudioProcessor*, int index, float value) override;
+        void audioProcessorChanged (juce::AudioProcessor*, const ChangeDetails&) override {}
+        Engine& engine;
+    };
+    friend struct ParamListener;
+    ParamListener paramListener{*this};
+    std::map<const juce::AudioProcessor*, juce::String> processorTargets; // processor -> "channel:<id>" / "insert:<n>/slot:<k>"
+    struct RecordingLane
+    {
+        juce::String automationId, clipId;
+        juce::int64 lastTick = -1;
+    };
+    std::map<juce::String, RecordingLane> recordingLanes; // target -> lane of the current take
+
+public:
+    /** True while knob movements are recorded into automation (armed, playing, song mode). */
+    bool isRecordingAutomation() const;
+    /** Records one value change (normalized 0..1) for a target at the playhead. Message thread. */
+    void recordAutomationValue (const juce::String& target, float normalized);
+
+private:
     std::map<juce::String, PoolEntry> channelPool;     // message thread only
     std::map<std::pair<int, int>, PoolEntry> slotPool; // (insert index, slot index) -> effect; message thread only
     juce::String deviceError;

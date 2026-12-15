@@ -102,6 +102,63 @@ void Engine::timerCallback()
 {
     renderer.collectGarbage();
     consumeRecordedNotes();
+    if (!isRecordingAutomation())
+        recordingLanes.clear(); // the take ended
+}
+
+bool Engine::isRecordingAutomation() const
+{
+    const auto t = renderer.getTransportState();
+    return renderer.isRecordArmed() && t.playing && t.mode == PlayMode::Song;
+}
+
+void Engine::ParamListener::audioProcessorParameterChanged (juce::AudioProcessor* processor, int index, float value)
+{
+    // Only changes made on the message thread (UI, MCP). Automation playback does not notify listeners.
+    if (!juce::MessageManager::existsAndIsCurrentThread() || !engine.isRecordingAutomation())
+        return;
+    auto it = engine.processorTargets.find (processor);
+    if (it == engine.processorTargets.end())
+        return;
+    auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (processor->getParameters()[index]);
+    if (ranged != nullptr)
+        engine.recordAutomationValue (it->second + "/param:" + ranged->getParameterID(), value);
+}
+
+void Engine::recordAutomationValue (const juce::String& target, float normalized)
+{
+    if (!isRecordingAutomation())
+        return;
+    Project view (project);
+    const auto tick = juce::jmax ((juce::int64) 0, (juce::int64) renderer.getTransportState().tick);
+    auto& lane = recordingLanes[target];
+
+    Automation automation = view.findAutomation (lane.automationId);
+    Clip clip;
+    for (auto& c : view.getClips())
+        if (c.getId() == lane.clipId)
+            clip = c;
+
+    if (!automation.isValid() || !clip.isValid())
+    {
+        automation = view.addAutomation (target, "Rec " + target.fromLastOccurrenceOf ("/", false, false), &undoManager);
+        const int track = juce::jmax (0, (int) view.getTracks().size() - 1);
+        clip = view.addClip ("automation", automation.getId(), track, tick, kPpq, &undoManager);
+        lane = {automation.getId(), clip.getId(), -1};
+    }
+
+    const auto rel = juce::jmax ((juce::int64) 0, tick - clip.getStart());
+    constexpr juce::int64 minSpacing = kPpq / 64; // thin out dense knob movements
+    auto points = automation.getPoints();
+    if (lane.lastTick >= 0 && rel - lane.lastTick < minSpacing && !points.empty())
+        points.back().setValue (normalized, &undoManager);
+    else
+    {
+        automation.addPoint (rel, normalized, &undoManager);
+        lane.lastTick = rel;
+    }
+    if (rel + kPpq / 4 > clip.getLength())
+        clip.setLength (rel + kPpq / 4, &undoManager);
 }
 
 void Engine::consumeRecordedNotes()
@@ -282,6 +339,7 @@ void Engine::syncEntry (PoolEntry& entry, const juce::String& processorType, con
         {
             restoreProcessorState (*created, state);
             created->setPlayHead (&renderer.getPlayHead());
+            created->addListener (&paramListener);
             entry.processor = std::shared_ptr<juce::AudioProcessor> (created.release());
             entry.appliedState = state;
         }
@@ -321,6 +379,8 @@ void Engine::syncPool()
     {
         seen.add (ch.getId());
         syncEntry (channelPool[ch.getId()], ch.getProcessorType(), ch.getProcessorState(), rate);
+        if (auto& p = channelPool[ch.getId()].processor)
+            processorTargets[p.get()] = "channel:" + ch.getId();
     }
     for (auto it = channelPool.begin(); it != channelPool.end();)
         it = seen.contains (it->first) ? std::next (it) : channelPool.erase (it);
@@ -332,6 +392,8 @@ void Engine::syncPool()
             const auto key = std::make_pair (ins.getIndex(), slot.getIndex());
             seenSlots.insert (key);
             syncEntry (slotPool[key], slot.getProcessorType(), slot.getProcessorState(), rate);
+            if (auto& p = slotPool[key].processor)
+                processorTargets[p.get()] = "insert:" + juce::String (key.first) + "/slot:" + juce::String (key.second);
         }
     for (auto it = slotPool.begin(); it != slotPool.end();)
         it = seenSlots.count (it->first) > 0 ? std::next (it) : slotPool.erase (it);
@@ -624,7 +686,30 @@ void Engine::modelChanged (const juce::ValueTree& changed)
     triggerAsyncUpdate();
 }
 
-void Engine::valueTreePropertyChanged (juce::ValueTree& t, const juce::Identifier&) { modelChanged (t); }
+void Engine::valueTreePropertyChanged (juce::ValueTree& t, const juce::Identifier& property)
+{
+    if (isRecordingAutomation())
+    {
+        // fader/pan/tempo movements -> automation (the model setters are what the UI and MCP call)
+        if (t.hasType (ids::CHANNEL) && (property == ids::volume || property == ids::pan))
+        {
+            const float v = (float) t[property];
+            recordAutomationValue ("channel:" + t[ids::id].toString() + "/" + property.toString(),
+                                   property == ids::pan ? (v + 1.0f) * 0.5f : v);
+        }
+        else if (t.hasType (ids::INSERT) && (property == ids::volume || property == ids::pan))
+        {
+            const float v = (float) t[property];
+            recordAutomationValue ("insert:" + t[ids::index].toString() + "/" + property.toString(),
+                                   property == ids::pan ? (v + 1.0f) * 0.5f : v);
+        }
+        else if (t.hasType (ids::PROJECT) && property == ids::masterVolume)
+            recordAutomationValue ("master/volume", (float) t[property]);
+        else if (t.hasType (ids::PROJECT) && property == ids::bpm)
+            recordAutomationValue ("tempo", (float) (((double) t[property] - kAutomationMinBpm) / (kAutomationMaxBpm - kAutomationMinBpm)));
+    }
+    modelChanged (t);
+}
 void Engine::valueTreeChildAdded (juce::ValueTree& parent, juce::ValueTree&) { modelChanged (parent); }
 void Engine::valueTreeChildRemoved (juce::ValueTree& parent, juce::ValueTree&, int) { modelChanged (parent); }
 void Engine::valueTreeChildOrderChanged (juce::ValueTree& parent, int, int) { modelChanged (parent); }

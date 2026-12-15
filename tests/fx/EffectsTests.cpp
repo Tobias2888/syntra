@@ -262,3 +262,75 @@ TEST_CASE ("Sidechain routes duck the target insert", "[fx][engine]")
     CHECK (ducked < alone - 6.0f);
     CHECK (std::abs (bassLevel (false) - alone) < 0.5f); // no kick, no ducking
 }
+
+TEST_CASE ("Knob movements are recorded into automation while recording in song mode", "[automation][engine]")
+{
+    registerCoreBuiltins();
+    auto project = Project::createDefault();
+    project->setBpm (120.0, nullptr); // 1920 ticks per second
+    auto ch = project->addChannel ("Pad", "builtin:testtone", nullptr);
+    project->getInsert (1).setSlotProcessor (0, "builtin:eq", nullptr);
+    Engine engine (project->getState(), project->getUndoManager(), {false, kRate, 512});
+    engine.rebuildNow();
+    auto* eq = engine.getSlotProcessor (1, 0);
+    REQUIRE (eq != nullptr);
+
+    auto render = [&] (double seconds)
+    {
+        juce::AudioBuffer<float> b (2, (int) (seconds * kRate));
+        engine.renderOffline (b);
+    };
+
+    // not armed: nothing is recorded
+    engine.setPlayMode (PlayMode::Song);
+    engine.play();
+    render (0.1);
+    ch.setVolume (0.3f, nullptr);
+    CHECK (project->getAutomations().empty());
+    engine.stop();
+    render (0.01);
+
+    engine.setRecordArmed (true);
+    engine.setPositionTicks (0);
+    engine.play();
+    render (0.5);
+    ch.setVolume (0.2f, nullptr); // fader move at 0.5 s
+    render (0.5);
+    setParam (*eq, "output", 6.0f); // knob move at 1.0 s
+    render (0.25);
+    setParam (*eq, "output", -6.0f);
+    engine.stop();
+    render (0.01);
+
+    auto automations = project->getAutomations();
+    REQUIRE (automations.size() == 2);
+    Automation volume, eqOut;
+    for (auto& a : automations)
+        (a.getTarget().endsWith ("/volume") ? volume : eqOut) = a;
+    CHECK (volume.getTarget() == "channel:" + ch.getId() + "/volume");
+    CHECK (eqOut.getTarget() == "insert:1/slot:0/param:output");
+
+    auto clipOf = [&] (const Automation& a)
+    {
+        for (auto& c : project->getClips())
+            if (c.getRefId() == a.getId())
+                return c;
+        return Clip();
+    };
+    CHECK (std::abs (clipOf (volume).getStart() - 960) <= 30);
+    REQUIRE (volume.getPoints().size() == 1);
+    CHECK (std::abs (volume.getPoints()[0].getValue() - 0.2f) < 1e-3f);
+    CHECK (std::abs (clipOf (eqOut).getStart() - 1920) <= 30);
+    auto eqPoints = eqOut.getPoints();
+    REQUIRE (eqPoints.size() == 2);
+    CHECK (std::abs (eqPoints[1].getTick() - 480) <= 30); // 0.25 s later, relative to the clip
+    CHECK (clipOf (eqOut).getLength() >= eqPoints[1].getTick());
+
+    // automation playback is not recorded again
+    engine.setPositionTicks (0);
+    engine.play();
+    render (2.0);
+    engine.stop();
+    render (0.01);
+    CHECK (project->getAutomations().size() == 2);
+}

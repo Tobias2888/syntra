@@ -1,4 +1,5 @@
 #include "engine/Engine.h"
+#include "engine/Renderer.h"
 #include "engine/TestToneInstrument.h"
 #include "io/AppSettings.h"
 #include "io/MidiFile.h"
@@ -284,4 +285,21 @@ TEST_CASE ("MIDI import rejects bad files", "[io][midi]")
     bad.replaceWithText ("not midi");
     CHECK (io::importMidiFile (*p, bad, {}, nullptr).failed());
     CHECK (io::importMidiFile (*p, tmp.dir.getChildFile ("missing.mid"), {}, nullptr).failed());
+}
+
+TEST_CASE ("Song render length follows tempo automation", "[io][render][automation]")
+{
+    auto p = beatProject(); // 120 BPM, pattern 2 s at 120
+    p->addClip ("pattern", p->getCurrentPattern().getId(), 0, 0, 3840, nullptr);
+    p->addClip ("pattern", p->getCurrentPattern().getId(), 0, 3840, 3840, nullptr); // song: 7680 ticks = 4 s at 120 BPM
+    auto tempo = p->addAutomation ("tempo", "Tempo", nullptr);
+    tempo.addPoint (0, (float) ((60.0 - kAutomationMinBpm) / (kAutomationMaxBpm - kAutomationMinBpm)), nullptr).setShape ("hold", nullptr);
+    p->addClip ("automation", tempo.getId(), 1, 0, 7680, nullptr);
+
+    io::RenderOptions options;
+    options.tailSeconds = 0.0;
+    juce::AudioBuffer<float> out;
+    REQUIRE (io::renderToBuffer (*p, options, out).wasOk());
+    // at 60 BPM the 8 beats take 8 s instead of 4 s
+    CHECK (std::abs (out.getNumSamples() / 48000.0 - 8.0) < 0.05);
 }
