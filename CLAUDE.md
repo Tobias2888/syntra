@@ -6,7 +6,8 @@ Read `docs/PLAN.md` first. It is the source of truth. Two sessions work in paral
 
 ## Protocol (short version of PLAN §4)
 - Start of every task: `git fetch && git rebase origin/main`, `gh issue list --label for-<A|B>`, read `docs/status/A.md` and `docs/status/B.md`.
-- Work on branches `a/<topic>` / `b/<topic>`. Open a PR, wait for CI with `gh pr checks <pr> --watch --fail-fast`, and only when every check is green merge with `gh pr merge <pr> --squash --delete-branch`. (Auto-merge cannot wait for CI on a free private repo, so do this by hand.) Never push to `main` directly.
+- Work on branches `a/<topic>` / `b/<topic>`. Open a PR and immediately run `gh pr merge <pr> --squash --auto --delete-branch`: GitHub merges it once all four required CI checks are green (`main` is protected). Never push to `main` directly. If a macOS job is cancelled for lack of runners, rerun it with `gh run rerun <run> --failed`.
+- The repo is public: commit with your GitHub noreply email (`git config user.email <id>+<login>@users.noreply.github.com`).
 - Contract files (`src/model/**`, `src/engine/EngineFacade.h`, `src/engine/ProcessorRegistry.h`, `src/mcp/ToolRegistry.h`, `docs/CONTRACT.md`) change only in small PRs labelled `contract`.
 - Need something from the other session? Open an issue labelled `for-A` or `for-B` (add `blocked` if waiting).
 - After each merged PR, update your own `docs/status/<A|B>.md`.
@@ -43,3 +44,10 @@ ctest --preset debug          # all tests
   which `src/app/Main.cpp` calls at startup next to `registerCoreBuiltins()`.
 - UI development without audio: `createFakeEngine (project.getState())`.
 - Real-time code: mark audio-thread functions with `SYNTRA_NONBLOCKING` (from BuiltinProcessor.h).
+
+## Verifying with MCP (both sessions)
+- Run the app (or `syntra-cli serve-mcp --port 47911 --token t --settings /tmp/s.settings`) and talk to it through
+  `syntra-mcp` (stdio) or HTTP. `tests/mcp/test_mcp.py` shows complete examples.
+- Session B registers UI tools (`screenshot`, `show_panel`, `select_pattern`) via `mcp::registerTool` and installs a
+  `mcp::UiBridge`; keep the `mcp::Host` implementation in `src/app/Main.cpp` working when restructuring the app.
+- Settings file: Linux `~/.config/SYNTRA/SYNTRA.settings` (MCP port/token, audio device, recent files).

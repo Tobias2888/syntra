@@ -1,7 +1,17 @@
-// syntra-cli: headless tools (render, MCP server, ...). M0: version and help only.
+// syntra-cli: headless tools for SYNTRA (Session A).
 
-#include <juce_core/juce_core.h>
+#include "engine/EngineFacade.h"
+#include "engine/ProcessorRegistry.h"
+#include "instruments/Instruments.h"
+#include "io/AppSettings.h"
+#include "io/Json.h"
+#include "io/ProjectFile.h"
+#include "io/Render.h"
+#include "mcp/McpServer.h"
 
+#include <juce_events/juce_events.h>
+
+#include <csignal>
 #include <iostream>
 
 namespace
@@ -10,9 +20,220 @@ void printHelp()
 {
     std::cout << "SYNTRA command line tool " << SYNTRA_VERSION << "\n\n"
               << "Usage:\n"
-              << "  syntra-cli --version            Print the version\n"
-              << "  syntra-cli --help               Show this help\n"
-              << "\nComing in M1: render <project.snt> <out.wav>, serve-mcp\n";
+              << "  syntra-cli render <project.snt> <out.wav> [options]   Render a project to a WAV file\n"
+              << "      --pattern [name|id]   Render a pattern instead of the song (default: current pattern)\n"
+              << "      --loops <n>           Pattern repetitions (default 1)\n"
+              << "      --tail <seconds>      Extra time after the end (default 2)\n"
+              << "      --rate <hz>           Sample rate (default 48000)\n"
+              << "      --bits <16|24|32>     Bit depth (default 24; 32 = float)\n"
+              << "      --json                Print statistics as JSON\n"
+              << "  syntra-cli serve-mcp [options]    Run the MCP server without a window (for AI clients and tests)\n"
+              << "      --port <n>            Port (default: from settings, 47800)\n"
+              << "      --token <t>           Bearer token (default: from settings)\n"
+              << "      --settings <file>     Use this settings file instead of the user's\n"
+              << "      --project <file.snt>  Open this project (default: a new one)\n"
+              << "      --export-dir <dir>    Folder for rendered files\n"
+              << "      --allow <dir>         Extra folder the AI may open/save in (repeatable)\n"
+              << "      --audio               Open the default audio device (otherwise silent)\n"
+              << "  syntra-cli --version\n"
+              << "  syntra-cli --help\n";
+}
+
+juce::String optionValue (const juce::StringArray& args, const juce::String& name, const juce::String& fallback = {})
+{
+    const int i = args.indexOf (name);
+    if (i >= 0 && i + 1 < args.size() && !args[i + 1].startsWith ("--"))
+        return args[i + 1];
+    return fallback;
+}
+
+// ---- serve-mcp ---------------------------------------------------------------------------------
+std::atomic<bool> stopRequested{false};
+
+class HeadlessHost final : public syntra::mcp::Host
+{
+public:
+    HeadlessHost (bool withAudio, juce::File exports, juce::Array<juce::File> allowedFolders)
+        : audio (withAudio), exportFolder (std::move (exports)), allowed (std::move (allowedFolders))
+    {
+    }
+
+    ~HeadlessHost() override
+    {
+        engine = nullptr;
+        project = nullptr;
+    }
+
+    syntra::Project& getProject() override { return *project; }
+    syntra::EngineFacade& getEngine() override { return *engine; }
+    juce::File getProjectFile() const override { return projectFile; }
+    void setProjectFile (const juce::File& f) override { projectFile = f; }
+    juce::File getExportFolder() const override { return exportFolder; }
+    juce::Array<juce::File> getAllowedFolders() const override { return allowed; }
+
+    juce::String replaceProject (std::unique_ptr<syntra::Project> p, const juce::File& file) override
+    {
+        engine = nullptr;
+        project = std::move (p);
+        projectFile = file;
+        syntra::EngineOptions options;
+        options.openAudioDevice = audio;
+        engine = syntra::createEngine (project->getState(), project->getUndoManager(), options);
+        return {};
+    }
+
+private:
+    bool audio;
+    juce::File exportFolder;
+    juce::Array<juce::File> allowed;
+    std::unique_ptr<syntra::Project> project;
+    std::unique_ptr<syntra::EngineFacade> engine;
+    juce::File projectFile;
+};
+
+class StopPoller final : public juce::Timer
+{
+public:
+    StopPoller() { startTimer (100); }
+    void timerCallback() override
+    {
+        if (stopRequested.load())
+            juce::MessageManager::getInstance()->stopDispatchLoop();
+    }
+};
+
+int serveMcp (const juce::StringArray& args)
+{
+    const auto cwd = juce::File::getCurrentWorkingDirectory();
+    const auto settingsPath = optionValue (args, "--settings");
+    auto settings = settingsPath.isNotEmpty() ? std::make_unique<syntra::AppSettings> (cwd.getChildFile (settingsPath))
+                                              : std::make_unique<syntra::AppSettings>();
+
+    const int port = optionValue (args, "--port").isNotEmpty() ? optionValue (args, "--port").getIntValue() : settings->getMcpPort();
+    const auto token = optionValue (args, "--token").isNotEmpty() ? optionValue (args, "--token") : settings->getMcpToken();
+    settings->save();
+
+    const auto documents = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("SYNTRA");
+    const auto exportDir = optionValue (args, "--export-dir").isNotEmpty() ? cwd.getChildFile (optionValue (args, "--export-dir"))
+                                                                           : documents.getChildFile ("Exports");
+    juce::Array<juce::File> allowed{documents, juce::File::getSpecialLocation (juce::File::userMusicDirectory)};
+    for (int i = 0; i < args.size() - 1; ++i)
+        if (args[i] == "--allow")
+            allowed.add (cwd.getChildFile (args[i + 1]));
+
+    HeadlessHost host (args.contains ("--audio"), exportDir, allowed);
+    const auto projectPath = optionValue (args, "--project");
+    if (projectPath.isNotEmpty())
+    {
+        juce::String error;
+        auto project = syntra::io::loadProject (cwd.getChildFile (projectPath), error);
+        if (project == nullptr)
+        {
+            std::cerr << "Could not open " << projectPath << ": " << error << "\n";
+            return 2;
+        }
+        host.replaceProject (std::move (project), cwd.getChildFile (projectPath));
+    }
+    else
+    {
+        host.replaceProject (syntra::Project::createDefault(), {});
+    }
+
+    syntra::mcp::setHost (&host);
+    syntra::mcp::registerCoreTools();
+
+    syntra::mcp::Server server;
+    const auto error = server.start (port, token);
+    if (error.isNotEmpty())
+    {
+        std::cerr << error << "\n";
+        syntra::mcp::setHost (nullptr);
+        return 4;
+    }
+
+    std::cout << "SYNTRA MCP server listening on http://127.0.0.1:" << port << "/mcp" << std::endl;
+    std::signal (SIGINT, [] (int) { stopRequested = true; });
+    std::signal (SIGTERM, [] (int) { stopRequested = true; });
+
+    StopPoller poller;
+    juce::MessageManager::getInstance()->runDispatchLoop();
+
+    server.stop();
+    syntra::mcp::setHost (nullptr);
+    std::cout << "Stopped" << std::endl;
+    return 0;
+}
+
+int render (const juce::StringArray& args)
+{
+    if (args.size() < 3)
+    {
+        std::cerr << "render needs <project.snt> and <out.wav>\n";
+        return 1;
+    }
+
+    const auto cwd = juce::File::getCurrentWorkingDirectory();
+    const auto projectFile = cwd.getChildFile (args[1]);
+    const auto outFile = cwd.getChildFile (args[2]);
+
+    juce::String error;
+    auto project = syntra::io::loadProject (projectFile, error);
+    if (project == nullptr)
+    {
+        std::cerr << "Could not open " << projectFile.getFullPathName() << ": " << error << "\n";
+        return 2;
+    }
+
+    syntra::io::RenderOptions options;
+    if (args.contains ("--pattern"))
+    {
+        options.mode = syntra::PlayMode::Pattern;
+        const auto which = optionValue (args, "--pattern");
+        if (which.isNotEmpty())
+        {
+            for (auto& p : project->getPatterns())
+                if (p.getId() == which || p.getName() == which)
+                    options.patternId = p.getId();
+            if (options.patternId.isEmpty())
+            {
+                std::cerr << "No pattern named or with id '" << which << "'\n";
+                return 1;
+            }
+        }
+    }
+    options.patternLoops = optionValue (args, "--loops", "1").getIntValue();
+    options.tailSeconds = optionValue (args, "--tail", "2").getDoubleValue();
+    options.sampleRate = optionValue (args, "--rate", "48000").getDoubleValue();
+    options.bitsPerSample = optionValue (args, "--bits", "24").getIntValue();
+    if (options.sampleRate < 8000.0 || options.sampleRate > 384000.0)
+    {
+        std::cerr << "Unsupported sample rate\n";
+        return 1;
+    }
+
+    syntra::io::AudioStats stats;
+    const auto result = syntra::io::renderToWavFile (*project, options, outFile, &stats);
+    if (result.failed())
+    {
+        std::cerr << "Render failed: " << result.getErrorMessage() << "\n";
+        return 3;
+    }
+
+    if (args.contains ("--json"))
+    {
+        auto v = stats.toVar();
+        v.getDynamicObject()->setProperty ("file", outFile.getFullPathName());
+        std::cout << syntra::toJson (v) << "\n";
+    }
+    else
+    {
+        std::cout << "Wrote " << outFile.getFullPathName() << "\n"
+                  << "  duration " << juce::String (stats.durationSeconds, 2) << " s, peak " << juce::String (stats.peakDb(), 1)
+                  << " dBFS, RMS " << juce::String (stats.rmsDb(), 1) << " dBFS, loudness " << juce::String (stats.lufs, 1) << " LUFS"
+                  << (stats.clippedSamples > 0 ? ", CLIPPING (" + juce::String (stats.clippedSamples) + " samples)" : juce::String())
+                  << (stats.silent ? ", SILENT" : "") << "\n";
+    }
+    return 0;
 }
 } // namespace
 
@@ -34,7 +255,16 @@ int main (int argc, char* argv[])
         return 0;
     }
 
-    std::cerr << "Unknown command: " << args.joinIntoString (" ") << "\n\n";
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    syntra::registerCoreBuiltins();
+    syntra::registerInstrumentBuiltins();
+
+    if (args[0] == "render")
+        return render (args);
+    if (args[0] == "serve-mcp")
+        return serveMcp (args);
+
+    std::cerr << "Unknown command: " << args[0] << "\n\n";
     printHelp();
     return 1;
 }

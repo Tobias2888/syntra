@@ -3,6 +3,7 @@
 #include "model/Model.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <juce_audio_formats/juce_audio_formats.h>
 
 using namespace syntra;
 
@@ -92,4 +93,180 @@ TEST_CASE ("Fake engine behaves like an engine for the UI", "[engine]")
     CHECK (fake->getTransportState().tick == 960);
     CHECK (fake->getChannelProcessor (ch.getId()) != nullptr);
     CHECK (fake->getChannelProcessor ("nope") == nullptr);
+}
+
+namespace
+{
+/** Index of the first sample with |x| > threshold, or -1. */
+int firstSound (const juce::AudioBuffer<float>& b, float threshold = 1e-4f)
+{
+    for (int i = 0; i < b.getNumSamples(); ++i)
+        if (std::abs (b.getSample (0, i)) > threshold)
+            return i;
+    return -1;
+}
+} // namespace
+
+TEST_CASE ("Pattern mode plays notes at the right time", "[engine][sequencer]")
+{
+    registerCoreBuiltins();
+    auto project = Project::createDefault();
+    project->setBpm (120.0, nullptr); // 1920 ticks per second -> 1 tick = 25 samples at 48 kHz
+    auto ch = project->addChannel ("Tone", "builtin:testtone", nullptr);
+    project->getCurrentPattern().getNoteList (ch.getId(), true, nullptr).addNote (960, 480, 69, 1.0f, nullptr);
+
+    Engine engine (project->getState(), project->getUndoManager(), offline());
+    engine.play();
+    juce::AudioBuffer<float> out (2, 48000);
+    engine.renderOffline (out);
+
+    const int onset = firstSound (out);
+    CHECK (onset >= 24000);
+    CHECK (onset <= 24002);
+    CHECK (engine.getTransportState().tick == 1920);
+}
+
+TEST_CASE ("Pattern mode loops the pattern", "[engine][sequencer]")
+{
+    registerCoreBuiltins();
+    auto project = Project::createDefault();
+    project->setBpm (120.0, nullptr);
+    auto ch = project->addChannel ("Tone", "builtin:testtone", nullptr);
+    auto pattern = project->getCurrentPattern();
+    pattern.setLengthTicks (1920, nullptr); // 1 s
+    pattern.getNoteList (ch.getId(), true, nullptr).addNote (0, 240, 69, 1.0f, nullptr);
+
+    Engine engine (project->getState(), project->getUndoManager(), offline());
+    engine.play();
+    juce::AudioBuffer<float> out (2, 48000 * 3);
+    // render in device-sized blocks to exercise wrapping inside a block
+    juce::AudioBuffer<float> block (2, 441);
+    for (int pos = 0; pos < out.getNumSamples(); pos += 441)
+    {
+        const int n = std::min (441, out.getNumSamples() - pos);
+        juce::AudioBuffer<float> view (block.getArrayOfWritePointers(), 2, n);
+        engine.renderOffline (view);
+        out.copyFrom (0, pos, view, 0, 0, n);
+    }
+
+    // sound at the start of every second, silence in the middle of every second
+    for (int sec = 0; sec < 3; ++sec)
+    {
+        CHECK (out.getMagnitude (0, sec * 48000, 3000) > 0.05f);
+        CHECK (out.getMagnitude (0, sec * 48000 + 24000, 20000) == 0.0f);
+    }
+}
+
+TEST_CASE ("Song mode plays the playlist", "[engine][sequencer]")
+{
+    registerCoreBuiltins();
+    auto project = Project::createDefault();
+    project->setBpm (120.0, nullptr);
+    auto ch = project->addChannel ("Tone", "builtin:testtone", nullptr);
+    auto pattern = project->getCurrentPattern();
+    pattern.setLengthTicks (1920, nullptr);
+    pattern.getNoteList (ch.getId(), true, nullptr).addNote (0, 240, 69, 1.0f, nullptr);
+    project->addClip ("pattern", pattern.getId(), 0, 1920, 1920, nullptr); // starts at 1 s
+
+    Engine engine (project->getState(), project->getUndoManager(), offline());
+    engine.setPlayMode (PlayMode::Song);
+    engine.play();
+    juce::AudioBuffer<float> out (2, 72000);
+    engine.renderOffline (out);
+    const int onset = firstSound (out);
+    CHECK (onset >= 48000);
+    CHECK (onset <= 48002);
+}
+
+TEST_CASE ("Mixer routes channels through inserts", "[engine][mixer]")
+{
+    registerCoreBuiltins();
+    auto project = Project::createDefault();
+    auto ch = project->addChannel ("Tone", "builtin:testtone", nullptr);
+    ch.setMixerInsert (1, nullptr);
+    Engine engine (project->getState(), project->getUndoManager(), offline());
+
+    auto playAndMeasure = [&]
+    {
+        engine.rebuildNow();
+        renderPeak (engine, 64);
+        engine.previewNote (ch.getId(), 69, 1.0f, true);
+        const float peak = renderPeak (engine, 4800);
+        engine.previewNote (ch.getId(), 69, 0.0f, false);
+        renderPeak (engine, 48000); // let the release finish
+        return peak;
+    };
+
+    CHECK (playAndMeasure() > 0.05f);
+    project->getInsert (1).setVolume (0.0f, nullptr);
+    CHECK (playAndMeasure() == 0.0f);
+
+    // insert 1 -> insert 2 -> master; muting insert 2 silences the channel
+    project->getInsert (1).setVolume (0.8f, nullptr);
+    project->getInsert (1).addRoute (2, 0.8f, false, nullptr);
+    CHECK (playAndMeasure() > 0.05f);
+    project->getInsert (2).setMuted (true, nullptr);
+    CHECK (playAndMeasure() == 0.0f);
+
+    // a routing cycle must not hang or crash; the cyclic edge is dropped
+    project->getInsert (2).setMuted (false, nullptr);
+    project->getInsert (2).addRoute (1, 0.8f, false, nullptr);
+    CHECK (playAndMeasure() > 0.05f);
+}
+
+TEST_CASE ("Insert meters report the signal of each insert", "[engine][mixer]")
+{
+    registerCoreBuiltins();
+    auto project = Project::createDefault();
+    auto ch = project->addChannel ("Tone", "builtin:testtone", nullptr);
+    ch.setMixerInsert (3, nullptr);
+    Engine engine (project->getState(), project->getUndoManager(), offline());
+    renderPeak (engine, 64);
+    engine.getInsertMeter (3);
+    engine.previewNote (ch.getId(), 69, 1.0f, true);
+    renderPeak (engine, 4800);
+    CHECK (engine.getInsertMeter (3).peakL > 0.05f);
+    CHECK (engine.getInsertMeter (4).peakL == 0.0f);
+    CHECK (engine.getInsertMeter (0).peakL > 0.05f);
+}
+
+TEST_CASE ("File preview plays at the device rate and can be stopped", "[engine][preview]")
+{
+    registerCoreBuiltins();
+    auto project = Project::createDefault();
+    Engine engine (project->getState(), project->getUndoManager(), offline());
+    renderPeak (engine, 64);
+
+    // 0.5 s of 440 Hz at 44.1 kHz
+    const auto file =
+        juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("syntra-preview-" + juce::Uuid().toString() + ".wav");
+    {
+        juce::AudioBuffer<float> tone (1, 22050);
+        for (int i = 0; i < tone.getNumSamples(); ++i)
+            tone.setSample (0, i, 0.5f * (float) std::sin (juce::MathConstants<double>::twoPi * 440.0 * i / 44100.0));
+        std::unique_ptr<juce::OutputStream> out = std::make_unique<juce::FileOutputStream> (file);
+        juce::WavAudioFormat wav;
+        auto writer =
+            wav.createWriterFor (out, juce::AudioFormatWriterOptions{}.withSampleRate (44100.0).withNumChannels (1).withBitsPerSample (16));
+        REQUIRE (writer != nullptr);
+        writer->writeFromAudioSampleBuffer (tone, 0, tone.getNumSamples());
+    }
+
+    engine.previewFile (file);
+    juce::AudioBuffer<float> out (2, 48000);
+    out.clear();
+    engine.renderOffline (out);
+    CHECK (out.getMagnitude (0, 0, 20000) > 0.3f);
+    CHECK (out.getMagnitude (1, 0, 20000) > 0.3f);      // mono file plays on both sides
+    CHECK (out.getMagnitude (0, 24200, 23000) == 0.0f); // 0.5 s long at 48 kHz = 24000 samples
+    CHECK_FALSE (engine.getRenderer().isPreviewPlaying());
+
+    engine.previewFile (file);
+    renderPeak (engine, 1000);
+    engine.stopPreview();
+    CHECK (renderPeak (engine, 4000) == 0.0f);
+
+    engine.previewFile (juce::File ("/does/not/exist.wav")); // ignored
+    CHECK (renderPeak (engine, 1000) == 0.0f);
+    file.deleteFile();
 }

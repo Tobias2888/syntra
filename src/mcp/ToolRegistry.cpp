@@ -1,5 +1,9 @@
 #include "mcp/ToolRegistry.h"
 
+#include "io/Json.h"
+
+#include <filesystem>
+
 namespace syntra::mcp
 {
 namespace
@@ -35,7 +39,7 @@ ToolResult ToolResult::text (const juce::String& s)
 
 ToolResult ToolResult::json (const juce::var& object)
 {
-    auto r = text (juce::JSON::toString (object, true));
+    auto r = text (toJson (object));
     r.structured = object;
     return r;
 }
@@ -88,6 +92,95 @@ const Tool* findTool (const juce::String& name)
 
 void setUiBridge (UiBridge* b) { bridge() = b; }
 UiBridge* getUiBridge() { return bridge(); }
+
+namespace
+{
+    Host*& host()
+    {
+        static Host* h = nullptr;
+        return h;
+    }
+
+    struct AiLogState
+    {
+        std::deque<AiLogEntry> entries;
+        juce::ChangeBroadcaster broadcaster;
+        juce::uint32 lastActivityMs = 0;
+    };
+
+    AiLogState& aiLog()
+    {
+        static AiLogState s;
+        return s;
+    }
+} // namespace
+
+void setHost (Host* h) { host() = h; }
+Host* getHost() { return host(); }
+
+namespace
+{
+    /** Absolute, with "." and ".." removed and existing symlinks resolved. */
+    std::filesystem::path normalised (const juce::File& f)
+    {
+        std::error_code ec;
+        auto p = std::filesystem::weakly_canonical (std::filesystem::path (f.getFullPathName().toStdString()), ec);
+        if (ec)
+            p = std::filesystem::path (f.getFullPathName().toStdString()).lexically_normal();
+        return p;
+    }
+
+    bool isInside (const std::filesystem::path& child, const std::filesystem::path& folder)
+    {
+        auto c = child.begin();
+        for (auto f = folder.begin(); f != folder.end(); ++f, ++c)
+        {
+            if (f->empty() && std::next (f) == folder.end())
+                break; // trailing separator
+            if (c == child.end() || *c != *f)
+                return false;
+        }
+        return true;
+    }
+} // namespace
+
+bool isPathAllowed (const juce::File& file)
+{
+    auto* h = getHost();
+    if (h == nullptr || file == juce::File())
+        return false;
+
+    auto folders = h->getAllowedFolders();
+    folders.add (h->getExportFolder());
+    if (h->getProjectFile() != juce::File())
+        folders.add (h->getProjectFile().getParentDirectory());
+
+    const auto target = normalised (file);
+    for (auto& folder : folders)
+        if (folder != juce::File() && isInside (target, normalised (folder)))
+            return true;
+    return false;
+}
+
+const std::deque<AiLogEntry>& getAiLog() { return aiLog().entries; }
+
+void addAiLogEntry (AiLogEntry entry)
+{
+    auto& log = aiLog();
+    log.entries.push_back (std::move (entry));
+    while (log.entries.size() > 200)
+        log.entries.pop_front();
+    log.lastActivityMs = juce::Time::getMillisecondCounter();
+    log.broadcaster.sendChangeMessage();
+}
+
+juce::ChangeBroadcaster& getAiLogBroadcaster() { return aiLog().broadcaster; }
+
+bool isAiActive()
+{
+    const auto last = aiLog().lastActivityMs;
+    return last != 0 && juce::Time::getMillisecondCounter() - last < 3000;
+}
 
 juce::var schemaObject (std::initializer_list<std::pair<juce::String, juce::var>> properties, juce::StringArray required)
 {

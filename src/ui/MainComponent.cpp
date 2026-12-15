@@ -20,7 +20,7 @@ MainComponent::~MainComponent() { stopTimer(); }
 
 int MainComponent::noteForKey (int keyCode)
 {
-    const auto c = (char)juce::CharacterFunctions::toLowerCase ((juce::juce_wchar)keyCode);
+    const auto c = (char) juce::CharacterFunctions::toLowerCase ((juce::juce_wchar) keyCode);
     for (int i = 0; kKeyRow[i] != 0; ++i)
         if (kKeyRow[i] == c)
             return 60 + i;
@@ -83,8 +83,8 @@ void MainComponent::paint (juce::Graphics& g)
                 area.removeFromTop (28), juce::Justification::centredLeft);
 
     const auto t = engine.getTransportState();
-    const auto bars = (double)t.tick / (kPpq * 4.0);
-    g.drawText (juce::String ("Transport: ") + (t.playing ? "playing" : "stopped") + "   Position: bar " + juce::String (1 + (int)bars) +
+    const auto bars = (double) t.tick / (kPpq * 4.0);
+    g.drawText (juce::String ("Transport: ") + (t.playing ? "playing" : "stopped") + "   Position: bar " + juce::String (1 + (int) bars) +
                     "   BPM: " + juce::String (t.bpm, 1) + "   CPU: " + juce::String (juce::roundToInt (engine.getCpuLoad() * 100.0f)) +
                     "%",
                 area.removeFromTop (28), juce::Justification::centredLeft);
@@ -98,7 +98,7 @@ void MainComponent::paint (juce::Graphics& g)
         g.setColour (juce::Colour (0xff1d2125));
         g.fillRect (row);
         g.setColour (level > 0.99f ? juce::Colours::red : juce::Colour (0xff7bd36f));
-        g.fillRect (row.withWidth (juce::roundToInt ((float)row.getWidth() * juce::jmin (1.0f, level))));
+        g.fillRect (row.withWidth (juce::roundToInt ((float) row.getWidth() * juce::jmin (1.0f, level))));
     }
 
     juce::ignoreUnused (project);

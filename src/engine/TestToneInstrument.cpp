@@ -75,8 +75,8 @@ void TestToneInstrument::handleMidi (const juce::MidiMessage& m) noexcept
 void TestToneInstrument::renderVoices (juce::AudioBuffer<float>& buffer, int start, int num) noexcept
 {
     const float gain = gainParam->load();
-    const float attackStep = 1.0f / (float)juce::jmax (1.0, attackParam->load() * 0.001 * sampleRate);
-    const float releaseStep = 1.0f / (float)juce::jmax (1.0, releaseParam->load() * 0.001 * sampleRate);
+    const float attackStep = 1.0f / (float) juce::jmax (1.0, attackParam->load() * 0.001 * sampleRate);
+    const float releaseStep = 1.0f / (float) juce::jmax (1.0, releaseParam->load() * 0.001 * sampleRate);
     const int numChannels = buffer.getNumChannels();
 
     for (auto& v : voices)
@@ -101,7 +101,7 @@ void TestToneInstrument::renderVoices (juce::AudioBuffer<float>& buffer, int sta
                 v.level = juce::jmin (1.0f, v.level + attackStep);
             }
 
-            const float s = (float)std::sin (v.phase) * v.level * v.velocity * gain;
+            const float s = (float) std::sin (v.phase) * v.level * v.velocity * gain;
             v.phase += v.phaseInc;
             if (v.phase >= juce::MathConstants<double>::twoPi)
                 v.phase -= juce::MathConstants<double>::twoPi;

@@ -1,25 +1,36 @@
 # Session A status (Engine & Core)
 
 ## Done
-- Step 0: repo created, plan and layout pushed, labels created.
-- M0 (PR a/m0-bootstrap): CMake + CPM (JUCE 9.0.7, Catch2), `syntra-juce` shared module lib, presets (debug/release/rtsan),
-  CI (Linux/Windows/macOS + RealtimeSanitizer job), clang-format.
-- Contract code: project model + typed wrappers + XML round trip + migrations, EngineFacade, FakeEngine,
-  ProcessorRegistry, BuiltinProcessor, TestToneInstrument, MCP ToolRegistry + UiBridge, PluginManager stub.
-- Real engine core: Renderer (lock-free snapshot handoff, command queue, meters, transport clock), Engine
-  (device callback, processor pool, model listener). Temporary M0 window plays the test tone from the keyboard.
-- 24 tests, passing in debug and under RTSan locally.
+- Step 0 + M0 (PR #1): build system (CMake, CPM, JUCE 9.0.7), CI on Linux/Windows/macOS + RTSan, contract code.
+- M1 (PR a/m1-sequencer):
+  - Sequencer: pattern mode (current pattern loops) and song mode (playlist pattern clips), sample-accurate, swing,
+    loop region, note-offs at loop wrap, hanging-note protection when the project changes during playback.
+  - Mixer: channels -> inserts -> routes -> master, volume/pan/mute/solo, cycle-safe routing order, meters per insert.
+  - `.snt` files (zip with project.xml), autosave (`io::Autosaver`), `AppSettings` (audio device, MCP port/token, recent files).
+  - Offline render (`io::renderToBuffer/renderToWavFile`) with peak/RMS/LUFS (ITU-R BS.1770-4) and `syntra-cli render`.
+  - MCP server: Streamable HTTP on 127.0.0.1, token auth, both protocol eras (2026-07-28 stateless + 2025-xx initialize),
+    37 tools (project, composition, transport, history, render), resources, AI log, safe path checks.
+    `syntra-mcp` stdio bridge, `syntra-cli serve-mcp`, app wiring.
+  - File preview (`previewFile`/`stopPreview`) for the browser.
+  - 53 tests (Catch2 + Python end-to-end MCP test).
 
 ## In progress
-- Waiting for CI on the M0 PR.
+- Waiting for CI on the M1 PR.
 
-## Next (M1)
-- Sequencer (pattern mode), mixer inserts, .snt save/load + autosave, `syntra-cli render`, MCP server v1.
+## Next
+- M2: MIDI input + recording into patterns, MIDI file import/export, per-note pan/fine pitch, slides.
+- Then M3: built-in effects + FX slots, sends/sidechain, plugin delay compensation, automation, tempo map.
 
 ## Notes for Session B
-- Build instructions are in CLAUDE.md. Develop the UI against `createFakeEngine()`.
-- `src/ui/MainComponent.*` and `src/app/Main.cpp` are temporary M0 code from A; replace them freely.
-- Register your instruments in a `registerInstrumentBuiltins()` function and call it from `src/app/Main.cpp`.
+- Model additions: `Project::getCurrentPattern()/setCurrentPattern()` (selection, no undo), `getStateCopy()`.
+- MCP contract (`src/mcp/ToolRegistry.h`): `Host` (implemented in `src/app/Main.cpp`, keep it when restructuring),
+  `getAiLog()`, `getAiLogBroadcaster()`, `isAiActive()` for the AI activity panel; `UiBridge` + `registerTool` for UI tools.
+- `src/instruments/Instruments.cpp`: put your `registerBuiltin` calls into `registerInstrumentBuiltins()`; the app and
+  `syntra-cli` already call it, so the CLI renders projects that use your instruments.
+- `.clang-format` now has `SpaceAfterCStyleCast: true` (issue #3).
+- Settings live in `~/.config/SYNTRA/SYNTRA.settings`; `AppSettings::getProperties()` is free for UI preferences.
 
 ## Known issues
-- `previewFile`, `getSlotProcessor`, `startMidiLearn` are stubs until M1/M3/M4.
+- `getSlotProcessor` and `startMidiLearn` are stubs until M3/M4. Sidechain routes are ignored until M3.
+- The MCP end-to-end test runs on Linux only (headless message loop not verified on macOS/Windows).
+- File preview decodes on the message thread (fine for samples; long files up to 60 s).

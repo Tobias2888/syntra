@@ -22,7 +22,7 @@ namespace
         std::vector<Wrapper> result;
         if (!parent.isValid())
             return result;
-        result.reserve ((size_t)parent.getNumChildren());
+        result.reserve ((size_t) parent.getNumChildren());
         for (const auto& child : parent)
             if (child.hasType (type))
                 result.emplace_back (child);
@@ -49,8 +49,8 @@ namespace
 juce::ValueTree Note::create (juce::int64 start, juce::int64 length, int key, float velocity)
 {
     juce::ValueTree t (ids::NOTE);
-    t.setProperty (ids::start, juce::jmax ((juce::int64)0, start), nullptr);
-    t.setProperty (ids::length, juce::jmax ((juce::int64)1, length), nullptr);
+    t.setProperty (ids::start, juce::jmax ((juce::int64) 0, start), nullptr);
+    t.setProperty (ids::length, juce::jmax ((juce::int64) 1, length), nullptr);
     t.setProperty (ids::key, juce::jlimit (0, 127, key), nullptr);
     t.setProperty (ids::velocity, juce::jlimit (0.0f, 1.0f, velocity), nullptr);
     return t;
@@ -93,13 +93,13 @@ std::vector<AutomationPoint> Automation::getPoints() const { return childrenOfTy
 AutomationPoint Automation::addPoint (juce::int64 tick, float value, juce::UndoManager* um)
 {
     juce::ValueTree t (ids::POINT);
-    t.setProperty (ids::tick, juce::jmax ((juce::int64)0, tick), nullptr);
+    t.setProperty (ids::tick, juce::jmax ((juce::int64) 0, tick), nullptr);
     t.setProperty (ids::value, juce::jlimit (0.0f, 1.0f, value), nullptr);
 
     int insertIndex = tree.getNumChildren();
     for (int i = 0; i < tree.getNumChildren(); ++i)
     {
-        if ((juce::int64)tree.getChild (i)[ids::tick] > tick)
+        if ((juce::int64) tree.getChild (i)[ids::tick] > tick)
         {
             insertIndex = i;
             break;
@@ -117,7 +117,7 @@ std::vector<Slot> MixerInsert::getSlots() const { return childrenOfType<Slot> (t
 Slot MixerInsert::getSlot (int slotIndex) const
 {
     for (const auto& child : tree)
-        if (child.hasType (ids::SLOT) && (int)child[ids::index] == slotIndex)
+        if (child.hasType (ids::SLOT) && (int) child[ids::index] == slotIndex)
             return Slot (child);
     return {};
 }
@@ -232,7 +232,7 @@ Channel Project::addChannel (const juce::String& name, const juce::String& proce
     juce::ValueTree t (ids::CHANNEL);
     t.setProperty (ids::id, createId(), nullptr);
     t.setProperty (ids::name, name, nullptr);
-    t.setProperty (ids::colour, colourToString (kChannelColours[channels.getNumChildren() % (int)std::size (kChannelColours)]), nullptr);
+    t.setProperty (ids::colour, colourToString (kChannelColours[channels.getNumChildren() % (int) std::size (kChannelColours)]), nullptr);
     t.setProperty (ids::processorType, processorType, nullptr);
     t.setProperty (ids::mixerInsert, 0, nullptr);
     t.setProperty (ids::volume, 0.8f, nullptr);
@@ -267,7 +267,7 @@ Pattern Project::addPattern (const juce::String& name, juce::UndoManager* um)
     juce::ValueTree t (ids::PATTERN);
     t.setProperty (ids::id, createId(), nullptr);
     t.setProperty (ids::name, name, nullptr);
-    t.setProperty (ids::lengthTicks, (juce::int64)4 * 4 * kPpq, nullptr);
+    t.setProperty (ids::lengthTicks, (juce::int64) 4 * 4 * kPpq, nullptr);
     getChild (ids::PATTERNS).appendChild (t, um);
     return Pattern (t);
 }
@@ -283,6 +283,17 @@ void Project::removePattern (const juce::String& id, juce::UndoManager* um)
         getChild (ids::PATTERNS).removeChild (p.getTree(), um);
 }
 
+Pattern Project::getCurrentPattern() const
+{
+    auto p = findPattern (state[ids::currentPattern].toString());
+    if (p.isValid())
+        return p;
+    auto all = getPatterns();
+    return all.empty() ? Pattern() : all.front();
+}
+
+void Project::setCurrentPattern (const juce::String& id, juce::UndoManager* um) { state.setProperty (ids::currentPattern, id, um); }
+
 std::vector<Track> Project::getTracks() const { return childrenOfType<Track> (getChildConst (ids::PLAYLIST), ids::TRACK); }
 std::vector<Clip> Project::getClips() const { return childrenOfType<Clip> (getChildConst (ids::PLAYLIST), ids::CLIP); }
 
@@ -294,8 +305,8 @@ Clip Project::addClip (const juce::String& kind, const juce::String& refId, int 
     t.setProperty (ids::kind, kind, nullptr);
     t.setProperty (ids::refId, refId, nullptr);
     t.setProperty (ids::track, juce::jmax (0, track), nullptr);
-    t.setProperty (ids::start, juce::jmax ((juce::int64)0, start), nullptr);
-    t.setProperty (ids::length, juce::jmax ((juce::int64)1, length), nullptr);
+    t.setProperty (ids::start, juce::jmax ((juce::int64) 0, start), nullptr);
+    t.setProperty (ids::length, juce::jmax ((juce::int64) 1, length), nullptr);
     getChild (ids::PLAYLIST).appendChild (t, um);
     return Clip (t);
 }
@@ -334,7 +345,7 @@ MixerInsert Project::getInsert (int index) const
 {
     auto mixer = getChildConst (ids::MIXER);
     for (const auto& child : mixer)
-        if (child.hasType (ids::INSERT) && (int)child[ids::index] == index)
+        if (child.hasType (ids::INSERT) && (int) child[ids::index] == index)
             return MixerInsert (child);
     return {};
 }
@@ -345,7 +356,7 @@ MixerInsert Project::addInsert (juce::UndoManager* um)
     int nextIndex = 0;
     for (const auto& child : mixer)
         if (child.hasType (ids::INSERT))
-            nextIndex = juce::jmax (nextIndex, (int)child[ids::index] + 1);
+            nextIndex = juce::jmax (nextIndex, (int) child[ids::index] + 1);
 
     juce::ValueTree t (ids::INSERT);
     t.setProperty (ids::index, nextIndex, nullptr);

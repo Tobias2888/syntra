@@ -4,8 +4,21 @@ add_executable(syntra-tests
     engine/ProcessorTests.cpp
     engine/RendererTests.cpp
     engine/EngineTests.cpp
-    mcp/ToolRegistryTests.cpp)
+    engine/SequenceTests.cpp
+    mcp/ToolRegistryTests.cpp
+    mcp/McpProtocolTests.cpp
+    io/IoTests.cpp)
 target_link_libraries(syntra-tests PRIVATE syntra-core Catch2::Catch2 syntra-warnings)
 
 include(${Catch2_SOURCE_DIR}/extras/Catch.cmake)
 catch_discover_tests(syntra-tests DISCOVERY_MODE PRE_TEST)
+
+# End-to-end MCP test (real HTTP server + stdio bridge)
+find_package(Python3 COMPONENTS Interpreter)
+# Linux only for now: the headless message loop of serve-mcp is not verified on macOS/Windows yet.
+if(Python3_FOUND AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_test(NAME mcp_end_to_end
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/mcp/test_mcp.py
+                --cli $<TARGET_FILE:syntra-cli> --bridge $<TARGET_FILE:syntra-mcp>)
+    set_tests_properties(mcp_end_to_end PROPERTIES TIMEOUT 180)
+endif()

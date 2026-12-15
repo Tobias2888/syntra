@@ -46,8 +46,9 @@ SYNTRA_ID (bpm)
 SYNTRA_ID (timeSigNum)
 SYNTRA_ID (timeSigDen)
 SYNTRA_ID (ppq)
-SYNTRA_ID (swing)        // 0..1
-SYNTRA_ID (masterVolume) // fader value 0..1, see faderToGain()
+SYNTRA_ID (swing)          // 0..1
+SYNTRA_ID (masterVolume)   // fader value 0..1, see faderToGain()
+SYNTRA_ID (currentPattern) // id of the pattern played in pattern mode (set without undo)
 
 // shared
 SYNTRA_ID (id)     // uuid string

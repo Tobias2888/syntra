@@ -1,0 +1,952 @@
+// Session A's MCP tools: project, composition, transport, history and render (docs/PLAN.md §5.4).
+
+#include "engine/EngineFacade.h"
+#include "engine/ProcessorRegistry.h"
+#include "engine/Sequence.h"
+#include "io/ProjectFile.h"
+#include "io/Render.h"
+#include "mcp/McpServer.h"
+#include "model/Model.h"
+
+#include <limits>
+#include <set>
+
+namespace syntra::mcp
+{
+namespace
+{
+    // ---- small helpers ------------------------------------------------------------------------
+    juce::var obj() { return juce::var (new juce::DynamicObject()); }
+
+    struct O // fluent JSON object builder
+    {
+        juce::var v = obj();
+        O& set (const juce::String& k, const juce::var& value)
+        {
+            v.getDynamicObject()->setProperty (k, value);
+            return *this;
+        }
+        operator juce::var() const { return v; }
+    };
+
+    struct ToolError
+    {
+        juce::String message;
+    };
+
+    [[noreturn]] void fail (const juce::String& message) { throw ToolError{message}; }
+
+    Host& host()
+    {
+        auto* h = getHost();
+        if (h == nullptr)
+            fail ("SYNTRA has no project open");
+        return *h;
+    }
+    Project& project() { return host().getProject(); }
+    juce::UndoManager* um() { return &project().getUndoManager(); }
+
+    double round3 (double x) { return std::round (x * 1000.0) / 1000.0; }
+    double ticksToBeats (juce::int64 t) { return round3 ((double) t / kPpq); }
+
+    juce::int64 beatsToTicks (const juce::var& v, const juce::String& what)
+    {
+        if (!(v.isDouble() || v.isInt() || v.isInt64()))
+            fail (what + " must be a number of beats");
+        const double beats = (double) v;
+        if (!std::isfinite (beats) || std::abs (beats) > 100000.0)
+            fail (what + " is out of range");
+        return (juce::int64) std::llround (beats * kPpq);
+    }
+
+    bool has (const juce::var& args, const char* name)
+    {
+        return args.getDynamicObject() != nullptr && args.getDynamicObject()->hasProperty (name);
+    }
+
+    double number (const juce::var& args, const char* name, double fallback)
+    {
+        if (!has (args, name))
+            return fallback;
+        const auto v = args[name];
+        if (!(v.isDouble() || v.isInt() || v.isInt64() || v.isBool()))
+            fail (juce::String (name) + " must be a number");
+        return (double) v;
+    }
+
+    juce::String text (const juce::var& args, const char* name, const juce::String& fallback = {})
+    {
+        return has (args, name) ? args[name].toString() : fallback;
+    }
+
+    const char* const kNoteNames[] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
+
+    juce::String keyName (int key) { return juce::String (kNoteNames[key % 12]) + juce::String (key / 12 - 1); }
+
+    /** 60, "60", "C4", "c#3", "Eb5" -> MIDI note (C4 = 60). */
+    int parseKey (const juce::var& v)
+    {
+        if (v.isInt() || v.isInt64() || v.isDouble())
+        {
+            const int k = juce::roundToInt ((double) v);
+            if (k < 0 || k > 127)
+                fail ("key must be 0..127");
+            return k;
+        }
+        auto s = v.toString().trim();
+        if (s.containsOnly ("0123456789") && s.isNotEmpty())
+            return parseKey (s.getIntValue());
+
+        static const int pcs[] = {9, 11, 0, 2, 4, 5, 7}; // A B C D E F G
+        if (s.isEmpty() || !juce::String ("ABCDEFGabcdefg").containsChar (s[0]))
+            fail ("Invalid key '" + s + "' (use a MIDI number or a name like C4, F#3, Bb2)");
+        int pc = pcs[juce::CharacterFunctions::toUpperCase (s[0]) - 'A'];
+        int i = 1;
+        if (i < s.length() && (s[i] == '#' || s[i] == 's'))
+            ++pc, ++i;
+        else if (i < s.length() && s[i] == 'b')
+            --pc, ++i;
+        const auto octaveText = s.substring (i);
+        if (octaveText.isEmpty() || !octaveText.trimCharactersAtStart ("-").containsOnly ("0123456789"))
+            fail ("Invalid key '" + s + "' (octave missing, e.g. C4)");
+        return parseKey ((octaveText.getIntValue() + 1) * 12 + pc);
+    }
+
+    Channel findChannel (const juce::var& ref)
+    {
+        const auto s = ref.toString();
+        if (s.isEmpty())
+            fail ("channel is required (id or name; see list_channels)");
+        for (auto& ch : project().getChannels())
+            if (ch.getId() == s)
+                return ch;
+        for (auto& ch : project().getChannels())
+            if (ch.getName().equalsIgnoreCase (s))
+                return ch;
+        fail ("No channel '" + s + "' (see list_channels)");
+    }
+
+    Pattern findPattern (const juce::var& args)
+    {
+        if (!has (args, "pattern"))
+        {
+            auto p = project().getCurrentPattern();
+            if (!p.isValid())
+                fail ("The project has no pattern; use create_pattern");
+            return p;
+        }
+        const auto s = args["pattern"].toString();
+        for (auto& p : project().getPatterns())
+            if (p.getId() == s)
+                return p;
+        for (auto& p : project().getPatterns())
+            if (p.getName().equalsIgnoreCase (s))
+                return p;
+        fail ("No pattern '" + s + "' (see list_patterns)");
+    }
+
+    Clip findClip (const juce::var& ref)
+    {
+        for (auto& c : project().getClips())
+            if (c.getId() == ref.toString())
+                return c;
+        fail ("No clip '" + ref.toString() + "' (see list_playlist)");
+    }
+
+    juce::var channelToVar (const Channel& ch)
+    {
+        return O()
+            .set ("id", ch.getId())
+            .set ("name", ch.getName())
+            .set ("processorType", ch.getProcessorType())
+            .set ("insert", ch.getMixerInsert())
+            .set ("volume", round3 (ch.getVolume()))
+            .set ("volumeDb", round3 (juce::Decibels::gainToDecibels (faderToGain (ch.getVolume()), -100.0f)))
+            .set ("pan", round3 (ch.getPan()))
+            .set ("pitch", round3 (ch.getPitch()))
+            .set ("mute", ch.isMuted())
+            .set ("solo", ch.isSolo())
+            .set ("colour", ch.getColourValue().toDisplayString (false));
+    }
+
+    juce::var patternToVar (const Pattern& p, bool withNotes, const juce::String& channelFilter = {})
+    {
+        O o;
+        o.set ("id", p.getId()).set ("name", p.getName()).set ("lengthBeats", ticksToBeats (p.getLengthTicks()));
+        int count = 0;
+        juce::Array<juce::var> lists;
+        for (auto& list : p.getNoteLists())
+        {
+            if (channelFilter.isNotEmpty() && list.getChannelId() != channelFilter)
+                continue;
+            auto notes = list.getNotes();
+            count += (int) notes.size();
+            if (!withNotes)
+                continue;
+            std::sort (notes.begin(), notes.end(), [] (const Note& a, const Note& b)
+                       { return a.getStart() != b.getStart() ? a.getStart() < b.getStart() : a.getKey() < b.getKey(); });
+            juce::Array<juce::var> noteVars;
+            for (auto& n : notes)
+                noteVars.add (O().set ("start", ticksToBeats (n.getStart()))
+                                  .set ("length", ticksToBeats (n.getLength()))
+                                  .set ("key", n.getKey())
+                                  .set ("keyName", keyName (n.getKey()))
+                                  .set ("velocity", round3 (n.getVelocity())));
+            auto ch = project().findChannel (list.getChannelId());
+            lists.add (O().set ("channelId", list.getChannelId())
+                           .set ("channel", ch.isValid() ? ch.getName() : juce::String())
+                           .set ("notes", noteVars));
+        }
+        o.set ("noteCount", count);
+        if (withNotes)
+            o.set ("channels", lists);
+        return o;
+    }
+
+    juce::var transportToVar()
+    {
+        const auto t = host().getEngine().getTransportState();
+        return O()
+            .set ("playing", t.playing)
+            .set ("mode", t.mode == PlayMode::Pattern ? "pattern" : "song")
+            .set ("positionBeats", ticksToBeats (t.tick))
+            .set ("bpm", t.bpm)
+            .set ("loopStartBeats", ticksToBeats (t.loopStart))
+            .set ("loopEndBeats", ticksToBeats (t.loopEnd));
+    }
+
+    // ---- registration helper --------------------------------------------------------------------
+    void add (const char* name, const char* description, juce::var schema, bool mutating, std::function<ToolResult (const juce::var&)> fn)
+    {
+        registerTool ({name, description, std::move (schema),
+                       [fn = std::move (fn)] (const juce::var& args)
+                       {
+                           try
+                           {
+                               return fn (args);
+                           }
+                           catch (const ToolError& e)
+                           {
+                               return ToolResult::error (e.message);
+                           }
+                       },
+                       mutating});
+    }
+
+    juce::var patternArg() { return schemaString ("Pattern id or name (default: the current pattern)"); }
+    juce::var channelArg() { return schemaString ("Channel id or name"); }
+
+    // ---- project tools ----------------------------------------------------------------------------
+    void registerProjectTools()
+    {
+        add ("get_project_summary", "Overview of the open project: tempo, channels, patterns, playlist size, transport. Call this first.",
+             schemaObject ({}), false,
+             [] (const juce::var&)
+             {
+                 auto& p = project();
+                 juce::Array<juce::var> channels, patterns;
+                 for (auto& ch : p.getChannels())
+                     channels.add (channelToVar (ch));
+                 for (auto& pat : p.getPatterns())
+                     patterns.add (patternToVar (pat, false));
+                 const auto file = host().getProjectFile();
+                 return ToolResult::json (
+                     O().set ("name", p.getName())
+                         .set ("file", file == juce::File() ? juce::var() : juce::var (file.getFullPathName()))
+                         .set ("bpm", p.getBpm())
+                         .set ("timeSignature", juce::String (p.getTimeSigNumerator()) + "/" + juce::String (p.getTimeSigDenominator()))
+                         .set ("swing", round3 (p.getSwing()))
+                         .set ("currentPatternId", p.getCurrentPattern().getId())
+                         .set ("channels", channels)
+                         .set ("patterns", patterns)
+                         .set ("clipCount", (int) p.getClips().size())
+                         .set ("songLengthBeats", ticksToBeats (compileSong (p, {}, 0.0f).length))
+                         .set ("transport", transportToVar()));
+             });
+
+        add ("list_channels", "All channels in the channel rack with their settings.", schemaObject ({}), false,
+             [] (const juce::var&)
+             {
+                 juce::Array<juce::var> list;
+                 for (auto& ch : project().getChannels())
+                     list.add (channelToVar (ch));
+                 return ToolResult::json (O().set ("channels", list));
+             });
+
+        add ("list_patterns", "All patterns with their length and number of notes.", schemaObject ({}), false,
+             [] (const juce::var&)
+             {
+                 juce::Array<juce::var> list;
+                 for (auto& p : project().getPatterns())
+                     list.add (patternToVar (p, false));
+                 return ToolResult::json (O().set ("patterns", list).set ("currentPatternId", project().getCurrentPattern().getId()));
+             });
+
+        add ("get_pattern", "Notes of a pattern (start/length in beats, key, velocity), grouped by channel.",
+             schemaObject ({{"pattern", patternArg()}, {"channel", schemaString ("Only this channel (id or name)")}}), false,
+             [] (const juce::var& args)
+             {
+                 auto p = findPattern (args);
+                 const auto filter = has (args, "channel") ? findChannel (args["channel"]).getId() : juce::String();
+                 return ToolResult::json (patternToVar (p, true, filter));
+             });
+
+        add ("list_playlist", "Playlist tracks and clips (song arrangement). Track numbers start at 1; positions in beats.",
+             schemaObject ({}), false,
+             [] (const juce::var&)
+             {
+                 juce::Array<juce::var> clips, tracks;
+                 for (auto& c : project().getClips())
+                 {
+                     auto pat = project().findPattern (c.getRefId());
+                     clips.add (O().set ("id", c.getId())
+                                    .set ("kind", c.getKind())
+                                    .set ("refId", c.getRefId())
+                                    .set ("name", pat.isValid() ? pat.getName() : juce::String())
+                                    .set ("track", c.getTrack() + 1)
+                                    .set ("start", ticksToBeats (c.getStart()))
+                                    .set ("length", ticksToBeats (c.getLength()))
+                                    .set ("muted", c.isMuted()));
+                 }
+                 for (auto& t : project().getTracks())
+                     if (t.isMuted() || t.getName() != "Track " + juce::String (t.getIndex() + 1))
+                         tracks.add (O().set ("track", t.getIndex() + 1).set ("name", t.getName()).set ("muted", t.isMuted()));
+                 return ToolResult::json (
+                     O().set ("clips", clips).set ("customTracks", tracks).set ("numTracks", (int) project().getTracks().size()));
+             });
+
+        add ("list_mixer", "Mixer inserts that are in use or changed: volume, pan, mute, routing and effect slots. Insert 0 is the master.",
+             schemaObject ({{"all", schemaBoolean ("List every insert, also unused ones")}}), false,
+             [] (const juce::var& args)
+             {
+                 std::set<int> used{0};
+                 for (auto& ch : project().getChannels())
+                     used.insert (ch.getMixerInsert());
+                 juce::Array<juce::var> list;
+                 for (auto& ins : project().getInserts())
+                 {
+                     const bool changed = ins.getVolume() != 0.8f || ins.getPan() != 0.0f || ins.isMuted() || !ins.getSlots().empty() ||
+                                          !ins.getRoutes().empty();
+                     if (!(bool) args["all"] && used.count (ins.getIndex()) == 0 && !changed)
+                         continue;
+                     juce::Array<juce::var> routes, slots;
+                     for (auto& r : ins.getRoutes())
+                         routes.add (
+                             O().set ("to", r.getTargetInsert()).set ("level", round3 (r.getLevel())).set ("sidechain", r.isSidechain()));
+                     for (auto& s : ins.getSlots())
+                         slots.add (
+                             O().set ("slot", s.getIndex()).set ("processorType", s.getProcessorType()).set ("bypass", s.isBypassed()));
+                     list.add (O().set ("index", ins.getIndex())
+                                   .set ("name", ins.getName())
+                                   .set ("volume", round3 (ins.getVolume()))
+                                   .set ("pan", round3 (ins.getPan()))
+                                   .set ("mute", ins.isMuted())
+                                   .set ("routes", routes)
+                                   .set ("slots", slots));
+                 }
+                 return ToolResult::json (O().set ("inserts", list));
+             });
+
+        add ("list_processors", "Instruments and effects that can be used as processorType (add_channel) or in mixer slots.",
+             schemaObject ({}), false,
+             [] (const juce::var&)
+             {
+                 juce::Array<juce::var> list;
+                 for (auto& info : getBuiltins())
+                     list.add (O().set ("processorType", makeBuiltinProcessorType (info.typeId))
+                                   .set ("name", info.displayName)
+                                   .set ("category", info.category)
+                                   .set ("kind", info.kind == ProcessorKind::Instrument ? "instrument"
+                                                 : info.kind == ProcessorKind::Effect   ? "effect"
+                                                                                        : "midi_fx"));
+                 return ToolResult::json (
+                     O().set ("processors", list).set ("note", "Plugins (VST3/CLAP/LV2) will appear here once hosting is available."));
+             });
+
+        add ("new_project",
+             "Replace the open project with a new empty one. Unsaved changes in the open project are lost, so save first if needed.",
+             schemaObject ({{"name", schemaString ("Project name")}, {"bpm", schemaNumber ("Tempo, default 130")}}), false,
+             [] (const juce::var& args)
+             {
+                 auto p = Project::createDefault();
+                 if (has (args, "name"))
+                     p->setName (args["name"].toString(), nullptr);
+                 if (has (args, "bpm"))
+                     p->setBpm (number (args, "bpm", 130.0), nullptr);
+                 p->getUndoManager().clearUndoHistory();
+                 const auto error = host().replaceProject (std::move (p), {});
+                 if (error.isNotEmpty())
+                     fail (error);
+                 return ToolResult::text ("Created a new project.");
+             });
+
+        add ("open_project", "Open a .snt project file (must be inside the allowed folders, e.g. the user's SYNTRA folder).",
+             schemaObject ({{"path", schemaString ("Absolute path of the .snt file")}}, {"path"}), false,
+             [] (const juce::var& args)
+             {
+                 const juce::File file (text (args, "path"));
+                 if (!juce::File::isAbsolutePath (text (args, "path")))
+                     fail ("path must be absolute");
+                 if (!isPathAllowed (file))
+                     fail ("Access to " + file.getFullPathName() + " is not allowed");
+                 juce::String error;
+                 auto p = io::loadProject (file, error);
+                 if (p == nullptr)
+                     fail (error);
+                 error = host().replaceProject (std::move (p), file);
+                 if (error.isNotEmpty())
+                     fail (error);
+                 return ToolResult::text ("Opened " + file.getFullPathName());
+             });
+
+        add ("save_project", "Save the project. Without path it saves to the current file; with path (ending in .snt) it saves there.",
+             schemaObject ({{"path", schemaString ("Absolute path ending in .snt (optional)")}}), false,
+             [] (const juce::var& args)
+             {
+                 auto file = host().getProjectFile();
+                 if (has (args, "path"))
+                 {
+                     if (!juce::File::isAbsolutePath (text (args, "path")))
+                         fail ("path must be absolute");
+                     file = juce::File (text (args, "path"));
+                     if (!file.hasFileExtension (io::kProjectExtension))
+                         fail ("path must end in .snt");
+                 }
+                 if (file == juce::File())
+                     fail ("The project has never been saved; pass a path");
+                 if (!isPathAllowed (file))
+                     fail ("Access to " + file.getFullPathName() + " is not allowed");
+                 const auto result = io::saveProject (project(), file, &host().getEngine());
+                 if (result.failed())
+                     fail (result.getErrorMessage());
+                 host().setProjectFile (file);
+                 return ToolResult::text ("Saved " + file.getFullPathName());
+             });
+    }
+
+    // ---- composition tools ------------------------------------------------------------------------
+    void registerCompositionTools()
+    {
+        add ("create_pattern", "Create a new pattern and make it the current one.",
+             schemaObject (
+                 {{"name", schemaString ("Pattern name")}, {"lengthBeats", schemaNumber ("Length in beats, default 16 (4 bars)")}}),
+             true,
+             [] (const juce::var& args)
+             {
+                 auto p = project().addPattern (text (args, "name", "Pattern " + juce::String (project().getPatterns().size() + 1)), um());
+                 p.setLengthTicks (beatsToTicks (has (args, "lengthBeats") ? args["lengthBeats"] : juce::var (16.0), "lengthBeats"), um());
+                 project().setCurrentPattern (p.getId());
+                 return ToolResult::json (O().set ("id", p.getId()).set ("name", p.getName()));
+             });
+
+        add ("set_pattern", "Rename a pattern or change its length.",
+             schemaObject (
+                 {{"pattern", patternArg()}, {"name", schemaString ("New name")}, {"lengthBeats", schemaNumber ("New length in beats")}}),
+             true,
+             [] (const juce::var& args)
+             {
+                 auto p = findPattern (args);
+                 if (has (args, "name"))
+                     p.setName (text (args, "name"), um());
+                 if (has (args, "lengthBeats"))
+                     p.setLengthTicks (beatsToTicks (args["lengthBeats"], "lengthBeats"), um());
+                 return ToolResult::json (patternToVar (p, false));
+             });
+
+        add ("set_current_pattern", "Select the pattern that plays in pattern mode (and is shown in the editors).",
+             schemaObject ({{"pattern", patternArg()}}, {"pattern"}), false,
+             [] (const juce::var& args)
+             {
+                 auto p = findPattern (args);
+                 project().setCurrentPattern (p.getId());
+                 if (auto* ui = getUiBridge())
+                     ui->selectPattern (p.getId());
+                 return ToolResult::text ("Current pattern: " + p.getName());
+             });
+
+        add ("add_channel", "Add a channel (instrument) to the channel rack. See list_processors for processorType values.",
+             schemaObject ({{"name", schemaString ("Channel name, e.g. Kick")},
+                            {"processorType", schemaString ("e.g. builtin:testtone (see list_processors)")},
+                            {"insert", schemaInteger ("Mixer insert to route to (default 0 = master)")}},
+                           {"name", "processorType"}),
+             true,
+             [] (const juce::var& args)
+             {
+                 const auto type = text (args, "processorType");
+                 if (createProcessorForType (type) == nullptr)
+                     fail ("Unknown processorType '" + type + "' (see list_processors)");
+                 auto ch = project().addChannel (text (args, "name"), type, um());
+                 if (has (args, "insert"))
+                     ch.setMixerInsert ((int) number (args, "insert", 0), um());
+                 return ToolResult::json (channelToVar (ch));
+             });
+
+        add ("set_channel",
+             "Change channel settings. volume is a fader value 0..1 (0.8 = 0 dB) or use volumeDb; pan -1..1; pitch in semitones.",
+             schemaObject ({{"channel", channelArg()},
+                            {"name", schemaString ("New name")},
+                            {"volume", schemaNumber ("Fader 0..1")},
+                            {"volumeDb", schemaNumber ("Volume in dB (-60..+3.9)")},
+                            {"pan", schemaNumber ("-1 (left) .. 1 (right)")},
+                            {"pitch", schemaNumber ("Semitones -48..48")},
+                            {"mute", schemaBoolean ("Mute")},
+                            {"solo", schemaBoolean ("Solo")},
+                            {"insert", schemaInteger ("Mixer insert (0 = master)")},
+                            {"colour", schemaString ("Colour like #ff8800")}},
+                           {"channel"}),
+             true,
+             [] (const juce::var& args)
+             {
+                 auto ch = findChannel (args["channel"]);
+                 if (has (args, "name"))
+                     ch.setName (text (args, "name"), um());
+                 if (has (args, "volume"))
+                     ch.setVolume ((float) number (args, "volume", 0.8), um());
+                 if (has (args, "volumeDb"))
+                     ch.setVolume (gainToFader (juce::Decibels::decibelsToGain ((float) number (args, "volumeDb", 0.0), -100.0f)), um());
+                 if (has (args, "pan"))
+                     ch.setPan ((float) number (args, "pan", 0.0), um());
+                 if (has (args, "pitch"))
+                     ch.setPitch ((float) number (args, "pitch", 0.0), um());
+                 if (has (args, "mute"))
+                     ch.setMuted ((bool) args["mute"], um());
+                 if (has (args, "solo"))
+                     ch.setSolo ((bool) args["solo"], um());
+                 if (has (args, "insert"))
+                     ch.setMixerInsert ((int) number (args, "insert", 0), um());
+                 if (has (args, "colour"))
+                     ch.setColour (juce::Colour::fromString (text (args, "colour").removeCharacters ("#").paddedLeft ('f', 8)), um());
+                 return ToolResult::json (channelToVar (ch));
+             });
+
+        add ("remove_channel", "Delete a channel and all its notes.", schemaObject ({{"channel", channelArg()}}, {"channel"}), true,
+             [] (const juce::var& args)
+             {
+                 auto ch = findChannel (args["channel"]);
+                 const auto name = ch.getName();
+                 project().removeChannel (ch.getId(), um());
+                 return ToolResult::text ("Removed channel " + name);
+             });
+
+        auto noteSchema = schemaObject ({{"start", schemaNumber ("Start in beats from the pattern start")},
+                                         {"length", schemaNumber ("Length in beats (default 0.25)")},
+                                         {"key", schemaString ("MIDI number or name, e.g. 60 or C4")},
+                                         {"velocity", schemaNumber ("0..1, default 0.8")}},
+                                        {"start", "key"});
+
+        add ("add_notes", "Add notes to a channel in a pattern. Positions/lengths in beats. Extends the pattern if notes go past its end.",
+             schemaObject ({{"pattern", patternArg()}, {"channel", channelArg()}, {"notes", schemaArray (noteSchema, "Notes to add")}},
+                           {"channel", "notes"}),
+             true,
+             [] (const juce::var& args)
+             {
+                 auto p = findPattern (args);
+                 auto ch = findChannel (args["channel"]);
+                 const auto* notes = args["notes"].getArray();
+                 if (notes == nullptr || notes->isEmpty())
+                     fail ("notes must be a non-empty array");
+                 if (notes->size() > 5000)
+                     fail ("At most 5000 notes per call");
+                 auto list = p.getNoteList (ch.getId(), true, um());
+                 juce::int64 maxEnd = 0;
+                 for (auto& n : *notes)
+                 {
+                     const auto start = beatsToTicks (n["start"], "start");
+                     const auto length = has (n, "length") ? beatsToTicks (n["length"], "length") : kPpq / 4;
+                     if (start < 0 || length <= 0)
+                         fail ("start must be >= 0 and length > 0");
+                     const float velocity = has (n, "velocity") ? (float) (double) n["velocity"] : 0.8f;
+                     list.addNote (start, length, parseKey (n["key"]), velocity, um());
+                     maxEnd = juce::jmax (maxEnd, start + length);
+                 }
+                 if (maxEnd > p.getLengthTicks())
+                 {
+                     const juce::int64 bar = (juce::int64) kPpq * 4;
+                     p.setLengthTicks (((maxEnd + bar - 1) / bar) * bar, um());
+                 }
+                 return ToolResult::json (
+                     O().set ("added", notes->size()).set ("pattern", p.getName()).set ("lengthBeats", ticksToBeats (p.getLengthTicks())));
+             });
+
+        add ("remove_notes", "Remove notes from a pattern. Filters combine (AND). With only the pattern given, pass all=true to clear it.",
+             schemaObject ({{"pattern", patternArg()},
+                            {"channel", schemaString ("Only this channel")},
+                            {"key", schemaString ("Only this key")},
+                            {"fromBeat", schemaNumber ("Only notes starting at or after this beat")},
+                            {"toBeat", schemaNumber ("Only notes starting before this beat")},
+                            {"all", schemaBoolean ("Confirm removing everything matched by the pattern alone")}}),
+             true,
+             [] (const juce::var& args)
+             {
+                 auto p = findPattern (args);
+                 const bool filtered = has (args, "channel") || has (args, "key") || has (args, "fromBeat") || has (args, "toBeat");
+                 if (!filtered && !(bool) args["all"])
+                     fail ("No filter given; pass all=true to remove every note of the pattern");
+                 const auto channelId = has (args, "channel") ? findChannel (args["channel"]).getId() : juce::String();
+                 const int key = has (args, "key") ? parseKey (args["key"]) : -1;
+                 const auto from =
+                     has (args, "fromBeat") ? beatsToTicks (args["fromBeat"], "fromBeat") : std::numeric_limits<juce::int64>::min();
+                 const auto to = has (args, "toBeat") ? beatsToTicks (args["toBeat"], "toBeat") : std::numeric_limits<juce::int64>::max();
+                 int removed = 0;
+                 for (auto& list : p.getNoteLists())
+                 {
+                     if (channelId.isNotEmpty() && list.getChannelId() != channelId)
+                         continue;
+                     for (auto& n : list.getNotes())
+                         if ((key < 0 || n.getKey() == key) && n.getStart() >= from && n.getStart() < to)
+                         {
+                             list.removeNote (n, um());
+                             ++removed;
+                         }
+                 }
+                 return ToolResult::json (O().set ("removed", removed));
+             });
+
+        add ("transpose_notes", "Shift notes up or down by semitones (whole pattern or one channel).",
+             schemaObject ({{"pattern", patternArg()},
+                            {"channel", schemaString ("Only this channel")},
+                            {"semitones", schemaInteger ("e.g. 12 = one octave up")}},
+                           {"semitones"}),
+             true,
+             [] (const juce::var& args)
+             {
+                 auto p = findPattern (args);
+                 const int semis = (int) number (args, "semitones", 0);
+                 const auto channelId = has (args, "channel") ? findChannel (args["channel"]).getId() : juce::String();
+                 int count = 0;
+                 for (auto& list : p.getNoteLists())
+                     if (channelId.isEmpty() || list.getChannelId() == channelId)
+                         for (auto& n : list.getNotes())
+                         {
+                             n.setKey (n.getKey() + semis, um());
+                             ++count;
+                         }
+                 return ToolResult::json (O().set ("transposed", count));
+             });
+
+        add ("quantize", "Snap note starts (and optionally lengths) to a grid. strength 1 = fully on the grid.",
+             schemaObject ({{"pattern", patternArg()},
+                            {"channel", schemaString ("Only this channel")},
+                            {"gridBeats", schemaNumber ("Grid in beats, default 0.25 (16th notes)")},
+                            {"strength", schemaNumber ("0..1, default 1")},
+                            {"lengths", schemaBoolean ("Also quantize lengths")}}),
+             true,
+             [] (const juce::var& args)
+             {
+                 auto p = findPattern (args);
+                 const auto grid = beatsToTicks (has (args, "gridBeats") ? args["gridBeats"] : juce::var (0.25), "gridBeats");
+                 if (grid <= 0)
+                     fail ("gridBeats must be > 0");
+                 const double strength = juce::jlimit (0.0, 1.0, number (args, "strength", 1.0));
+                 const auto channelId = has (args, "channel") ? findChannel (args["channel"]).getId() : juce::String();
+                 int count = 0;
+                 for (auto& list : p.getNoteLists())
+                     if (channelId.isEmpty() || list.getChannelId() == channelId)
+                         for (auto& n : list.getNotes())
+                         {
+                             const auto snapped = ((n.getStart() + grid / 2) / grid) * grid;
+                             n.setStart (n.getStart() + (juce::int64) std::llround ((double) (snapped - n.getStart()) * strength), um());
+                             if ((bool) args["lengths"])
+                                 n.setLength (juce::jmax (grid, ((n.getLength() + grid / 2) / grid) * grid), um());
+                             ++count;
+                         }
+                 return ToolResult::json (O().set ("quantized", count));
+             });
+
+        add ("set_steps",
+             "Program a channel like a step sequencer: 'x' = hit (velocity), 'X' = accent (velocity 1.0), '-' or '.' = rest. "
+             "Replaces this channel's notes inside the covered range. Example: steps \"x---x---x---x---\" with stepBeats 0.25 is "
+             "a four-on-the-floor bar. Spaces and '|' are ignored.",
+             schemaObject ({{"pattern", patternArg()},
+                            {"channel", channelArg()},
+                            {"steps", schemaString ("Step string, e.g. x---x---x---x---")},
+                            {"stepBeats", schemaNumber ("Beats per step, default 0.25 (16th notes)")},
+                            {"startBeat", schemaNumber ("Where the first step goes, default 0")},
+                            {"key", schemaString ("Key for the hits, default C5 (72) like FL Studio's step sequencer")},
+                            {"velocity", schemaNumber ("Velocity of 'x', default 0.78")}},
+                           {"channel", "steps"}),
+             true,
+             [] (const juce::var& args)
+             {
+                 auto p = findPattern (args);
+                 auto ch = findChannel (args["channel"]);
+                 const auto steps = text (args, "steps").removeCharacters (" |\n\t");
+                 if (steps.isEmpty() || !steps.containsOnly ("xX-.0123456789"))
+                     fail ("steps may only contain x, X, -, . (spaces and | are ignored)");
+                 const auto stepTicks = beatsToTicks (has (args, "stepBeats") ? args["stepBeats"] : juce::var (0.25), "stepBeats");
+                 if (stepTicks <= 0)
+                     fail ("stepBeats must be > 0");
+                 const auto startTick = has (args, "startBeat") ? beatsToTicks (args["startBeat"], "startBeat") : 0;
+                 const int key = has (args, "key") ? parseKey (args["key"]) : 72;
+                 const float velocity = (float) juce::jlimit (0.0, 1.0, number (args, "velocity", 0.78));
+                 const auto endTick = startTick + stepTicks * steps.length();
+
+                 auto list = p.getNoteList (ch.getId(), true, um());
+                 for (auto& n : list.getNotes())
+                     if (n.getStart() >= startTick && n.getStart() < endTick)
+                         list.removeNote (n, um());
+
+                 int hits = 0;
+                 for (int i = 0; i < steps.length(); ++i)
+                 {
+                     const auto c = steps[i];
+                     if (c == 'x' || c == 'X')
+                     {
+                         list.addNote (startTick + i * stepTicks, stepTicks, key, c == 'X' ? 1.0f : velocity, um());
+                         ++hits;
+                     }
+                 }
+                 if (endTick > p.getLengthTicks())
+                     p.setLengthTicks (endTick, um());
+                 return ToolResult::json (O().set ("hits", hits).set ("steps", steps.length()).set ("pattern", p.getName()));
+             });
+
+        add ("place_clip",
+             "Place a pattern in the playlist (song mode). track starts at 1; startBeat in beats (bar n starts at (n-1)*4 in 4/4).",
+             schemaObject ({{"pattern", patternArg()},
+                            {"track", schemaInteger ("Playlist track, 1-based")},
+                            {"startBeat", schemaNumber ("Start position in beats")},
+                            {"lengthBeats", schemaNumber ("Clip length, default = pattern length")}},
+                           {"track", "startBeat"}),
+             true,
+             [] (const juce::var& args)
+             {
+                 auto p = findPattern (args);
+                 const int track = (int) number (args, "track", 1);
+                 if (track < 1 || track > 500)
+                     fail ("track must be 1..500");
+                 const auto start = beatsToTicks (args["startBeat"], "startBeat");
+                 const auto length = has (args, "lengthBeats") ? beatsToTicks (args["lengthBeats"], "lengthBeats") : p.getLengthTicks();
+                 if (start < 0 || length <= 0)
+                     fail ("startBeat must be >= 0 and lengthBeats > 0");
+                 auto clip = project().addClip ("pattern", p.getId(), track - 1, start, length, um());
+                 return ToolResult::json (O().set ("id", clip.getId()).set ("pattern", p.getName()).set ("track", track));
+             });
+
+        add ("move_clip", "Move or resize a playlist clip.",
+             schemaObject ({{"clip", schemaString ("Clip id (see list_playlist)")},
+                            {"track", schemaInteger ("New track, 1-based")},
+                            {"startBeat", schemaNumber ("New start in beats")},
+                            {"lengthBeats", schemaNumber ("New length in beats")},
+                            {"muted", schemaBoolean ("Mute or unmute the clip")}},
+                           {"clip"}),
+             true,
+             [] (const juce::var& args)
+             {
+                 auto c = findClip (args["clip"]);
+                 if (has (args, "track"))
+                     c.setTrack ((int) number (args, "track", 1) - 1, um());
+                 if (has (args, "startBeat"))
+                     c.setStart (beatsToTicks (args["startBeat"], "startBeat"), um());
+                 if (has (args, "lengthBeats"))
+                     c.setLength (beatsToTicks (args["lengthBeats"], "lengthBeats"), um());
+                 if (has (args, "muted"))
+                     c.setMuted ((bool) args["muted"], um());
+                 return ToolResult::json (
+                     O().set ("id", c.getId()).set ("track", c.getTrack() + 1).set ("start", ticksToBeats (c.getStart())));
+             });
+
+        add ("delete_clip", "Remove a clip from the playlist.", schemaObject ({{"clip", schemaString ("Clip id")}}, {"clip"}), true,
+             [] (const juce::var& args)
+             {
+                 auto c = findClip (args["clip"]);
+                 project().removeClip (c.getId(), um());
+                 return ToolResult::text ("Deleted clip");
+             });
+
+        add ("set_tempo", "Set the project tempo in BPM (10..999).", schemaObject ({{"bpm", schemaNumber ("Beats per minute")}}, {"bpm"}),
+             true,
+             [] (const juce::var& args)
+             {
+                 project().setBpm (number (args, "bpm", 130.0), um());
+                 return ToolResult::json (O().set ("bpm", project().getBpm()));
+             });
+
+        add ("set_time_signature", "Set the time signature, e.g. 3/4.",
+             schemaObject ({{"numerator", schemaInteger ("Beats per bar")}, {"denominator", schemaInteger ("Note value: 2, 4, 8 or 16")}},
+                           {"numerator", "denominator"}),
+             true,
+             [] (const juce::var& args)
+             {
+                 project().setTimeSig ((int) number (args, "numerator", 4), (int) number (args, "denominator", 4), um());
+                 return ToolResult::text ("Time signature " + juce::String (project().getTimeSigNumerator()) + "/" +
+                                          juce::String (project().getTimeSigDenominator()));
+             });
+
+        add ("set_swing", "Global swing 0..1 (delays every second 16th note).",
+             schemaObject ({{"swing", schemaNumber ("0..1")}}, {"swing"}), true,
+             [] (const juce::var& args)
+             {
+                 project().setSwing ((float) number (args, "swing", 0.0), um());
+                 return ToolResult::json (O().set ("swing", round3 (project().getSwing())));
+             });
+    }
+
+    // ---- transport, history, render ---------------------------------------------------------------
+    void registerTransportTools()
+    {
+        add ("play", "Start playback. mode: 'pattern' (loops the current pattern) or 'song' (plays the playlist).",
+             schemaObject ({{"mode", schemaString ("pattern or song (default: keep current mode)")}}), false,
+             [] (const juce::var& args)
+             {
+                 auto& e = host().getEngine();
+                 if (has (args, "mode"))
+                 {
+                     const auto m = text (args, "mode");
+                     if (m != "pattern" && m != "song")
+                         fail ("mode must be 'pattern' or 'song'");
+                     e.setPlayMode (m == "pattern" ? PlayMode::Pattern : PlayMode::Song);
+                 }
+                 e.play();
+                 return ToolResult::text ("Playing");
+             });
+
+        add ("stop", "Stop playback (returns to the start).", schemaObject ({}), false,
+             [] (const juce::var&)
+             {
+                 host().getEngine().stop();
+                 return ToolResult::text ("Stopped");
+             });
+
+        add ("set_position", "Move the playhead to a position in beats.",
+             schemaObject ({{"beat", schemaNumber ("Position in beats")}}, {"beat"}), false,
+             [] (const juce::var& args)
+             {
+                 host().getEngine().setPositionTicks (juce::jmax ((juce::int64) 0, beatsToTicks (args["beat"], "beat")));
+                 return ToolResult::text ("Moved");
+             });
+
+        add ("set_loop", "Loop a range (in beats) during playback; call with off=true to remove the loop.",
+             schemaObject ({{"startBeat", schemaNumber ("Loop start")},
+                            {"endBeat", schemaNumber ("Loop end")},
+                            {"off", schemaBoolean ("Remove the loop")}}),
+             false,
+             [] (const juce::var& args)
+             {
+                 if ((bool) args["off"])
+                 {
+                     host().getEngine().setLoop (0, 0);
+                     return ToolResult::text ("Loop off");
+                 }
+                 const auto s = beatsToTicks (args["startBeat"], "startBeat"), e = beatsToTicks (args["endBeat"], "endBeat");
+                 if (s < 0 || e <= s)
+                     fail ("endBeat must be after startBeat");
+                 host().getEngine().setLoop (s, e);
+                 return ToolResult::text ("Looping");
+             });
+
+        add ("get_transport_state", "Playing or not, mode, playhead position (beats), tempo and loop.", schemaObject ({}), false,
+             [] (const juce::var&) { return ToolResult::json (transportToVar()); });
+
+        add ("preview_note", "Play a single note on a channel right now (like pressing a key), for auditioning.",
+             schemaObject ({{"channel", channelArg()},
+                            {"key", schemaString ("MIDI number or name, default C5")},
+                            {"velocity", schemaNumber ("0..1, default 0.8")},
+                            {"durationMs", schemaInteger ("Note length in ms, default 500, max 10000")}},
+                           {"channel"}),
+             false,
+             [] (const juce::var& args)
+             {
+                 const auto id = findChannel (args["channel"]).getId();
+                 const int key = has (args, "key") ? parseKey (args["key"]) : 72;
+                 const int ms = juce::jlimit (10, 10000, (int) number (args, "durationMs", 500));
+                 host().getEngine().previewNote (id, key, (float) number (args, "velocity", 0.8), true);
+                 juce::Timer::callAfterDelay (ms,
+                                              [id, key]
+                                              {
+                                                  if (auto* h = getHost())
+                                                      h->getEngine().previewNote (id, key, 0.0f, false);
+                                              });
+                 return ToolResult::text ("Playing " + keyName (key));
+             });
+    }
+
+    void registerHistoryTools()
+    {
+        add ("undo", "Undo the last change (the user's or the AI's).", schemaObject ({}), false,
+             [] (const juce::var&)
+             {
+                 auto& u = project().getUndoManager();
+                 if (!u.canUndo())
+                     fail ("Nothing to undo");
+                 const auto name = u.getUndoDescription();
+                 u.undo();
+                 return ToolResult::text ("Undid: " + name);
+             });
+
+        add ("redo", "Redo the last undone change.", schemaObject ({}), false,
+             [] (const juce::var&)
+             {
+                 auto& u = project().getUndoManager();
+                 if (!u.canRedo())
+                     fail ("Nothing to redo");
+                 const auto name = u.getRedoDescription();
+                 u.redo();
+                 return ToolResult::text ("Redid: " + name);
+             });
+
+        add ("get_ai_log", "Recent tool calls made by AI clients (newest last).",
+             schemaObject ({{"limit", schemaInteger ("Max entries, default 20")}}), false,
+             [] (const juce::var& args)
+             {
+                 const int limit = juce::jlimit (1, 200, (int) number (args, "limit", 20));
+                 const auto& log = getAiLog();
+                 juce::Array<juce::var> list;
+                 for (size_t i = log.size() > (size_t) limit ? log.size() - (size_t) limit : 0; i < log.size(); ++i)
+                     list.add (O().set ("time", log[i].time.toISO8601 (true))
+                                   .set ("tool", log[i].tool)
+                                   .set ("summary", log[i].summary)
+                                   .set ("error", log[i].isError));
+                 return ToolResult::json (O().set ("entries", list));
+             });
+
+        add ("render",
+             "Render the song or a pattern to a WAV file in the export folder and report how it sounds in numbers: duration, peak "
+             "and RMS in dBFS, integrated loudness in LUFS, clipping and silence. Use it to check your work.",
+             schemaObject ({{"mode", schemaString ("song (default) or pattern")},
+                            {"pattern", schemaString ("Pattern to render in pattern mode (default: current)")},
+                            {"loops", schemaInteger ("Pattern repetitions, default 1")},
+                            {"tailSeconds", schemaNumber ("Extra seconds after the end, default 1")},
+                            {"fileName", schemaString ("Output file name (default: <project>-<time>.wav)")}}),
+             false,
+             [] (const juce::var& args)
+             {
+                 io::RenderOptions options;
+                 const auto mode = text (args, "mode", "song");
+                 if (mode != "song" && mode != "pattern")
+                     fail ("mode must be 'song' or 'pattern'");
+                 options.mode = mode == "pattern" ? PlayMode::Pattern : PlayMode::Song;
+                 if (options.mode == PlayMode::Pattern)
+                     options.patternId = findPattern (args).getId();
+                 options.patternLoops = juce::jlimit (1, 64, (int) number (args, "loops", 1));
+                 options.tailSeconds = juce::jlimit (0.0, 30.0, number (args, "tailSeconds", 1.0));
+
+                 auto name = juce::File::createLegalFileName (text (args, "fileName"));
+                 if (name.isEmpty())
+                     name = juce::File::createLegalFileName (project().getName().isNotEmpty() ? project().getName()
+                                                                                              : juce::String ("render")) +
+                            "-" + juce::Time::getCurrentTime().formatted ("%Y%m%d-%H%M%S");
+                 if (!name.endsWithIgnoreCase (".wav"))
+                     name << ".wav";
+                 const auto file = host().getExportFolder().getChildFile (name);
+
+                 io::storeProcessorStates (project(), host().getEngine());
+                 io::AudioStats stats;
+                 const auto result = io::renderToWavFile (project(), options, file, &stats);
+                 if (result.failed())
+                     fail (result.getErrorMessage());
+                 auto v = stats.toVar();
+                 v.getDynamicObject()->setProperty ("file", file.getFullPathName());
+                 return ToolResult::json (v);
+             });
+    }
+} // namespace
+
+void registerCoreTools()
+{
+    registerProjectTools();
+    registerCompositionTools();
+    registerTransportTools();
+    registerHistoryTools();
+}
+} // namespace syntra::mcp

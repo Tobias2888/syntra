@@ -19,6 +19,10 @@ std::unique_ptr<RenderSnapshot> makeSnapshot (std::shared_ptr<juce::AudioProcess
     ch.scratch.setSize (2, 512);
     ch.midi.ensureSize (1024);
     s->channels.push_back (std::move (ch));
+    RenderSnapshot::InsertRender master;
+    master.buffer.setSize (2, 512);
+    s->inserts.push_back (std::move (master));
+    s->insertOrder = {0};
     return s;
 }
 
@@ -111,7 +115,8 @@ TEST_CASE ("Transport advances while playing and wraps at the loop end", "[rende
 {
     Renderer r;
     r.setDeviceConfig (48000.0, 512);
-    auto snap = std::make_unique<RenderSnapshot>();
+    auto snap = makeSnapshot (std::make_shared<TestToneInstrument>(), 1);
+    snap->channels[0].processor->prepareToPlay (48000.0, 512);
     snap->bpm = 120.0; // 2 beats per second = 1920 ticks per second
     r.publish (std::move (snap));
 

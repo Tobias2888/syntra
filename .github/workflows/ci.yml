@@ -52,6 +52,7 @@ jobs:
           - { name: Windows (MSVC), os: windows-2022, cache: sccache }
           # Intel macOS: the Apple Silicon (arm64) runners often wait 20+ minutes for capacity
           - { name: macOS (Clang), os: macos-15-intel, cache: ccache }
+
     steps:
       - uses: actions/checkout@v4
 

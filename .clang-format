@@ -12,6 +12,7 @@ AllowShortIfStatementsOnASingleLine: Never
 AllowShortLambdasOnASingleLine: All
 AllowShortBlocksOnASingleLine: Empty
 SpaceBeforeParens: NonEmptyParentheses
+SpaceAfterCStyleCast: true
 PointerAlignment: Left
 ReferenceAlignment: Left
 NamespaceIndentation: Inner

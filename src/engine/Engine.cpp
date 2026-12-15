@@ -2,6 +2,10 @@
 
 #include "model/Model.h"
 
+#include <juce_audio_formats/juce_audio_formats.h>
+
+#include <functional>
+
 namespace syntra
 {
 Engine::Engine (juce::ValueTree p, juce::UndoManager& um, EngineOptions opts) : project (std::move (p)), undoManager (um), options (opts)
@@ -82,14 +86,54 @@ void Engine::previewNote (const juce::String& channelId, int key, float velocity
     renderer.pushCommand (c);
 }
 
-void Engine::previewFile (const juce::File&) {} // M1
-void Engine::stopPreview() {}                   // M1
+void Engine::previewFile (const juce::File& file)
+{
+    stopPreview();
+
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file));
+    if (reader == nullptr || reader->sampleRate <= 0.0 || reader->lengthInSamples <= 0)
+        return;
+
+    constexpr double maxSeconds = 60.0;
+    const auto numSamples = (int) juce::jmin (reader->lengthInSamples, (juce::int64) (reader->sampleRate * maxSeconds));
+    juce::AudioBuffer<float> source ((int) juce::jmin (2u, reader->numChannels), numSamples);
+    reader->read (&source, 0, numSamples, 0, true, source.getNumChannels() > 1);
+
+    auto buffer = std::make_unique<PreviewBuffer>();
+    buffer->sampleRate = renderer.getSampleRate();
+    const double ratio = reader->sampleRate / buffer->sampleRate;
+    const int outSamples = (int) std::floor (numSamples / ratio);
+    buffer->audio.setSize (2, juce::jmax (1, outSamples));
+    for (int ch = 0; ch < 2; ++ch)
+    {
+        const float* in = source.getReadPointer (juce::jmin (ch, source.getNumChannels() - 1));
+        if (std::abs (ratio - 1.0) < 1.0e-9)
+        {
+            buffer->audio.copyFrom (ch, 0, in, outSamples);
+        }
+        else
+        {
+            juce::WindowedSincInterpolator interpolator;
+            interpolator.process (ratio, in, buffer->audio.getWritePointer (ch), outSamples, numSamples, 0);
+        }
+    }
+    buffer->audio.applyGain (faderToGain (0.8f)); // unity
+    renderer.publishPreview (std::move (buffer));
+}
+
+void Engine::stopPreview()
+{
+    renderer.publishPreview (nullptr);
+    renderer.pushCommand ({EngineCommand::Type::StopPreview});
+}
 
 MeterReading Engine::getInsertMeter (int insert) const { return renderer.readMeter (insert); }
 
 float Engine::getCpuLoad() const
 {
-    return options.openAudioDevice ? (float)const_cast<juce::AudioDeviceManager&> (deviceManager).getCpuUsage() : 0.0f;
+    return options.openAudioDevice ? (float) const_cast<juce::AudioDeviceManager&> (deviceManager).getCpuUsage() : 0.0f;
 }
 
 juce::AudioProcessor* Engine::getChannelProcessor (const juce::String& channelId)
@@ -152,13 +196,18 @@ std::unique_ptr<RenderSnapshot> Engine::buildSnapshot()
     snap->sampleRate = renderer.getSampleRate();
     snap->maxBlockSize = kInternalBlockSize;
     snap->bpm = view.getBpm();
-    snap->masterGain = faderToGain (view.getMasterVolume());
-    if (auto master = view.getInsert (0); master.isValid())
-        snap->masterGain *= faderToGain (master.getVolume());
+    snap->mainGain = faderToGain (view.getMasterVolume());
+
+    buildMixer (view, *snap);
+
+    std::map<int, int> insertPosForIndex;
+    for (size_t pos = 0; pos < snap->inserts.size(); ++pos)
+        insertPosForIndex[snap->inserts[pos].index] = (int) pos;
 
     const auto channels = view.getChannels();
     const bool anySolo = std::any_of (channels.begin(), channels.end(), [] (const Channel& c) { return c.isSolo(); });
 
+    ChannelPlayMap playMap;
     snap->channels.reserve (channels.size());
     for (auto& ch : channels)
     {
@@ -174,12 +223,110 @@ std::unique_ptr<RenderSnapshot> Engine::buildSnapshot()
         r.gainL = gain * juce::jmin (1.0f, 1.0f - pan);
         r.gainR = gain * juce::jmin (1.0f, 1.0f + pan);
         r.muted = ch.isMuted() || (anySolo && !ch.isSolo());
-        r.insert = ch.getMixerInsert();
+        auto insertIt = insertPosForIndex.find (ch.getMixerInsert());
+        r.insertPos = insertIt != insertPosForIndex.end() ? insertIt->second : 0;
         r.scratch.setSize (2, kInternalBlockSize);
         r.midi.ensureSize (4096);
+
+        playMap[ch.getId()] = {(int) snap->channels.size(), juce::roundToInt (ch.getPitch())};
         snap->channels.push_back (std::move (r));
     }
+
+    snap->patternSequence = compilePattern (view.getCurrentPattern(), playMap, view.getSwing());
+    snap->songSequence = compileSong (view, playMap, view.getSwing());
     return snap;
+}
+
+void Engine::buildMixer (const Project& view, RenderSnapshot& snap)
+{
+    auto inserts = view.getInserts();
+    // Position 0 is always the master (model index 0), even if the model has none.
+    std::sort (inserts.begin(), inserts.end(), [] (const MixerInsert& a, const MixerInsert& b) { return a.getIndex() < b.getIndex(); });
+
+    auto makeRender = [] (int index, float volume, float pan, bool muted)
+    {
+        RenderSnapshot::InsertRender r;
+        r.index = index;
+        const float gain = faderToGain (volume);
+        r.gainL = gain * juce::jmin (1.0f, 1.0f - pan);
+        r.gainR = gain * juce::jmin (1.0f, 1.0f + pan);
+        r.muted = muted;
+        r.buffer.setSize (2, kInternalBlockSize);
+        return r;
+    };
+
+    const bool anySolo =
+        std::any_of (inserts.begin(), inserts.end(), [] (const MixerInsert& i) { return i.getIndex() != 0 && i.isSolo(); });
+
+    snap.inserts.clear();
+    if (inserts.empty() || inserts.front().getIndex() != 0)
+        snap.inserts.push_back (makeRender (0, 0.8f, 0.0f, false));
+
+    std::map<int, int> posForIndex;
+    for (auto& ins : inserts)
+    {
+        const bool isMaster = ins.getIndex() == 0;
+        const bool muted = ins.isMuted() || (!isMaster && anySolo && !ins.isSolo());
+        posForIndex[ins.getIndex()] = (int) snap.inserts.size();
+        snap.inserts.push_back (makeRender (ins.getIndex(), ins.getVolume(), ins.getPan(), muted));
+    }
+    posForIndex[0] = 0;
+
+    // Routing: explicit ROUTE children (non-sidechain) or, without any, the master.
+    // Edges that would create a cycle are dropped (that insert then also feeds the master).
+    const int n = (int) snap.inserts.size();
+    std::vector<std::vector<std::pair<int, float>>> edges ((size_t) n);
+    for (auto& ins : inserts)
+    {
+        const int from = posForIndex[ins.getIndex()];
+        if (from == 0)
+            continue;
+        for (auto& route : ins.getRoutes())
+        {
+            if (route.isSidechain())
+                continue; // sidechain inputs: M3
+            auto it = posForIndex.find (route.getTargetInsert());
+            if (it != posForIndex.end() && it->second != from)
+                edges[(size_t) from].push_back ({it->second, faderToGain (route.getLevel())});
+        }
+    }
+
+    // Depth-first topological sort; 0 = unvisited, 1 = in progress, 2 = done
+    std::vector<int> state ((size_t) n, 0);
+    std::vector<int> order;
+    std::function<void (int)> visit = [&] (int v)
+    {
+        state[(size_t) v] = 1;
+        auto& out = edges[(size_t) v];
+        for (auto it = out.begin(); it != out.end();)
+        {
+            if (state[(size_t) it->first] == 1)
+            {
+                it = out.erase (it); // back edge -> cycle
+                continue;
+            }
+            if (state[(size_t) it->first] == 0)
+                visit (it->first);
+            ++it;
+        }
+        state[(size_t) v] = 2;
+        order.push_back (v); // post-order: targets before sources
+    };
+    for (int v = 1; v < n; ++v)
+        if (state[(size_t) v] == 0)
+            visit (v);
+
+    for (int v = 1; v < n; ++v)
+    {
+        if (edges[(size_t) v].empty())
+            edges[(size_t) v].push_back ({0, 1.0f});
+        snap.inserts[(size_t) v].sends = edges[(size_t) v];
+    }
+
+    std::reverse (order.begin(), order.end()); // sources before targets
+    order.erase (std::remove (order.begin(), order.end(), 0), order.end());
+    order.push_back (0);
+    snap.insertOrder = std::move (order);
 }
 
 void Engine::rebuildNow()
