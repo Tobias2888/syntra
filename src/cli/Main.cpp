@@ -8,6 +8,7 @@
 #include "io/Export.h"
 #include "io/Json.h"
 #include "io/MidiFile.h"
+#include "io/MusicXml.h"
 #include "io/ProjectFile.h"
 #include "io/Render.h"
 #include "mcp/McpServer.h"
@@ -37,6 +38,8 @@ void printHelp()
               << "      --json                Print statistics as JSON\n"
               << "  syntra-cli export-midi <project.snt> <out.mid> [--pattern [name|id]]   Export song or pattern as MIDI\n"
               << "  syntra-cli import-midi <in.mid> <out.snt> [--processor <type>]        New project from a MIDI file\n"
+              << "  syntra-cli export-musicxml <project.snt> <out.musicxml> [--pattern [name|id]]   Export as sheet music\n"
+              << "  syntra-cli import-musicxml <in.musicxml|mxl> <out.snt> [--processor <type>]   New project from MusicXML\n"
               << "  syntra-cli serve-mcp [options]    Run the MCP server without a window (for AI clients and tests)\n"
               << "      --port <n>            Port (default: from settings, 47800)\n"
               << "      --token <t>           Bearer token (default: from settings)\n"
@@ -188,7 +191,8 @@ int midiCommand (const juce::StringArray& args)
     const auto input = cwd.getChildFile (args[1]), output = cwd.getChildFile (args[2]);
     juce::String error;
 
-    if (args[0] == "export-midi")
+    const bool musicXml = args[0].endsWith ("musicxml");
+    if (args[0].startsWith ("export"))
     {
         auto project = syntra::io::loadProject (input, error);
         if (project == nullptr)
@@ -205,7 +209,11 @@ int midiCommand (const juce::StringArray& args)
                 if (which.isNotEmpty() && (p.getId() == which || p.getName() == which))
                     options.patternId = p.getId();
         }
-        const auto result = syntra::io::exportMidiFile (*project, options, output);
+        syntra::io::MusicXmlExportOptions xmlOptions;
+        xmlOptions.song = options.song;
+        xmlOptions.patternId = options.patternId;
+        const auto result =
+            musicXml ? syntra::io::exportMusicXml (*project, xmlOptions, output) : syntra::io::exportMidiFile (*project, options, output);
         if (result.failed())
         {
             std::cerr << result.getErrorMessage() << "\n";
@@ -219,7 +227,20 @@ int midiCommand (const juce::StringArray& args)
     syntra::io::MidiImportOptions options;
     options.processorType = optionValue (args, "--processor");
     syntra::io::MidiImportResult r;
-    auto result = syntra::io::importMidiFile (*project, input, options, nullptr, &r);
+    juce::Result result = juce::Result::ok();
+    if (musicXml)
+    {
+        syntra::io::MusicXmlImportOptions xmlOptions;
+        xmlOptions.processorType = options.processorType;
+        syntra::io::MusicXmlImportResult xr;
+        result = syntra::io::importMusicXml (*project, input, xmlOptions, nullptr, &xr);
+        r.numNotes = xr.numNotes;
+        r.channelIds = xr.channelIds;
+        for (auto& w : xr.warnings)
+            std::cerr << "Note: " << w << "\n";
+    }
+    else
+        result = syntra::io::importMidiFile (*project, input, options, nullptr, &r);
     if (result.wasOk())
     {
         project->setName (input.getFileNameWithoutExtension(), nullptr);
@@ -354,7 +375,7 @@ int main (int argc, char* argv[])
         return render (args);
     if (args[0] == "serve-mcp")
         return serveMcp (args);
-    if (args[0] == "export-midi" || args[0] == "import-midi")
+    if (args[0] == "export-midi" || args[0] == "import-midi" || args[0] == "export-musicxml" || args[0] == "import-musicxml")
         return midiCommand (args);
 
     std::cerr << "Unknown command: " << args[0] << "\n\n";

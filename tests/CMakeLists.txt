@@ -6,12 +6,14 @@ add_executable(syntra-tests
     engine/EngineTests.cpp
     engine/PdcTests.cpp
     engine/RecordingTests.cpp
+    engine/StressTests.cpp
     engine/AudioClipTests.cpp
     engine/SequenceTests.cpp
     mcp/ToolRegistryTests.cpp
     mcp/McpProtocolTests.cpp
     io/IoTests.cpp
     io/ExportTests.cpp
+    io/MusicXmlTests.cpp
     instruments/SamplerTests.cpp
     instruments/DrumSynthTests.cpp
     instruments/SynthTests.cpp

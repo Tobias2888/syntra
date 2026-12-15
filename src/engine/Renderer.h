@@ -16,6 +16,32 @@
 
 namespace syntra
 {
+/** Time a processor spent in processBlock, counted by the audio thread (lock-free), read by the message thread. */
+struct ProcessorMeter
+{
+    std::atomic<juce::int64> busyTicks{0}; // juce::Time high resolution ticks
+    std::atomic<juce::int64> samples{0};   // audio processed in that time
+
+    struct Scope
+    {
+        Scope (ProcessorMeter* m, int n) noexcept
+            : meter (m), numSamples (n), start (m != nullptr ? juce::Time::getHighResolutionTicks() : 0)
+        {
+        }
+        ~Scope()
+        {
+            if (meter != nullptr)
+            {
+                meter->busyTicks.fetch_add (juce::Time::getHighResolutionTicks() - start, std::memory_order_relaxed);
+                meter->samples.fetch_add (numSamples, std::memory_order_relaxed);
+            }
+        }
+        ProcessorMeter* meter;
+        int numSamples;
+        juce::int64 start;
+    };
+};
+
 /** Everything the audio thread needs for one configuration of the project.
     Built on the message thread, immutable while the audio thread uses it (except the scratch
     buffers, which only the audio thread touches), deleted on the message thread. */
@@ -26,6 +52,7 @@ struct RenderSnapshot
         juce::int64 idHash = 0;
         std::shared_ptr<juce::AudioProcessor> processor; // keeps the processor alive while in use
         bool thirdParty = false;                         // hosted plugin: not checked by RTSan
+        std::shared_ptr<ProcessorMeter> meter;           // CPU time (lives in the processor pool)
         bool startsInsideNotes = false;
         float gainL = 1.0f, gainR = 1.0f;
         bool muted = false;
@@ -44,13 +71,14 @@ struct RenderSnapshot
     struct SlotRender
     {
         std::shared_ptr<juce::AudioProcessor> processor;
-        bool thirdParty = false;       // hosted plugin: not checked by RTSan
-        float mix = 1.0f;              // dry/wet
-        juce::AudioBuffer<float> dry;  // preallocated (2 x maxBlockSize), used when mix < 1
-        juce::AudioBuffer<float> work; // preallocated (max(in, out) channels x maxBlockSize)
-        juce::MidiBuffer midi;         // effects get an empty MIDI buffer; preallocated
-        int latency = 0;               // reported by the processor (samples)
-        PdcDelay dryPdc;               // delays the dry signal by the slot's latency (used when mix < 1)
+        bool thirdParty = false;               // hosted plugin: not checked by RTSan
+        std::shared_ptr<ProcessorMeter> meter; // CPU time (lives in the processor pool)
+        float mix = 1.0f;                      // dry/wet
+        juce::AudioBuffer<float> dry;          // preallocated (2 x maxBlockSize), used when mix < 1
+        juce::AudioBuffer<float> work;         // preallocated (max(in, out) channels x maxBlockSize)
+        juce::MidiBuffer midi;                 // effects get an empty MIDI buffer; preallocated
+        int latency = 0;                       // reported by the processor (samples)
+        PdcDelay dryPdc;                       // delays the dry signal by the slot's latency (used when mix < 1)
     };
 
     struct InsertRender

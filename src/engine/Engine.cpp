@@ -332,6 +332,29 @@ float Engine::getCpuLoad() const
     return options.openAudioDevice ? (float) const_cast<juce::AudioDeviceManager&> (deviceManager).getCpuUsage() : 0.0f;
 }
 
+std::vector<ProcessorLoad> Engine::getProcessorLoads()
+{
+    std::vector<ProcessorLoad> loads;
+    const double rate = renderer.getSampleRate();
+    auto measure = [&] (PoolEntry& entry, const juce::String& target)
+    {
+        if (entry.processor == nullptr)
+            return;
+        const auto busy = entry.meter->busyTicks.load(), samples = entry.meter->samples.load();
+        const auto dBusy = busy - entry.lastBusyTicks, dSamples = samples - entry.lastSamples;
+        entry.lastBusyTicks = busy;
+        entry.lastSamples = samples;
+        const double audioSeconds = (double) dSamples / rate;
+        const float load = audioSeconds > 0.0 ? (float) (juce::Time::highResolutionTicksToSeconds (dBusy) / audioSeconds) : 0.0f;
+        loads.push_back ({target, load});
+    };
+    for (auto& [id, entry] : channelPool)
+        measure (entry, "channel:" + id);
+    for (auto& [key, entry] : slotPool)
+        measure (entry, "insert:" + juce::String (key.first) + "/slot:" + juce::String (key.second));
+    return loads;
+}
+
 juce::AudioProcessor* Engine::getChannelProcessor (const juce::String& channelId)
 {
     auto it = channelPool.find (channelId);
@@ -467,6 +490,7 @@ std::unique_ptr<RenderSnapshot> Engine::buildSnapshot()
         RenderSnapshot::ChannelRender r;
         r.idHash = ch.getId().hashCode64();
         r.processor = it->second.processor;
+        r.meter = it->second.meter;
         const BuiltinProcessor* builtin = dynamic_cast<const BuiltinProcessor*> (r.processor.get());
         r.thirdParty = builtin == nullptr;
         r.startsInsideNotes = builtin != nullptr && builtin->canStartInsideNote();
@@ -694,6 +718,7 @@ void Engine::buildMixer (const Project& view, RenderSnapshot& snap)
                 continue;
             RenderSnapshot::SlotRender sr;
             sr.processor = it->second.processor;
+            sr.meter = it->second.meter;
             sr.thirdParty = dynamic_cast<BuiltinProcessor*> (sr.processor.get()) == nullptr;
             sr.mix = slot.getMix();
             sr.latency = juce::jmax (0, sr.processor->getLatencySamples());

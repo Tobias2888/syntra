@@ -918,13 +918,16 @@ void Renderer::processSlots (RenderSnapshot::InsertRender& ins, int numSamples) 
         if (channels >= 4 && !ins.sidechainSources.empty()) // sidechain input bus = channels 2-3
             for (int c = 0; c < 2; ++c)
                 view.copyFrom (2 + c, 0, ins.sidechain, c, 0, numSamples);
-        if (slot.thirdParty)
         {
-            SYNTRA_RTSAN_UNCHECKED_SCOPE;
-            proc->processBlock (view, slot.midi);
+            const ProcessorMeter::Scope timing (slot.meter.get(), numSamples);
+            if (slot.thirdParty)
+            {
+                SYNTRA_RTSAN_UNCHECKED_SCOPE;
+                proc->processBlock (view, slot.midi);
+            }
+            else
+                proc->processBlock (view, slot.midi);
         }
-        else
-            proc->processBlock (view, slot.midi);
         slot.midi.clear();
 
         const int outChannels = juce::jmax (1, juce::jmin (channels, proc->getTotalNumOutputChannels()));
@@ -1024,13 +1027,16 @@ void Renderer::processChunk (float* const* output, int numOutputChannels, int of
                 startsNotes = startsNotes || (message.numBytes == 3 && (message.data[0] & 0xf0) == 0x90 && message.data[2] > 0);
             }
         }
-        if (ch.thirdParty)
         {
-            SYNTRA_RTSAN_UNCHECKED_SCOPE;
-            proc->processBlock (view, ch.midi);
+            const ProcessorMeter::Scope timing (ch.meter.get(), numSamples);
+            if (ch.thirdParty)
+            {
+                SYNTRA_RTSAN_UNCHECKED_SCOPE;
+                proc->processBlock (view, ch.midi);
+            }
+            else
+                proc->processBlock (view, ch.midi);
         }
-        else
-            proc->processBlock (view, ch.midi);
         ch.midi.clear();
         if (hasClipLevels)
         {

@@ -99,6 +99,20 @@ TEST_CASE ("A real VST3, LV2 and CLAP reverb in a mixer slot", "[hosting][plugin
         auto* plugin = engine.getSlotProcessor (1, 0);
         REQUIRE (plugin != nullptr);
         CHECK (plugin->getName().containsIgnoreCase ("Room"));
+
+        if (format == "CLAP") // our own CLAP host: the plugin's GUI embeds into an editor window
+        {
+            REQUIRE (plugin->hasEditor());
+            std::unique_ptr<juce::AudioProcessorEditor> editor (plugin->createEditorAndMakeActive());
+            REQUIRE (editor != nullptr);
+            CHECK (editor->getWidth() > 100);
+            CHECK (editor->getHeight() > 100);
+            editor->addToDesktop (0);
+            editor->setVisible (true); // attaches the plugin's view
+            editor->setVisible (false);
+            editor.reset();
+            CHECK (plugin->getActiveEditor() == nullptr);
+        }
         io::storeProcessorStates (*project, engine);
         CHECK (project->getInsert (1).getSlot (0).getProcessorState().isNotEmpty());
     }

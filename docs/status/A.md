@@ -57,6 +57,11 @@
   delay compensation. Files go to `Music/SYNTRA/Recordings` (`Engine::setRecordingFolder`). Armed inserts monitor the input.
 - The audio thread copies the input into lock-free FIFOs; a background thread writes 24-bit WAV.
 - The engine opens 2 inputs on the default device. MCP: `arm_insert`; `list_mixer` shows `armed`/`input`.
+## M5 part 2 (PR a/m5-musicxml)
+- `src/io/MusicXml.*`: MusicXML 4.0 partwise export (one part per channel, chords, ties across barlines and chord
+  changes, rests, key/clef from the NOTELIST, tempo, time signature, quantized to 1/32, no tuplets yet) and import
+  (.musicxml/.xml/.mxl; divisions, backup/forward/voices, chords, ties, unpitched percussion, tempo, key/clef into the
+  NOTELIST; grace notes skipped with a warning). CLI `export-musicxml`/`import-musicxml`, MCP `export_musicxml`/`import_musicxml`.
 
 ## M5 part 1 (PR a/m5-export)
 - `src/io/Export.*`: export to WAV (16 dithered/24/32 float), FLAC (16/24), OGG (quality 0-10) via JUCE, MP3 and M4A (AAC)
@@ -71,6 +76,13 @@
 
 ## Next
 - MIDI learn (PR #39), CLAP GUI embedding.
+## M4 part 5 (PR a/m4-clap-gui)
+- CLAP plugin GUIs: `hasEditor/createEditor` embed the plugin view (X11 via XEmbed, Win32 child HWND, Cocoa NSView).
+  Plugin- and host-side resizing, display scale on Windows/Linux. Host extensions `gui`, `timer-support` and (Linux)
+  `posix-fd-support`, which JUCE-based CLAP plugins need for their event loop. Only tested on Linux (Dragonfly CLAP).
+
+## Next
+- Audio recording (PR #40) and MIDI learn (PR #39) are open; then M5 (export formats, MusicXML, FLP import).
 - Later: automation in pattern mode, time-signature changes in the song.
 
 ## Notes for Session B

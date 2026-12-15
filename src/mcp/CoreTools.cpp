@@ -7,6 +7,7 @@
 #include "hosting/PluginManager.h"
 #include "io/Export.h"
 #include "io/MidiFile.h"
+#include "io/MusicXml.h"
 #include "io/ProjectFile.h"
 #include "io/Render.h"
 #include "mcp/McpServer.h"
@@ -394,6 +395,21 @@ namespace
                      ins.setInputDevice (input == "1-2" ? juce::String() : input, um());
                  }
                  return ToolResult::json (O().set ("insert", index).set ("armed", ins.isArmed()).set ("input", ins.getInputDevice()));
+             });
+
+        add ("get_performance",
+             "CPU use: the audio device's total load and the share of real time each instrument and effect needed since the "
+             "previous call (1.0 = all of it). Call it twice a second apart while the song plays to find expensive plugins.",
+             schemaObject ({}), false,
+             [] (const juce::var&)
+             {
+                 auto& engine = host().getEngine();
+                 auto loads = engine.getProcessorLoads();
+                 std::sort (loads.begin(), loads.end(), [] (const ProcessorLoad& a, const ProcessorLoad& b) { return a.load > b.load; });
+                 juce::Array<juce::var> list;
+                 for (auto& l : loads)
+                     list.add (O().set ("target", l.target).set ("load", round3 (l.load)));
+                 return ToolResult::json (O().set ("cpu", round3 (engine.getCpuLoad())).set ("processors", list));
              });
 
         add ("list_processors", "Instruments and effects that can be used as processorType (add_channel) or in mixer slots.",
@@ -1544,6 +1560,67 @@ namespace
                      ids.add (id);
                  return ToolResult::json (
                      O().set ("patternId", r.patternId).set ("channelIds", ids).set ("notes", r.numNotes).set ("bpm", r.bpm));
+             });
+
+        add ("import_musicxml",
+             "Import sheet music (MusicXML .musicxml/.xml or compressed .mxl): one new channel per part and a new pattern "
+             "(also sets tempo and time signature). The file must be inside the allowed folders.",
+             schemaObject ({{"path", schemaString ("Absolute path of the MusicXML file")},
+                            {"processorType", schemaString ("Instrument for the new channels (see list_processors)")},
+                            {"applyTempo", schemaBoolean ("Use the score's tempo and time signature (default true)")}},
+                           {"path"}),
+             true,
+             [] (const juce::var& args)
+             {
+                 const auto path = text (args, "path");
+                 if (!juce::File::isAbsolutePath (path))
+                     fail ("path must be absolute");
+                 const juce::File file (path);
+                 if (!isPathAllowed (file))
+                     fail ("Access to " + file.getFullPathName() + " is not allowed");
+                 io::MusicXmlImportOptions options;
+                 options.processorType = text (args, "processorType");
+                 options.applyTempo = has (args, "applyTempo") ? (bool) args["applyTempo"] : true;
+                 io::MusicXmlImportResult r;
+                 const auto result = io::importMusicXml (project(), file, options, um(), &r);
+                 if (result.failed())
+                     fail (result.getErrorMessage());
+                 juce::Array<juce::var> ids, warnings;
+                 for (auto& id : r.channelIds)
+                     ids.add (id);
+                 for (auto& w : r.warnings)
+                     warnings.add (w);
+                 return ToolResult::json (
+                     O().set ("patternId", r.patternId).set ("channelIds", ids).set ("notes", r.numNotes).set ("warnings", warnings));
+             });
+
+        add ("export_musicxml",
+             "Export a pattern (default: current) or the song as MusicXML sheet music into the export folder (opens in MuseScore, "
+             "Finale, Sibelius, Dorico). One part per channel; key and clef from sheet mode.",
+             schemaObject ({{"mode", schemaString ("pattern (default) or song")},
+                            {"pattern", schemaString ("Pattern for pattern mode (default: current)")},
+                            {"fileName", schemaString ("File name (default: <project>.musicxml)")}}),
+             false,
+             [] (const juce::var& args)
+             {
+                 io::MusicXmlExportOptions options;
+                 const auto mode = text (args, "mode", "pattern");
+                 if (mode != "song" && mode != "pattern")
+                     fail ("mode must be 'song' or 'pattern'");
+                 options.song = mode == "song";
+                 if (!options.song)
+                     options.patternId = findPattern (args).getId();
+                 auto name = juce::File::createLegalFileName (text (args, "fileName"));
+                 if (name.isEmpty())
+                     name =
+                         juce::File::createLegalFileName (project().getName().isNotEmpty() ? project().getName() : juce::String ("export"));
+                 if (!name.endsWithIgnoreCase (".musicxml") && !name.endsWithIgnoreCase (".xml"))
+                     name << ".musicxml";
+                 const auto file = host().getExportFolder().getChildFile (name);
+                 const auto result = io::exportMusicXml (project(), options, file);
+                 if (result.failed())
+                     fail (result.getErrorMessage());
+                 return ToolResult::json (O().set ("file", file.getFullPathName()));
              });
 
         add ("export_midi", "Export the song (playlist) or a pattern as a standard MIDI file into the export folder.",

@@ -40,6 +40,7 @@ public:
     void stopPreview() override;
     MeterReading getInsertMeter (int insert) const override;
     float getCpuLoad() const override;
+    std::vector<ProcessorLoad> getProcessorLoads() override;
     juce::AudioProcessor* getChannelProcessor (const juce::String& channelId) override;
     juce::AudioProcessor* getSlotProcessor (int insert, int slot) override;
     juce::AudioDeviceManager& getDeviceManager() override { return deviceManager; }
@@ -69,6 +70,8 @@ private:
         std::shared_ptr<juce::AudioProcessor> processor;
         double preparedRate = 0.0;
         juce::String appliedState; // processorState the processor was last restored from (or found to match)
+        std::shared_ptr<ProcessorMeter> meter = std::make_shared<ProcessorMeter>();
+        juce::int64 lastBusyTicks = 0, lastSamples = 0; // at the previous getProcessorLoads()
     };
 
     void syncPool();
