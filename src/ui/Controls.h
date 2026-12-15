@@ -8,7 +8,6 @@
 namespace syntra
 {
 constexpr float kFineFactor = 0.1f;
-constexpr float kFineNumberFactor = 0.25f;
 constexpr juce::uint32 kFollowPauseMs = 1500;
 
 class ParameterSlider : public juce::Slider
@@ -29,8 +28,6 @@ public:
 protected:
     virtual double getDraggedValue (double exactValue, const juce::ModifierKeys&) const { return exactValue; }
     void changeValue (double value, bool continuesEdit);
-
-    float fineFactor = kFineFactor;
 
 private:
     void startedDragging() override;
@@ -134,7 +131,7 @@ private:
     std::function<std::optional<float>()> getPosition;
 };
 
-juce::Point<float> getScaledDrag (const juce::MouseEvent& event, juce::Point<float>& lastPosition, float fineFactor = kFineFactor);
+juce::Point<float> getScaledDrag (const juce::MouseEvent& event, juce::Point<float>& lastPosition);
 juce::String formatFader (double value);
 juce::String formatPan (double value);
 juce::String formatPosition (juce::int64 tick, juce::int64 barTicks, juce::int64 beatTicks);

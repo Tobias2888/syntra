@@ -72,7 +72,7 @@ void ParameterSlider::mouseDrag (const juce::MouseEvent& event)
     {
         event.source.enableUnboundedMouseMovement (true, false);
     }
-    const juce::Point<float> delta = getScaledDrag (event, lastPosition, fineFactor);
+    const juce::Point<float> delta = getScaledDrag (event, lastPosition);
     if (getSliderStyle() == LinearVertical)
     {
         scaledPosition += delta;
@@ -149,7 +149,6 @@ ValueBox::ValueBox (UiContext& c, const juce::String& name, juce::Range<double> 
     setValue (defaultValue, juce::dontSendNotification);
     setSliderSnapsToMousePosition (false);
     setMouseDragSensitivity (juce::roundToInt (range.getLength() / step * pixelsPerStep));
-    fineFactor = kFineNumberFactor;
     editor.setJustification (juce::Justification::centred);
     editor.setInputRestrictions (8, "0123456789.,");
     addChildComponent (editor);
@@ -157,7 +156,7 @@ ValueBox::ValueBox (UiContext& c, const juce::String& name, juce::Range<double> 
 
 double ValueBox::getDraggedValue (double exactValue, const juce::ModifierKeys& mods) const
 {
-    return mods.isShiftDown() ? std::round (exactValue) : exactValue;
+    return mods.isCommandDown() ? std::round (exactValue) : exactValue;
 }
 
 void ValueBox::mouseWheelMove (const juce::MouseEvent& event, const juce::MouseWheelDetails& wheel)
@@ -344,11 +343,11 @@ void Playhead::timerCallback()
     }
 }
 
-juce::Point<float> getScaledDrag (const juce::MouseEvent& event, juce::Point<float>& lastPosition, float fineFactor)
+juce::Point<float> getScaledDrag (const juce::MouseEvent& event, juce::Point<float>& lastPosition)
 {
     const juce::Point<float> delta = event.position - lastPosition;
     lastPosition = event.position;
-    return event.mods.isShiftDown() ? delta * fineFactor : delta;
+    return event.mods.isShiftDown() ? delta * kFineFactor : delta;
 }
 
 juce::String formatFader (double value)

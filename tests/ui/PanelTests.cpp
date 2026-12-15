@@ -503,7 +503,10 @@ TEST_CASE ("Shift makes value changes much finer", "[ui][controls]")
     CHECK (std::abs (tempo.getValue() - 134.0) < 0.01);
     tempo.setValue (130.4, juce::dontSendNotification);
     drag (tempo, {30, 20}, {30, -20}, shift);
-    CHECK (std::abs (tempo.getValue() - 131.0) < 0.01);
+    CHECK (std::abs (tempo.getValue() - 130.8) < 0.01);
+    tempo.setValue (130.4, juce::dontSendNotification);
+    drag (tempo, {30, 20}, {30, -20}, juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier | juce::ModifierKeys::commandModifier));
+    CHECK (std::abs (tempo.getValue() - 134.0) < 0.01);
 
     ParameterSlider fader (ui.context, "Volume", juce::Slider::LinearVertical, {0.0, 1.0}, 0.8);
     fader.setSize (24, 220);
