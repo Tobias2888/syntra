@@ -158,3 +158,15 @@ TEST_CASE ("Audio files and the speed of clips are stored in the project", "[mod
     CHECK (clip.getSpeed() == 0.5);
     CHECK (clip.getMixerInsert() == 3);
 }
+
+TEST_CASE ("Fades of clips are stored and never negative", "[model]")
+{
+    const std::unique_ptr<syntra::Project> project = syntra::Project::createDefault();
+    syntra::Clip clip = project->addClip ("audio", "file", 0, 0, 960, nullptr);
+    CHECK (clip.getFadeIn() == 0);
+    CHECK (clip.getFadeOut() == 0);
+    clip.setFadeIn (240, nullptr);
+    clip.setFadeOut (-5, nullptr);
+    CHECK (clip.getFadeIn() == 240);
+    CHECK (clip.getFadeOut() == 0);
+}

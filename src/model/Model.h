@@ -193,6 +193,10 @@ public:
     void setGainDb (float v, juce::UndoManager* um) { set (ids::gainDb, v, um); }
     void setPitchSemis (float v, juce::UndoManager* um) { set (ids::pitchSemis, v, um); }
     void setStretchMode (const juce::String& v, juce::UndoManager* um) { set (ids::stretchMode, v, um); }
+    juce::int64 getFadeIn() const { return getInt64 (ids::fadeIn); }
+    juce::int64 getFadeOut() const { return getInt64 (ids::fadeOut); }
+    void setFadeIn (juce::int64 v, juce::UndoManager* um) { set (ids::fadeIn, juce::jmax ((juce::int64) 0, v), um); }
+    void setFadeOut (juce::int64 v, juce::UndoManager* um) { set (ids::fadeOut, juce::jmax ((juce::int64) 0, v), um); }
     void setSpeed (double v, juce::UndoManager* um) { set (ids::speed, juce::jlimit (kMinClipSpeed, kMaxClipSpeed, v), um); }
     void setMixerInsert (int v, juce::UndoManager* um) { set (ids::mixerInsert, juce::jmax (0, v), um); }
 };
