@@ -570,4 +570,183 @@ std::unique_ptr<Project> importFlp (const juce::File& file, juce::String& error,
     }
     return importFlp (data, file.getFileNameWithoutExtension(), error, result, file.getParentDirectory());
 }
+// ---- export (experimental) ------------------------------------------------------------------------------------
+namespace
+{
+    constexpr int kExportPpq = 96;
+
+    struct FlpWriter
+    {
+        juce::MemoryOutputStream events;
+
+        void byteEvent (int id, int v) { events.writeByte ((char) id), events.writeByte ((char) v); }
+        void wordEvent (int id, int v) { events.writeByte ((char) id), events.writeShort ((short) v); }
+        void dwordEvent (int id, juce::uint32 v) { events.writeByte ((char) id), events.writeInt ((int) v); }
+        void dataEvent (int id, const void* data, size_t size)
+        {
+            events.writeByte ((char) id);
+            auto n = size;
+            do
+            {
+                auto b = (juce::uint8) (n & 0x7f);
+                n >>= 7;
+                events.writeByte ((char) (b | (n > 0 ? 0x80 : 0)));
+            } while (n > 0);
+            events.write (data, size);
+        }
+        void dataEvent (int id, const juce::MemoryBlock& block) { dataEvent (id, block.getData(), block.getSize()); }
+        void textEvent (int id, const juce::String& text) // UTF-16LE with a terminating zero
+        {
+            juce::MemoryOutputStream m;
+            for (auto c : text)
+                m.writeShort ((short) (c <= 0xffff ? c : '?'));
+            m.writeShort (0);
+            dataEvent (id, m.getMemoryBlock());
+        }
+        void asciiEvent (int id, const juce::String& text)
+        {
+            const auto* utf8 = text.toRawUTF8();
+            dataEvent (id, utf8, text.getNumBytesAsUTF8() + 1);
+        }
+
+        juce::MemoryBlock build (int numChannels) const
+        {
+            juce::MemoryOutputStream out;
+            out.write ("FLhd", 4);
+            out.writeInt (6);
+            out.writeShort (0); // project
+            out.writeShort ((short) numChannels);
+            out.writeShort ((short) kExportPpq);
+            out.write ("FLdt", 4);
+            out.writeInt ((int) events.getDataSize());
+            out.write (events.getData(), events.getDataSize());
+            return out.getMemoryBlock();
+        }
+    };
+
+    juce::String samplePathOf (const Channel& channel)
+    {
+        juce::MemoryBlock state;
+        if (channel.getProcessorType() != "builtin:sampler" || !state.fromBase64Encoding (channel.getProcessorState()))
+            return {};
+        if (auto xml = juce::AudioProcessor::getXmlFromBinary (state.getData(), (int) state.getSize()))
+            if (auto* extra = xml->getChildByName ("EXTRA"))
+                return extra->getStringAttribute ("file");
+        return {};
+    }
+} // namespace
+
+juce::Result exportFlp (const Project& project, const juce::File& file, FlpExportResult* result)
+{
+    FlpExportResult r;
+    const auto toFl = [] (juce::int64 ticks)
+    { return (juce::uint32) juce::jmax ((juce::int64) 0, (ticks * kExportPpq + kPpq / 2) / kPpq); };
+    const auto faderToFl = [] (float fader)
+    { return (juce::uint32) juce::roundToInt (juce::jlimit (0.0f, 1.0f, fader) / 0.8f * 10000.0f); };
+
+    FlpWriter w;
+    w.asciiEvent (ev::kFlVersion, "20.8.4.2576");
+    w.dwordEvent (ev::kTempo, (juce::uint32) juce::roundToInt (project.getBpm() * 1000.0));
+    w.byteEvent (ev::kTimeSigNum, project.getTimeSigNumerator());
+    w.byteEvent (ev::kTimeSigBeat, project.getTimeSigDenominator());
+    w.textEvent (ev::kTitle, project.getName());
+
+    const auto channels = project.getChannels();
+    std::map<juce::String, int> channelIid;
+    for (auto& ch : channels)
+    {
+        const int iid = (int) channelIid.size();
+        channelIid[ch.getId()] = iid;
+        w.wordEvent (ev::kChannelNew, iid);
+        w.byteEvent (ev::kChannelType, kChannelTypeSampler);
+        w.textEvent (ev::kPluginName, ch.getName());
+        const auto sample = samplePathOf (ch);
+        if (sample.isNotEmpty())
+            w.textEvent (ev::kSamplePath, sample);
+        else if (!ch.getProcessorType().startsWith ("builtin:sampler"))
+            r.log.add ("\"" + ch.getName() + "\" (" + ch.getProcessorType() + ") is written as an empty FL Sampler channel");
+        w.byteEvent (ev::kChannelRoutedTo, juce::jlimit (0, 125, ch.getMixerInsert()));
+        juce::MemoryOutputStream levels;
+        levels.writeInt (juce::roundToInt (ch.getPan() * 6400.0f));
+        levels.writeInt ((int) faderToFl (ch.getVolume()));
+        levels.writeInt (0), levels.writeInt (0), levels.writeInt (0), levels.writeInt (0);
+        w.dataEvent (ev::kChannelLevels, levels.getMemoryBlock());
+    }
+
+    std::map<juce::String, int> patternIid;
+    for (auto& pattern : project.getPatterns())
+    {
+        const int iid = (int) patternIid.size() + 1;
+        patternIid[pattern.getId()] = iid;
+        w.wordEvent (ev::kPatternNew, iid);
+        w.textEvent (ev::kPatternName, pattern.getName());
+        juce::MemoryOutputStream notes;
+        for (auto& list : pattern.getNoteLists())
+        {
+            auto it = channelIid.find (list.getChannelId());
+            if (it == channelIid.end())
+                continue;
+            for (auto& n : list.getNotes())
+            {
+                notes.writeInt ((int) toFl (n.getStart()));
+                notes.writeShort ((short) (n.isSlide() ? 8 : 0));
+                notes.writeShort ((short) it->second);
+                notes.writeInt ((int) juce::jmax ((juce::uint32) 1, toFl (n.getLength())));
+                notes.writeShort ((short) n.getKey());
+                notes.writeShort (0); // group
+                notes.writeByte ((char) juce::jlimit (0, 240, 120 + juce::roundToInt (n.getFinePitch())));
+                notes.writeByte (0);
+                notes.writeByte ((char) juce::roundToInt (n.getRelease() * 128.0f));
+                notes.writeByte (0); // MIDI channel
+                notes.writeByte ((char) juce::jlimit (0, 128, 64 + juce::roundToInt (n.getPan() * 64.0f)));
+                notes.writeByte ((char) juce::roundToInt (n.getVelocity() * 128.0f));
+                notes.writeByte ((char) 128), notes.writeByte ((char) 128); // mod X/Y centred
+            }
+        }
+        if (notes.getDataSize() > 0)
+            w.dataEvent (ev::kPatternNotes, notes.getMemoryBlock());
+    }
+
+    w.wordEvent (ev::kArrangementNew, 0);
+    juce::MemoryOutputStream items;
+    int skippedAudio = 0;
+    for (auto& clip : project.getClips())
+    {
+        if (clip.getKind() != "pattern")
+        {
+            skippedAudio += clip.getKind() == "audio" ? 1 : 0;
+            continue;
+        }
+        auto it = patternIid.find (clip.getRefId());
+        if (it == patternIid.end())
+            continue;
+        items.writeInt ((int) toFl (clip.getStart()));
+        items.writeShort ((short) 20480);
+        items.writeShort ((short) (20480 + it->second));
+        items.writeInt ((int) juce::jmax ((juce::uint32) 1, toFl (clip.getLength())));
+        items.writeShort ((short) (499 - juce::jlimit (0, 499, clip.getTrack())));
+        items.writeShort (0);
+        items.writeByte (120), items.writeByte (0);
+        items.writeShort (64); // item flags as FL writes them (muted clips are not marked)
+        items.writeByte (64), items.writeByte (100), items.writeByte ((char) 128), items.writeByte ((char) 128);
+        const bool cut = clip.getOffset() > 0;
+        items.writeFloat (cut ? (float) toFl (clip.getOffset()) : -1.0f);
+        items.writeFloat (cut ? (float) toFl (clip.getOffset() + clip.getLength()) : -1.0f);
+    }
+    if (items.getDataSize() > 0)
+        w.dataEvent (ev::kPlaylist, items.getMemoryBlock());
+    if (skippedAudio > 0)
+        r.log.add (juce::String (skippedAudio) + " audio clips were not written");
+    r.log.add ("Effects, mixer settings, automation and instrument settings are not written");
+
+    if (!file.getParentDirectory().createDirectory())
+        return juce::Result::fail ("Could not create " + file.getParentDirectory().getFullPathName());
+    const auto data = w.build ((int) channels.size());
+    if (!file.replaceWithData (data.getData(), data.getSize()))
+        return juce::Result::fail ("Could not write " + file.getFullPathName());
+    if (result != nullptr)
+        *result = r;
+    return juce::Result::ok();
+}
+
 } // namespace syntra::io

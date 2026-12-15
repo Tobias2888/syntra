@@ -23,4 +23,15 @@ std::unique_ptr<Project> importFlp (const juce::File& file, juce::String& error,
     file name in `searchFolder` and its subfolders (the project's folder when importing a file). */
 std::unique_ptr<Project> importFlp (const juce::MemoryBlock& data, const juce::String& name, juce::String& error,
                                     FlpImportResult* result = nullptr, const juce::File& searchFolder = {});
+struct FlpExportResult
+{
+    juce::StringArray log; // what could not be written
+};
+
+/** EXPERIMENTAL: writes a conservative subset as an FL Studio project (stamped FL 20.8): tempo, time signature, title,
+    channels as FL Sampler channels (with the sample of SYNTRA sampler channels, volume, pan, mixer insert), patterns with
+    notes, pattern clips on the playlist. Instruments other than the sampler, effects, automation and audio clips are
+    not written. FL Studio updates may stop opening these files. */
+juce::Result exportFlp (const Project&, const juce::File& file, FlpExportResult* result = nullptr);
+
 } // namespace syntra::io

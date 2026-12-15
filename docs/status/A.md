@@ -83,6 +83,11 @@
 - `.github/workflows/release.yml` (tags `v*`, or manual for artifacts): AppImage + tar.gz + Arch PKGBUILD (Linux),
   Inno Setup installer + zip (Windows), unsigned DMG with Gatekeeper README (macOS), SHA256SUMS. See `docs/RELEASING.md`.
   Not run locally (it downloads linuxdeploy); first real check is a manual run of the workflow after merging.
+## M6 part 2 (PR a/m6-flp-export)
+- EXPERIMENTAL `io::exportFlp` (CLI `export-flp`): FL 20.8-stamped project with tempo, time signature, title, channels
+  as FL Sampler channels (sample of SYNTRA samplers, volume, pan, insert), patterns with notes (velocity, pan, release,
+  fine pitch, slides; PPQ 96), pattern clips. Round-trips through our importer; never opened in FL Studio (needs a
+  manual check on Windows/macOS).
 
 ## Next
 - MIDI learn (PR #39), CLAP GUI embedding.

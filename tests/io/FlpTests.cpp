@@ -272,3 +272,57 @@ TEST_CASE ("Projects are never saved over an FLP", "[io][flp]")
     juce::TemporaryFile flp (".flp");
     CHECK (io::saveProject (*project, flp.getFile()).failed());
 }
+
+TEST_CASE ("FLP export writes what the import reads back", "[io][flp]")
+{
+    registerCoreBuiltins();
+    auto project = Project::createDefault();
+    project->setName ("Exported", nullptr);
+    project->setBpm (123.0, nullptr);
+    auto kick = project->addChannel ("Kick", "builtin:testtone", nullptr);
+    const juce::String umlautName (juce::CharPointer_UTF8 ("B\xc3\xa4ss")); // non-ASCII name
+    auto bass = project->addChannel (umlautName, "builtin:testtone", nullptr);
+    kick.setMixerInsert (3, nullptr);
+    kick.setVolume (0.4f, nullptr);
+    bass.setPan (-0.5f, nullptr);
+    auto pattern = project->getCurrentPattern();
+    pattern.setName ("Groove", nullptr);
+    pattern.getNoteList (kick.getId(), true, nullptr).addNote (0, 240, 36, 1.0f, nullptr);
+    auto note = pattern.getNoteList (bass.getId(), true, nullptr).addNote (960, 480, 40, 0.5f, nullptr);
+    note.setSlide (true, nullptr);
+    note.setPan (0.25f, nullptr);
+    project->addClip ("pattern", pattern.getId(), 2, 3840, 3840, nullptr);
+
+    juce::TemporaryFile file (".flp");
+    io::FlpExportResult exported;
+    REQUIRE (io::exportFlp (*project, file.getFile(), &exported).wasOk());
+    CHECK (exported.log.joinIntoString ("\n").contains ("empty FL Sampler"));
+
+    juce::String error;
+    io::FlpImportResult r;
+    auto back = io::importFlp (file.getFile(), error, &r);
+    REQUIRE (back != nullptr);
+    CHECK (back->getName() == "Exported");
+    CHECK (back->getBpm() == 123.0);
+    auto channels = back->getChannels();
+    REQUIRE (channels.size() == 2);
+    CHECK (channels[1].getName() == umlautName);
+    CHECK (channels[0].getMixerInsert() == 3);
+    CHECK (std::abs (channels[0].getVolume() - 0.4f) < 1.0e-3f);
+    CHECK (std::abs (channels[1].getPan() + 0.5f) < 1.0e-3f);
+    auto patterns = back->getPatterns();
+    REQUIRE (patterns.size() == 1);
+    CHECK (patterns[0].getName() == "Groove");
+    auto bassNotes = patterns[0].getNoteList (channels[1].getId(), false, nullptr).getNotes();
+    REQUIRE (bassNotes.size() == 1);
+    CHECK (bassNotes[0].getStart() == 960);
+    CHECK (bassNotes[0].getLength() == 480);
+    CHECK (bassNotes[0].getKey() == 40);
+    CHECK (bassNotes[0].isSlide());
+    CHECK (std::abs (bassNotes[0].getVelocity() - 0.5f) < 0.01f);
+    CHECK (std::abs (bassNotes[0].getPan() - 0.25f) < 0.02f);
+    auto clips = back->getClips();
+    REQUIRE (clips.size() == 1);
+    CHECK (clips[0].getStart() == 3840);
+    CHECK (clips[0].getTrack() == 2);
+}

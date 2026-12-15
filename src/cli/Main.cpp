@@ -42,6 +42,7 @@ void printHelp()
               << "  syntra-cli export-musicxml <project.snt> <out.musicxml> [--pattern [name|id]]   Export as sheet music\n"
               << "  syntra-cli import-musicxml <in.musicxml|mxl> <out.snt> [--processor <type>]   New project from MusicXML\n"
               << "  syntra-cli import-flp <in.flp> <out.snt>   New project from an FL Studio project (best effort)\n"
+              << "  syntra-cli export-flp <project.snt> <out.flp>   EXPERIMENTAL: notes, patterns and playlist as an FL project\n"
               << "  syntra-cli serve-mcp [options]    Run the MCP server without a window (for AI clients and tests)\n"
               << "      --port <n>            Port (default: from settings, 47800)\n"
               << "      --token <t>           Bearer token (default: from settings)\n"
@@ -402,6 +403,33 @@ int main (int argc, char* argv[])
         return render (args);
     if (args[0] == "import-flp")
         return importFlpCommand (args);
+    if (args[0] == "export-flp")
+    {
+        if (args.size() < 3)
+        {
+            std::cerr << "export-flp needs <project.snt> and <out.flp>\n";
+            return 1;
+        }
+        const auto cwd = juce::File::getCurrentWorkingDirectory();
+        juce::String error;
+        auto project = syntra::io::loadProject (cwd.getChildFile (args[1]), error);
+        if (project == nullptr)
+        {
+            std::cerr << error << "\n";
+            return 2;
+        }
+        syntra::io::FlpExportResult r;
+        const auto result = syntra::io::exportFlp (*project, cwd.getChildFile (args[2]), &r);
+        if (result.failed())
+        {
+            std::cerr << result.getErrorMessage() << "\n";
+            return 3;
+        }
+        std::cout << "Wrote " << cwd.getChildFile (args[2]).getFullPathName() << " (experimental)\n";
+        for (auto& line : r.log)
+            std::cout << "  " << line << "\n";
+        return 0;
+    }
     if (args[0] == "serve-mcp")
         return serveMcp (args);
     if (args[0] == "export-midi" || args[0] == "import-midi" || args[0] == "export-musicxml" || args[0] == "import-musicxml")
