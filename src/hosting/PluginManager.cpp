@@ -91,6 +91,8 @@ PluginManager::ScanResult PluginManager::scanFile (const juce::String& formatNam
             knownPlugins.addType (d);
         if (result.found.isEmpty())
             result.error = "No LV2 plugin found in " + fileOrIdentifier;
+        else
+            ++listVersion;
         return result;
     }
 
@@ -110,17 +112,19 @@ PluginManager::ScanResult PluginManager::scanFile (const juce::String& formatNam
         return result;
     }
 
+    // The helper writes its result to a file: waiting for the process (with the timeout) never depends on reading
+    // its output, so a plugin that hangs (licence dialog, network check) cannot block the scan.
+    juce::TemporaryFile resultFile (".xml");
     juce::ChildProcess child;
-    if (!child.start (juce::StringArray{exe.getFullPathName(), formatName, fileOrIdentifier}, juce::ChildProcess::wantStdOut))
+    if (!child.start (juce::StringArray{exe.getFullPathName(), formatName, fileOrIdentifier, resultFile.getFile().getFullPathName()}, 0))
     {
         result.error = "Could not start " + exe.getFullPathName();
         return result;
     }
-    const auto output = child.readAllProcessOutput(); // returns when the process ends
     if (!child.waitForProcessToFinish (timeoutMs))
     {
         child.kill();
-        result.error = "Scanning timed out";
+        result.error = "Scanning timed out after " + juce::String (timeoutMs / 1000) + " s (the plugin may be waiting for input)";
         return result;
     }
     if (child.getExitCode() != 0)
@@ -128,6 +132,7 @@ PluginManager::ScanResult PluginManager::scanFile (const juce::String& formatNam
         result.error = "The plugin crashed or failed while scanning (exit code " + juce::String (child.getExitCode()) + ")";
         return result;
     }
+    const auto output = resultFile.getFile().loadFileAsString();
 
     const auto xmlText = output.fromFirstOccurrenceOf ("<?xml", true, false);
     if (auto xml = juce::parseXML (xmlText))
@@ -139,6 +144,8 @@ PluginManager::ScanResult PluginManager::scanFile (const juce::String& formatNam
         }
     for (auto& d : result.found)
         knownPlugins.addType (d);
+    if (!result.found.isEmpty())
+        ++listVersion;
     if (result.found.isEmpty())
         result.error = "No plugin found in " + fileOrIdentifier;
     return result;
@@ -225,6 +232,7 @@ void PluginManager::loadFrom (AppSettings& settings)
 {
     if (auto xml = settings.getProperties().getXmlValue ("knownPlugins"))
         knownPlugins.recreateFromXml (*xml);
+    ++listVersion;
     if (auto xml = settings.getProperties().getXmlValue ("lv2Bundles"))
         for (auto* e : xml->getChildIterator())
             lv2Bundles[e->getStringAttribute ("uri")] = e->getStringAttribute ("path");

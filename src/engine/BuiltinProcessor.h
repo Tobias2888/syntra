@@ -52,24 +52,42 @@ namespace syntra
     bool: 0/1) and never locks or allocates. Read parameters through ParamRef (not APVTS raw values): the engine
     applies automation on the audio thread with setFromAutomation(), which updates the parameter object without
     notifying listeners (that would lock). UI knobs should poll their value to follow automation. */
+/** The stable ID of any processor parameter: the parameter ID of built-in, CLAP and hosted VST3/LV2 parameters
+    (juce::RangedAudioParameter, juce::HostedAudioProcessorParameter), otherwise the parameter's index. */
+juce::String parameterIdOf (const juce::AudioProcessorParameter&);
+/** The parameter with that ID (see parameterIdOf), or nullptr. */
+juce::AudioProcessorParameter* findParameter (const juce::AudioProcessor&, const juce::String& id);
+
 class ParamRef
 {
 public:
     ParamRef() = default;
     explicit ParamRef (juce::RangedAudioParameter* p);
+    /** Any parameter, including those of hosted plugins (automation then only uses its normalized value). */
+    explicit ParamRef (juce::AudioProcessorParameter* p);
 
     float load() const noexcept;
     /** Audio thread: set from a normalized 0..1 value without notifying listeners. */
     void setFromAutomation (float normalized) const noexcept
     {
-        if (param != nullptr)
+        if (param == nullptr)
+            return;
+        if (ranged != nullptr)
             param->setValue (juce::jlimit (0.0f, 1.0f, normalized));
+        else
+        {
+            SYNTRA_RTSAN_UNCHECKED_SCOPE; // a hosted plugin's parameter: its own code
+            param->setValue (juce::jlimit (0.0f, 1.0f, normalized));
+        }
     }
-    juce::RangedAudioParameter* get() const noexcept { return param; }
+    /** The parameter if it is a juce::RangedAudioParameter (built-in and CLAP), else nullptr. */
+    juce::RangedAudioParameter* get() const noexcept { return ranged; }
+    juce::AudioProcessorParameter* getParameter() const noexcept { return param; }
     explicit operator bool() const noexcept { return param != nullptr; }
 
 private:
-    juce::RangedAudioParameter* param = nullptr;
+    juce::AudioProcessorParameter* param = nullptr;
+    juce::RangedAudioParameter* ranged = nullptr;
     juce::AudioParameterFloat* asFloat = nullptr;
     juce::AudioParameterChoice* asChoice = nullptr;
     juce::AudioParameterBool* asBool = nullptr;

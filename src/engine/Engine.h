@@ -72,6 +72,8 @@ private:
         juce::String appliedState; // processorState the processor was last restored from (or found to match)
         std::shared_ptr<ProcessorMeter> meter = std::make_shared<ProcessorMeter>();
         juce::int64 lastBusyTicks = 0, lastSamples = 0; // at the previous getProcessorLoads()
+        juce::String failedType;                        // processorType that could not be created (a missing plugin) ...
+        int failedListVersion = -1;                     // ... with this plugin list: not tried again until the list changes
     };
 
     void syncPool();

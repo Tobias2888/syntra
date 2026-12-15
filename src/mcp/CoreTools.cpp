@@ -1069,9 +1069,9 @@ namespace
     juce::var paramToVar (juce::AudioProcessorParameter* p)
     {
         O o;
+        o.set ("id", parameterIdOf (*p));
         if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (p))
         {
-            o.set ("id", ranged->getParameterID());
             const auto& range = ranged->getNormalisableRange();
             o.set ("value", round3 (range.convertFrom0to1 (p->getValue())));
             o.set ("min", round3 (range.start)).set ("max", round3 (range.end));
@@ -1092,9 +1092,8 @@ namespace
 
     juce::AudioProcessorParameter* findParam (juce::AudioProcessor& proc, const juce::String& id)
     {
-        for (auto* p : proc.getParameters())
-            if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (p); ranged != nullptr && ranged->getParameterID() == id)
-                return p;
+        if (auto* p = findParameter (proc, id))
+            return p;
         fail ("No parameter '" + id + "' (see get_params)");
     }
 
@@ -1138,7 +1137,8 @@ namespace
              "Set a value. Targets: channel:<ch>/volume (fader 0..1, 0.8 = 0 dB), channel:<ch>/pan (-1..1), channel:<ch>/pitch "
              "(semitones), channel:<ch>/param:<id>, insert:<n>/volume, insert:<n>/pan, insert:<n>/slot:<k>/param:<id>, "
              "master/volume, tempo (BPM). Processor parameters take real units (e.g. Hz, dB) unless normalized=true; "
-             "choice parameters also accept the choice name. Each call is one undo step.",
+             "choice parameters also accept the choice name. Parameters of VST3/LV2 plugins take 0..1 or the plugin's own text "
+             "(e.g. \"-6 dB\"). Each call is one undo step.",
              schemaObject ({{"target", schemaString ("See description")},
                             {"value", schemaString ("Number (or choice name / true/false)")},
                             {"normalized", schemaBoolean ("value is 0..1 instead of real units")}},
@@ -1191,8 +1191,11 @@ namespace
                      else if (dynamic_cast<juce::AudioParameterBool*> (p) != nullptr &&
                               (v.isBool() || v.toString() == "true" || v.toString() == "false"))
                          normalized = (bool) v || v.toString() == "true" ? 1.0f : 0.0f;
-                     else
-                         normalized = dynamic_cast<juce::RangedAudioParameter*> (p)->convertTo0to1 ((float) num());
+                     else if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (p))
+                         normalized = ranged->convertTo0to1 ((float) num());
+                     else // a hosted plugin's parameter: its own text format (e.g. "-6 dB"), or 0..1 for a bare number
+                         normalized =
+                             v.toString().trim().containsOnly ("-+.0123456789eE") ? (float) num() : p->getValueForText (v.toString());
                      p->setValueNotifyingHost (juce::jlimit (0.0f, 1.0f, normalized));
                      storeState (t);
                      return ToolResult::json (paramToVar (p));

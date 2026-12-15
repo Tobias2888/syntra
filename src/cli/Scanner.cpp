@@ -1,5 +1,6 @@
-// syntra-scanner: scans one plugin file in its own process and prints the plugin descriptions as XML.
-// Usage: syntra-scanner <format> <fileOrIdentifier>. Exit code 0 = success. Used by PluginManager::scanFile.
+// syntra-scanner: scans one plugin file in its own process and writes the plugin descriptions as XML.
+// Usage: syntra-scanner <format> <fileOrIdentifier> [<output.xml>]. Without an output file the XML goes to stdout.
+// Exit code 0 = success. Used by PluginManager::scanFile.
 
 #include "hosting/ClapFormat.h"
 
@@ -35,6 +36,8 @@ int main (int argc, char* argv[])
 
     if (root.getNumChildElements() == 0)
         return 1;
+    if (argc >= 4)
+        return root.writeTo (juce::File (juce::String::fromUTF8 (argv[3]))) ? 0 : 3;
     std::cout << root.toString() << std::endl;
     return 0;
 }

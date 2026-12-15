@@ -84,15 +84,8 @@ void Engine::applyController (const juce::String& target, float v)
     Project view (project);
     auto setParam = [v] (juce::AudioProcessor* proc, const juce::String& id)
     {
-        if (proc == nullptr)
-            return;
-        for (auto* p : proc->getParameters())
-            if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (p); ranged != nullptr && ranged->getParameterID() == id)
-            {
-                if (ranged->getValue() != v)
-                    ranged->setValueNotifyingHost (v);
-                return;
-            }
+        if (auto* p = proc != nullptr ? findParameter (*proc, id) : nullptr; p != nullptr && p->getValue() != v)
+            p->setValueNotifyingHost (v);
     };
 
     if (target == "tempo")

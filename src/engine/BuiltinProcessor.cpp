@@ -2,14 +2,34 @@
 
 namespace syntra
 {
+juce::String parameterIdOf (const juce::AudioProcessorParameter& p)
+{
+    if (auto* ranged = dynamic_cast<const juce::RangedAudioParameter*> (&p))
+        return ranged->getParameterID();
+    if (auto* hosted = dynamic_cast<const juce::HostedAudioProcessorParameter*> (&p))
+        return hosted->getParameterID();
+    return juce::String (p.getParameterIndex());
+}
+
+juce::AudioProcessorParameter* findParameter (const juce::AudioProcessor& processor, const juce::String& id)
+{
+    for (auto* p : processor.getParameters())
+        if (parameterIdOf (*p) == id)
+            return p;
+    return nullptr;
+}
+
 ParamRef::ParamRef (juce::RangedAudioParameter* p)
     : param (p)
+    , ranged (p)
     , asFloat (dynamic_cast<juce::AudioParameterFloat*> (p))
     , asChoice (dynamic_cast<juce::AudioParameterChoice*> (p))
     , asBool (dynamic_cast<juce::AudioParameterBool*> (p))
     , asInt (dynamic_cast<juce::AudioParameterInt*> (p))
 {
 }
+
+ParamRef::ParamRef (juce::AudioProcessorParameter* p) : ParamRef (dynamic_cast<juce::RangedAudioParameter*> (p)) { param = p; }
 
 float ParamRef::load() const noexcept
 {
@@ -21,7 +41,9 @@ float ParamRef::load() const noexcept
         return asBool->get() ? 1.0f : 0.0f;
     if (asInt != nullptr)
         return (float) asInt->get();
-    return param != nullptr ? param->convertFrom0to1 (param->getValue()) : 0.0f;
+    if (ranged != nullptr)
+        return ranged->convertFrom0to1 (ranged->getValue());
+    return param != nullptr ? param->getValue() : 0.0f;
 }
 
 ParamRef BuiltinProcessor::paramRef (const juce::String& id) const

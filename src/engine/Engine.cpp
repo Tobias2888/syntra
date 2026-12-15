@@ -142,9 +142,8 @@ void Engine::ParamListener::audioProcessorParameterChanged (juce::AudioProcessor
     auto it = engine.processorTargets.find (processor);
     if (it == engine.processorTargets.end())
         return;
-    auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (processor->getParameters()[index]);
-    if (ranged != nullptr)
-        engine.recordAutomationValue (it->second + "/param:" + ranged->getParameterID(), value);
+    if (auto* param = processor->getParameters()[index])
+        engine.recordAutomationValue (it->second + "/param:" + parameterIdOf (*param), value);
 }
 
 void Engine::ParamListener::audioProcessorChanged (juce::AudioProcessor*, const ChangeDetails& details)
@@ -381,11 +380,20 @@ juce::AudioProcessor* Engine::getSlotProcessor (int insert, int slot)
 // ---- snapshot building -------------------------------------------------------------------------
 void Engine::syncEntry (PoolEntry& entry, const juce::String& processorType, const juce::String& state, double rate)
 {
-    if (entry.processor == nullptr || entry.processorType != processorType)
+    const int listVersion = PluginManager::getInstance().getPluginListVersion();
+    const bool knownToFail = entry.processor == nullptr && entry.failedType == processorType && entry.failedListVersion == listVersion;
+    if (!knownToFail && (entry.processor == nullptr || entry.processorType != processorType))
     {
         entry = {};
         entry.processorType = processorType;
-        if (auto created = createProcessorForType (processorType))
+        auto created = createProcessorForType (processorType);
+        if (created == nullptr)
+        {
+            // a missing plugin: creating it means scanning in a new process, so do not retry on every edit
+            entry.failedType = processorType;
+            entry.failedListVersion = PluginManager::getInstance().getPluginListVersion();
+        }
+        if (created != nullptr)
         {
             restoreProcessorState (*created, state);
             created->setPlayHead (&renderer.getPlayHead());
@@ -400,7 +408,7 @@ void Engine::syncEntry (PoolEntry& entry, const juce::String& processorType, con
             entry.appliedState = state;
         }
     }
-    else if (state != entry.appliedState)
+    else if (entry.processor != nullptr && state != entry.appliedState)
     {
         // The model's state changed (undo/redo, preset load, file load...). Restore it, unless it is just
         // the processor's own current state written back by storeProcessorStates() before a save/render.
@@ -600,13 +608,7 @@ void Engine::buildAutomations (const Project& view, const ChannelPlayMap& channe
     const auto clips = view.getClips();
 
     auto paramOf = [] (const std::shared_ptr<juce::AudioProcessor>& proc, const juce::String& id)
-    {
-        if (proc != nullptr)
-            for (auto* p : proc->getParameters())
-                if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (p); ranged != nullptr && ranged->getParameterID() == id)
-                    return ParamRef (ranged);
-        return ParamRef();
-    };
+    { return proc != nullptr ? ParamRef (findParameter (*proc, id)) : ParamRef(); };
 
     for (auto& automation : view.getAutomations())
     {

@@ -43,6 +43,10 @@ public:
     /** Creates a plugin instance for a processorType (message thread). nullptr + error if it cannot be loaded. */
     std::unique_ptr<juce::AudioPluginInstance> createInstance (const juce::String& processorType, juce::String& error);
 
+    /** Goes up whenever plugins are found or loaded from the settings. Lets callers retry a missing plugin only when
+        something changed. Message thread. */
+    int getPluginListVersion() const noexcept { return listVersion; }
+
     /** Path of the scanner helper; by default `syntra-scanner` next to the running executable. */
     void setScannerExecutable (const juce::File& f) { scanner = f; }
     juce::File getScannerExecutable() const;
@@ -61,6 +65,7 @@ private:
     juce::KnownPluginList knownPlugins;
     juce::File scanner;
     std::map<juce::String, juce::String> lv2Bundles; // URI -> bundle path
+    int listVersion = 0;
     static PluginManager* instance;
 
     JUCE_DECLARE_NON_COPYABLE (PluginManager)
