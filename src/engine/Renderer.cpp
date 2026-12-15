@@ -4,7 +4,7 @@
 
 namespace syntra
 {
-Renderer::Renderer() { retiredOverflow.reserve (16); }
+Renderer::Renderer() = default;
 
 Renderer::~Renderer()
 {
@@ -60,8 +60,10 @@ MeterReading Renderer::readMeter (int insert) const noexcept
     return r;
 }
 
+// ---- notes ---------------------------------------------------------------------------------------
 void Renderer::sendAllNotesOff() noexcept
 {
+    numActiveNotes = 0;
     if (current == nullptr)
         return;
     for (auto& ch : current->channels)
@@ -71,6 +73,23 @@ void Renderer::sendAllNotesOff() noexcept
         ch.midi.addEvent (allNotesOff, 3, 0);
         ch.midi.addEvent (allSoundOff, 3, 0);
     }
+}
+
+void Renderer::releaseActiveNotes (RenderSnapshot& target) noexcept
+{
+    for (int i = 0; i < numActiveNotes; ++i)
+    {
+        for (auto& ch : target.channels)
+        {
+            if (ch.idHash == activeNotes[(size_t)i].channelHash)
+            {
+                const juce::uint8 off[] = {0x80, activeNotes[(size_t)i].key, 0};
+                ch.midi.addEvent (off, 3, 0);
+                break;
+            }
+        }
+    }
+    numActiveNotes = 0;
 }
 
 void Renderer::handleCommand (const EngineCommand& c) noexcept
@@ -103,23 +122,135 @@ void Renderer::handleCommand (const EngineCommand& c) noexcept
     case EngineCommand::Type::Stop:
         playing.store (false);
         sendAllNotesOff();
+        playPos = loopEnd.load() > loopStart.load() ? (double)loopStart.load() : 0.0;
+        tick.store ((juce::int64)playPos);
         break;
     case EngineCommand::Type::SetPosition:
-        tick.store (juce::jmax ((juce::int64)0, c.a));
-        tickFraction = 0.0;
+        if (current != nullptr)
+            releaseActiveNotes (*current);
+        playPos = (double)juce::jmax ((juce::int64)0, c.a);
+        tick.store ((juce::int64)playPos);
         break;
     case EngineCommand::Type::SetLoop:
         loopStart.store (c.a);
         loopEnd.store (c.b);
         break;
     case EngineCommand::Type::SetMode:
+        if (current != nullptr)
+            releaseActiveNotes (*current);
         mode.store ((int)c.a);
+        playPos = 0.0;
+        tick.store (0);
         break;
     }
 }
 
+// ---- sequencer -----------------------------------------------------------------------------------
+void Renderer::emitEvents (const CompiledSequence& seq, juce::int64 fromTick, juce::int64 toTick, bool includeOffsAtTo, double startTick,
+                           double ticksPerSample, int sampleBase, int numSamples) noexcept
+{
+    for (size_t i = seq.lowerBound (fromTick); i < seq.events.size(); ++i)
+    {
+        const auto& e = seq.events[i];
+        if (e.tick > toTick || (e.tick == toTick && !(includeOffsAtTo && !e.isNoteOn())))
+            break;
+
+        if (!juce::isPositiveAndBelow (e.channel, (int)current->channels.size()))
+            continue;
+        auto& ch = current->channels[(size_t)e.channel];
+
+        const int sample = juce::jlimit (0, numSamples - 1, sampleBase + (int)std::floor (((double)e.tick - startTick) / ticksPerSample));
+        const juce::uint8 data[] = {e.status, e.key, e.velocity};
+        ch.midi.addEvent (data, 3, sample);
+
+        if (e.isNoteOn())
+        {
+            if (numActiveNotes < kMaxActiveNotes)
+                activeNotes[(size_t)numActiveNotes++] = {ch.idHash, e.key};
+        }
+        else
+        {
+            for (int n = 0; n < numActiveNotes; ++n)
+            {
+                if (activeNotes[(size_t)n].channelHash == ch.idHash && activeNotes[(size_t)n].key == e.key)
+                {
+                    activeNotes[(size_t)n] = activeNotes[(size_t)--numActiveNotes];
+                    break;
+                }
+            }
+        }
+    }
+}
+
+void Renderer::scheduleSequence (int numSamples) noexcept
+{
+    const auto& seq = mode.load() == 0 ? current->patternSequence : current->songSequence;
+    const double ticksPerSample = current->bpm / 60.0 * kPpq / current->sampleRate;
+
+    juce::int64 regionStart = 0, regionEnd = seq.length;
+    if (loopEnd.load() > loopStart.load())
+    {
+        regionStart = loopStart.load();
+        regionEnd = loopEnd.load();
+    }
+
+    if (regionEnd <= regionStart)
+    {
+        playPos += ticksPerSample * numSamples;
+        tick.store ((juce::int64)playPos);
+        return;
+    }
+
+    if (playPos < (double)regionStart || playPos >= (double)regionEnd)
+        playPos = (double)regionStart;
+
+    double start = playPos;
+    double end = start + ticksPerSample * numSamples;
+    int sampleBase = 0;
+
+    for (int guard = 0; guard < 64; ++guard)
+    {
+        if (end < (double)regionEnd)
+        {
+            emitEvents (seq, (juce::int64)std::ceil (start), (juce::int64)std::ceil (end), false, start, ticksPerSample, sampleBase,
+                        numSamples);
+            playPos = end;
+            break;
+        }
+
+        // The chunk crosses the region end: play up to it (including note-offs exactly at the end),
+        // release anything still sounding, then continue from the region start.
+        emitEvents (seq, (juce::int64)std::ceil (start), regionEnd, true, start, ticksPerSample, sampleBase, numSamples);
+        sampleBase = juce::jlimit (0, numSamples - 1, sampleBase + (int)std::floor (((double)regionEnd - start) / ticksPerSample));
+        for (int i = 0; i < numActiveNotes; ++i)
+        {
+            for (auto& ch : current->channels)
+            {
+                if (ch.idHash == activeNotes[(size_t)i].channelHash)
+                {
+                    const juce::uint8 off[] = {0x80, activeNotes[(size_t)i].key, 0};
+                    ch.midi.addEvent (off, 3, sampleBase);
+                    break;
+                }
+            }
+        }
+        numActiveNotes = 0;
+
+        const double remaining = end - (double)regionEnd;
+        start = (double)regionStart;
+        end = start + remaining;
+        playPos = end;
+    }
+
+    tick.store ((juce::int64)playPos);
+}
+
+// ---- processing ----------------------------------------------------------------------------------
 void Renderer::updateMeter (int insert, const float* l, const float* r, int numSamples) noexcept
 {
+    if (!juce::isPositiveAndBelow (insert, kMaxInserts))
+        return;
+
     float peakL = 0.0f, peakR = 0.0f;
     double sumL = 0.0, sumR = 0.0;
     for (int i = 0; i < numSamples; ++i)
@@ -143,25 +274,30 @@ void Renderer::updateMeter (int insert, const float* l, const float* r, int numS
     }
 }
 
+void Renderer::swapInPendingSnapshot() noexcept
+{
+    auto* next = pending.exchange (nullptr, std::memory_order_acq_rel);
+    if (next == nullptr)
+        return;
+
+    if (current != nullptr && !retired.push (current))
+    {
+        // Garbage queue full (message thread not collecting): keep the current snapshot and retry
+        // next block. If an even newer snapshot arrived meanwhile, `next` is dropped (leaks; never expected).
+        RenderSnapshot* expected = nullptr;
+        pending.compare_exchange_strong (expected, next);
+        return;
+    }
+
+    current = next;
+    bpm.store (current->bpm);
+    if (numActiveNotes > 0)
+        releaseActiveNotes (*current); // notes may have been edited away; don't leave them hanging
+}
+
 void Renderer::process (float* const* output, int numOutputChannels, int numSamples) noexcept
 {
-    if (auto* next = pending.exchange (nullptr, std::memory_order_acq_rel))
-    {
-        if (current == nullptr || retired.push (current))
-        {
-            current = next;
-        }
-        else
-        {
-            // Garbage queue full (message thread not collecting). Keep the current snapshot and
-            // retry the new one next block.
-            RenderSnapshot* expected = nullptr;
-            if (!pending.compare_exchange_strong (expected, next))
-                juce::ignoreUnused (expected); // a newer snapshot is pending; `next` leaks (should never happen)
-        }
-        if (current != nullptr)
-            bpm.store (current->bpm);
-    }
+    swapInPendingSnapshot();
 
     EngineCommand c;
     while (commands.pop (c))
@@ -171,7 +307,8 @@ void Renderer::process (float* const* output, int numOutputChannels, int numSamp
         if (output[ch] != nullptr)
             juce::FloatVectorOperations::clear (output[ch], numSamples);
 
-    const bool ready = current != nullptr && current->sampleRate == deviceSampleRate.load() && numOutputChannels > 0;
+    const bool ready =
+        current != nullptr && current->sampleRate == deviceSampleRate.load() && numOutputChannels > 0 && !current->inserts.empty();
     outputActive.store (ready);
     if (!ready)
         return;
@@ -179,26 +316,17 @@ void Renderer::process (float* const* output, int numOutputChannels, int numSamp
     const int chunk = juce::jmax (1, current->maxBlockSize);
     for (int offset = 0; offset < numSamples; offset += chunk)
         processChunk (output, numOutputChannels, offset, juce::jmin (chunk, numSamples - offset));
-
-    if (playing.load())
-    {
-        const double ticksPerSample = current->bpm / 60.0 * kPpq / current->sampleRate;
-        tickFraction += ticksPerSample * numSamples;
-        const auto whole = (juce::int64)tickFraction;
-        tickFraction -= (double)whole;
-        auto t = tick.load() + whole;
-        const auto ls = loopStart.load(), le = loopEnd.load();
-        if (le > ls && t >= le)
-            t = ls + (t - ls) % (le - ls);
-        tick.store (t);
-    }
 }
 
 void Renderer::processChunk (float* const* output, int numOutputChannels, int offset, int numSamples) noexcept
 {
-    float* outL = output[0] + offset;
-    float* outR = (numOutputChannels > 1 && output[1] != nullptr ? output[1] : output[0]) + offset;
+    if (playing.load())
+        scheduleSequence (numSamples);
 
+    for (auto& ins : current->inserts)
+        ins.buffer.clear (0, numSamples);
+
+    // Channels -> inserts
     for (auto& ch : current->channels)
     {
         auto* proc = ch.processor.get();
@@ -218,17 +346,37 @@ void Renderer::processChunk (float* const* output, int numOutputChannels, int of
         if (ch.muted)
             continue;
 
-        const float* srcL = view.getReadPointer (0);
-        const float* srcR = view.getReadPointer (procChannels > 1 ? 1 : 0);
-        juce::FloatVectorOperations::addWithMultiply (outL, srcL, ch.gainL, numSamples);
-        if (outR != outL)
-            juce::FloatVectorOperations::addWithMultiply (outR, srcR, ch.gainR, numSamples);
+        auto& target = current->inserts[(size_t)ch.insertPos].buffer;
+        target.addFrom (0, 0, view, 0, 0, numSamples, ch.gainL);
+        target.addFrom (1, 0, view, procChannels > 1 ? 1 : 0, 0, numSamples, ch.gainR);
     }
 
-    juce::FloatVectorOperations::multiply (outL, current->masterGain, numSamples);
-    if (outR != outL)
-        juce::FloatVectorOperations::multiply (outR, current->masterGain, numSamples);
+    // Inserts in dependency order; the master comes last and goes to the output
+    for (int pos : current->insertOrder)
+    {
+        auto& ins = current->inserts[(size_t)pos];
+        if (ins.muted)
+            ins.buffer.clear (0, numSamples);
+        else
+        {
+            ins.buffer.applyGain (0, 0, numSamples, ins.gainL);
+            ins.buffer.applyGain (1, 0, numSamples, ins.gainR);
+        }
+        updateMeter (ins.index, ins.buffer.getReadPointer (0), ins.buffer.getReadPointer (1), numSamples);
 
-    updateMeter (0, outL, outR, numSamples);
+        if (pos == 0)
+            continue;
+        if (!ins.muted)
+            for (auto& [targetPos, gain] : ins.sends)
+                for (int chn = 0; chn < 2; ++chn)
+                    current->inserts[(size_t)targetPos].buffer.addFrom (chn, 0, ins.buffer, chn, 0, numSamples, gain);
+    }
+
+    const auto& master = current->inserts[0].buffer;
+    float* outL = output[0] + offset;
+    float* outR = (numOutputChannels > 1 && output[1] != nullptr ? output[1] : output[0]) + offset;
+    juce::FloatVectorOperations::copyWithMultiply (outL, master.getReadPointer (0), current->mainGain, numSamples);
+    if (outR != outL)
+        juce::FloatVectorOperations::copyWithMultiply (outR, master.getReadPointer (1), current->mainGain, numSamples);
 }
 } // namespace syntra

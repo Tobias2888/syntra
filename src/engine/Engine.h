@@ -61,6 +61,7 @@ private:
 
     void syncPool();
     std::unique_ptr<RenderSnapshot> buildSnapshot();
+    static void buildMixer (const Project&, RenderSnapshot&);
 
     // AudioIODeviceCallback
     void audioDeviceIOCallbackWithContext (const float* const* inputChannelData, int numInputChannels, float* const* outputChannelData,

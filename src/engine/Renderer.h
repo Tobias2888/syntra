@@ -4,6 +4,7 @@
 
 #include "engine/BuiltinProcessor.h"
 #include "engine/EngineFacade.h"
+#include "engine/Sequence.h"
 #include "engine/SpscQueue.h"
 
 #include <atomic>
@@ -13,7 +14,8 @@
 namespace syntra
 {
 /** Everything the audio thread needs for one configuration of the project.
-    Built on the message thread, immutable while the audio thread uses it, deleted on the message thread. */
+    Built on the message thread, immutable while the audio thread uses it (except the scratch
+    buffers, which only the audio thread touches), deleted on the message thread. */
 struct RenderSnapshot
 {
     struct ChannelRender
@@ -22,16 +24,29 @@ struct RenderSnapshot
         std::shared_ptr<juce::AudioProcessor> processor; // keeps the processor alive while in use
         float gainL = 1.0f, gainR = 1.0f;
         bool muted = false;
-        int insert = 0;
+        int insertPos = 0;                // position in `inserts`
         juce::AudioBuffer<float> scratch; // preallocated to maxBlockSize
         juce::MidiBuffer midi;            // preallocated
     };
 
+    struct InsertRender
+    {
+        int index = 0; // model index (meter id); position 0 is always the master
+        float gainL = 1.0f, gainR = 1.0f;
+        bool muted = false;
+        std::vector<std::pair<int, float>> sends; // (target position, gain); empty for the master
+        juce::AudioBuffer<float> buffer;          // preallocated to maxBlockSize
+    };
+
     double sampleRate = 48000.0;
     int maxBlockSize = 512;
-    float masterGain = 1.0f;
     double bpm = 130.0;
+    float mainGain = 1.0f; // project main volume, applied after the master insert
     std::vector<ChannelRender> channels;
+    std::vector<InsertRender> inserts; // [0] = master
+    std::vector<int> insertOrder;      // processing order of positions, sources before targets, master last
+    CompiledSequence patternSequence;  // current pattern (pattern mode)
+    CompiledSequence songSequence;     // playlist (song mode)
 };
 
 /** Commands sent from the message thread to the audio thread. Plain data, no allocation. */
@@ -60,6 +75,7 @@ class Renderer
 {
 public:
     static constexpr int kMaxInserts = 128;
+    static constexpr int kMaxActiveNotes = 1024;
 
     Renderer();
     ~Renderer();
@@ -86,15 +102,19 @@ public:
     bool isOutputActive() const noexcept { return outputActive.load(); }
 
 private:
+    void swapInPendingSnapshot() noexcept;
     void processChunk (float* const* output, int numOutputChannels, int offset, int numSamples) noexcept;
+    void scheduleSequence (int numSamples) noexcept;
+    void emitEvents (const CompiledSequence&, juce::int64 fromTick, juce::int64 toTick, bool includeTo, double startTick,
+                     double ticksPerSample, int sampleBase, int numSamples) noexcept;
     void handleCommand (const EngineCommand&) noexcept;
     void sendAllNotesOff() noexcept;
+    void releaseActiveNotes (RenderSnapshot& target) noexcept;
     void updateMeter (int insert, const float* l, const float* r, int numSamples) noexcept;
 
     std::atomic<RenderSnapshot*> pending{nullptr};
     RenderSnapshot* current = nullptr; // audio thread only
     SpscQueue<RenderSnapshot*, 64> retired;
-    std::vector<RenderSnapshot*> retiredOverflow; // message thread only
     SpscQueue<EngineCommand, 1024> commands;
 
     std::atomic<double> deviceSampleRate{48000.0};
@@ -106,8 +126,17 @@ private:
     std::atomic<double> bpm{130.0};
     std::atomic<int> mode{0};
     std::atomic<juce::int64> loopStart{0}, loopEnd{0};
-    double tickFraction = 0.0; // audio thread only
     std::atomic<bool> outputActive{false};
+    double playPos = 0.0; // ticks, audio thread only
+
+    // notes started by the sequencer and not yet released (audio thread only)
+    struct ActiveNote
+    {
+        juce::int64 channelHash;
+        juce::uint8 key;
+    };
+    std::array<ActiveNote, kMaxActiveNotes> activeNotes{};
+    int numActiveNotes = 0;
 
     struct MeterAtoms
     {

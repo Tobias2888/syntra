@@ -4,6 +4,7 @@ add_executable(syntra-tests
     engine/ProcessorTests.cpp
     engine/RendererTests.cpp
     engine/EngineTests.cpp
+    engine/SequenceTests.cpp
     mcp/ToolRegistryTests.cpp)
 target_link_libraries(syntra-tests PRIVATE syntra-core Catch2::Catch2 syntra-warnings)
 

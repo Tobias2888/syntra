@@ -320,6 +320,10 @@ public:
     Pattern findPattern (const juce::String& id) const;
     Pattern addPattern (const juce::String& name, juce::UndoManager*);
     void removePattern (const juce::String& id, juce::UndoManager*);
+    /** The pattern played in pattern mode: the `currentPattern` property, or the first pattern. */
+    Pattern getCurrentPattern() const;
+    /** Selection is not an edit: pass nullptr as undo manager unless you really want it undoable. */
+    void setCurrentPattern (const juce::String& id, juce::UndoManager* = nullptr);
 
     // ---- playlist
     std::vector<Track> getTracks() const;

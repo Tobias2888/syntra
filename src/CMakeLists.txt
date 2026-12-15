@@ -6,6 +6,7 @@ add_library(syntra-core STATIC
     engine/ProcessorRegistry.cpp
     engine/TestToneInstrument.cpp
     engine/Renderer.cpp
+    engine/Sequence.cpp
     engine/Engine.cpp
     engine/FakeEngine.cpp
     hosting/PluginManager.cpp

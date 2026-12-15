@@ -283,6 +283,17 @@ void Project::removePattern (const juce::String& id, juce::UndoManager* um)
         getChild (ids::PATTERNS).removeChild (p.getTree(), um);
 }
 
+Pattern Project::getCurrentPattern() const
+{
+    auto p = findPattern (state[ids::currentPattern].toString());
+    if (p.isValid())
+        return p;
+    auto all = getPatterns();
+    return all.empty() ? Pattern() : all.front();
+}
+
+void Project::setCurrentPattern (const juce::String& id, juce::UndoManager* um) { state.setProperty (ids::currentPattern, id, um); }
+
 std::vector<Track> Project::getTracks() const { return childrenOfType<Track> (getChildConst (ids::PLAYLIST), ids::TRACK); }
 std::vector<Clip> Project::getClips() const { return childrenOfType<Clip> (getChildConst (ids::PLAYLIST), ids::CLIP); }
 
