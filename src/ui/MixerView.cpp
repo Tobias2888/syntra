@@ -333,6 +333,7 @@ MixerView::MixerView (UiContext& c) : ModelView (c), slots (std::make_unique<Slo
 {
     viewport.setViewedComponent (&stripContainer, false);
     viewport.setScrollBarsShown (false, true);
+    viewport.setWantsKeyboardFocus (false);
     addAndMakeVisible (viewport);
     addAndMakeVisible (*slots);
     modelChanged();
@@ -353,12 +354,33 @@ void MixerView::renameSelectedInsert()
     {
         if (strip->getIndex() == selected)
         {
-            viewport.setViewPosition (
-                juce::jlimit (juce::jmax (0, strip->getRight() - viewport.getViewWidth()), strip->getX(), viewport.getViewPositionX()), 0);
+            showInsert (selected);
             strip->rename();
             return;
         }
     }
+}
+
+void MixerView::showInsert (int index)
+{
+    for (const std::unique_ptr<MixerStrip>& strip : strips)
+    {
+        if (strip->getIndex() == index)
+        {
+            scrollIntoView (viewport, strip->getBounds());
+        }
+    }
+}
+
+bool MixerView::arrowPressed (juce::Point<int> direction, const juce::ModifierKeys&)
+{
+    const int target = context.getSelectedInsert() + direction.x;
+    if (direction.x == 0 || !context.project.getInsert (target).isValid())
+        return false;
+
+    context.selectInsert (target);
+    showInsert (target);
+    return true;
 }
 
 void MixerView::paint (juce::Graphics& g)

@@ -35,7 +35,7 @@ public:
 
     void mouseDown (const juce::MouseEvent& event) override
     {
-        context.engine.setPlayMode (event.y < getHeight() / 2 ? PlayMode::Pattern : PlayMode::Song);
+        context.setPlayMode (event.y < getHeight() / 2 ? PlayMode::Pattern : PlayMode::Song);
         refresh();
     }
 
@@ -72,15 +72,18 @@ Toolbar::Toolbar (UiContext& c)
     , rackButton (Icon::ChannelRack, TRANS ("Channel rack (F6)"))
     , pianoButton (Icon::PianoRoll, TRANS ("Piano roll (F7)"))
     , mixerButton (Icon::Mixer, TRANS ("Mixer (F9)"))
+    , instrumentButton (Icon::Instrument, TRANS ("Instrument (F8)"))
     , masterVolume (c, TRANS ("Master volume"), {0.0, 1.0}, 0.8)
     , masterMeter (c, 0)
+    , metronome (c.engine)
 {
     playButton.setActiveColour (findColour (themeMeter));
-    playButton.onClick = [this] { context.engine.togglePlay(); };
+    playButton.onClick = [this] { context.togglePlay(); };
     stopButton.onClick = [this]
     {
-        context.engine.stop();
+        context.stop();
         context.engine.setPositionTicks (0);
+        context.moveToLoopStart (context.engine.getTransportState().mode);
     };
     recordButton.setActiveColour (findColour (themeWarning));
     recordButton.onClick = [this]
@@ -91,9 +94,8 @@ Toolbar::Toolbar (UiContext& c)
     };
     metronomeButton.onClick = [this]
     {
-        metronome = !metronome;
-        context.engine.setMetronome (metronome);
-        metronomeButton.setToggleState (metronome, juce::dontSendNotification);
+        metronome.setEnabled (!metronome.isEnabled());
+        metronomeButton.setToggleState (metronome.isEnabled(), juce::dontSendNotification);
     };
 
     tempo.setNumDecimalPlacesToDisplay (1);
@@ -120,10 +122,12 @@ Toolbar::Toolbar (UiContext& c)
     rackButton.onClick = [this] { juce::NullCheckedInvocation::invoke (onTogglePanel, PanelId::ChannelRack); };
     pianoButton.onClick = [this] { juce::NullCheckedInvocation::invoke (onTogglePanel, PanelId::PianoRoll); };
     mixerButton.onClick = [this] { juce::NullCheckedInvocation::invoke (onTogglePanel, PanelId::Mixer); };
+    instrumentButton.onClick = [this] { juce::NullCheckedInvocation::invoke (onTogglePanel, PanelId::Instrument); };
 
-    for (juce::Component* child : std::initializer_list<juce::Component*>{
-             modeSwitch.get(), &playButton, &stopButton, &recordButton, &metronomeButton, &tempo, &patternBox, &previousPattern,
-             &nextPattern, &browserButton, &playlistButton, &rackButton, &pianoButton, &mixerButton, &masterVolume, &masterMeter})
+    for (juce::Component* child :
+         std::initializer_list<juce::Component*>{modeSwitch.get(), &playButton, &stopButton, &recordButton, &metronomeButton, &tempo,
+                                                 &patternBox, &previousPattern, &nextPattern, &browserButton, &playlistButton, &rackButton,
+                                                 &pianoButton, &mixerButton, &instrumentButton, &masterVolume, &masterMeter})
     {
         addAndMakeVisible (child);
     }
@@ -153,6 +157,9 @@ void Toolbar::setPanelState (PanelId id, bool open)
         return;
     case PanelId::Browser:
         browserButton.setToggleState (open, juce::dontSendNotification);
+        return;
+    case PanelId::Instrument:
+        instrumentButton.setToggleState (open, juce::dontSendNotification);
         return;
     }
 }
@@ -214,7 +221,7 @@ void Toolbar::resized()
     right.removeFromRight (6);
     cpuArea = right.removeFromRight (36);
     right.removeFromRight (kGap);
-    for (IconButton* button : {&mixerButton, &pianoButton, &rackButton, &playlistButton, &browserButton})
+    for (IconButton* button : {&instrumentButton, &mixerButton, &pianoButton, &rackButton, &playlistButton, &browserButton})
     {
         button->setBounds (right.removeFromRight (kButtonSize).withSizeKeepingCentre (kButtonSize, kButtonSize));
         right.removeFromRight (4);
@@ -223,6 +230,7 @@ void Toolbar::resized()
 
 void Toolbar::modelChanged()
 {
+    metronome.setMetre (context.getBeatTicks(), static_cast<int> (context.getBarTicks() / context.getBeatTicks()));
     const Pattern selected = context.getSelectedPattern();
     patternBox.clear (juce::dontSendNotification);
     int id = 1;

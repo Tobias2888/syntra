@@ -27,7 +27,7 @@ public:
     {
         setUsingNativeTitleBar (true);
         setResizable (true, true);
-        setResizeLimits (1180, 700, 10000, 10000);
+        setResizeLimits (kMinimumWindowWidth, kMinimumWindowHeight, 10000, 10000);
     }
 
     void closeButtonPressed() override { juce::JUCEApplication::getInstance()->systemRequestedQuit(); }
@@ -60,7 +60,14 @@ public:
 class ChangeTracker final : private juce::ValueTree::Listener
 {
 public:
-    explicit ChangeTracker (juce::ValueTree projectState) : state (std::move (projectState)) { state.addListener (this); }
+    explicit ChangeTracker (Project& project) : state (project.getState())
+    {
+        for (const Channel& channel : project.getChannels())
+        {
+            processorStates[channel.getId()] = channel.getProcessorState();
+        }
+        state.addListener (this);
+    }
     ~ChangeTracker() override { state.removeListener (this); }
 
     bool hasChanges() const { return changed; }
@@ -80,10 +87,17 @@ private:
 
     void valueTreePropertyChanged (juce::ValueTree& tree, const juce::Identifier& property) override
     {
-        if (property != ids::currentPattern && property != ids::processorState)
+        if (property == ids::currentPattern || property == ids::selectedChannel)
+            return;
+
+        if (property == ids::processorState)
         {
-            note (tree);
+            const juce::String current = tree[property].toString();
+            const juce::String previous = std::exchange (processorStates[tree[ids::id].toString()], current);
+            if (previous.isEmpty() || previous == current)
+                return;
         }
+        note (tree);
     }
 
     void valueTreeChildAdded (juce::ValueTree& parent, juce::ValueTree&) override { note (parent); }
@@ -91,6 +105,7 @@ private:
     void valueTreeChildOrderChanged (juce::ValueTree& parent, int, int) override { note (parent); }
 
     juce::ValueTree state;
+    std::map<juce::String, juce::String> processorStates;
     bool changed = false;
 };
 
@@ -121,6 +136,13 @@ public:
         }
 
         settings = std::make_unique<AppSettings>();
+        preferences = Preferences::load (settings->getProperties());
+        if (!doesScaleFitScreen (preferences.scalePercent))
+        {
+            preferences.scalePercent = 100;
+        }
+        setLanguage (preferences.getLanguage());
+        juce::Desktop::getInstance().setGlobalScaleFactor (static_cast<float> (preferences.scalePercent) / 100.0f);
         horizontalScroll = std::make_unique<HorizontalScroll>();
         mainWindow = std::make_unique<MainWindow> ("SYNTRA");
         replaceProject (createDemoProject (starterKit), {});
@@ -207,15 +229,25 @@ public:
             engine->getDeviceManager().initialise (0, 2, savedDevice.get(), true);
         }
 
+        createContent();
+        autosaver = std::make_unique<io::Autosaver> (*project, engine.get(), io::Autosaver::getDefaultDirectory());
+        changes = std::make_unique<ChangeTracker> (*project);
+        updateTitle();
+        return {};
+    }
+
+private:
+    static constexpr int kScreenshotDelayMs = 400;
+    static constexpr int kCancel = 0;
+    static constexpr int kSaveChanges = 1;
+    static constexpr int kDiscardChanges = 2;
+
+    void createContent()
+    {
         std::unique_ptr<MainComponent> content = std::make_unique<MainComponent> (*project, *engine);
         content->fileActions = createFileActions();
-        const int followMode = settings->getProperties().getIntValue (kFollowModeKey, static_cast<int> (FollowMode::Centre));
-        content->setFollowMode (static_cast<FollowMode> (juce::jlimit (0, static_cast<int> (FollowMode::Off), followMode)));
-        content->onFollowModeChanged = [this] (FollowMode mode)
-        {
-            settings->getProperties().setValue (kFollowModeKey, static_cast<int> (mode));
-            settings->save();
-        };
+        content->setPreferences (preferences);
+        content->onPreferencesChanged = [this] (const Preferences& changed) { changePreferences (changed); };
         const juce::Rectangle<int> bounds = mainWindow->getBounds();
         const bool keepSize = mainWindow->isVisible();
         mainWindow->setContentOwned (content.release(), !keepSize);
@@ -224,19 +256,46 @@ public:
             mainWindow->setBounds (bounds);
             mainWindow->focusContent();
         }
-
-        autosaver = std::make_unique<io::Autosaver> (*project, engine.get(), io::Autosaver::getDefaultDirectory());
-        changes = std::make_unique<ChangeTracker> (project->getState());
-        updateTitle();
-        return {};
     }
 
-private:
-    static constexpr const char* kFollowModeKey = "followMode";
-    static constexpr int kScreenshotDelayMs = 400;
-    static constexpr int kCancel = 0;
-    static constexpr int kSaveChanges = 1;
-    static constexpr int kDiscardChanges = 2;
+    void changePreferences (const Preferences& changed)
+    {
+        const Preferences previous = std::exchange (preferences, changed);
+        preferences.store (settings->getProperties());
+        settings->save();
+        if (previous.scalePercent != preferences.scalePercent)
+        {
+            juce::MessageManager::callAsync ([this] { applyScale(); });
+        }
+        if (previous.getLanguage() != preferences.getLanguage())
+        {
+            juce::MessageManager::callAsync ([this] { applyLanguage(); });
+        }
+    }
+
+    void applyScale()
+    {
+        if (mainWindow == nullptr)
+            return;
+
+        juce::Desktop& desktop = juce::Desktop::getInstance();
+        const double previous = static_cast<double> (desktop.getGlobalScaleFactor());
+        const double scale = preferences.scalePercent / 100.0;
+        const juce::Rectangle<double> bounds = mainWindow->getBounds().toDouble() * (previous / scale);
+        desktop.setGlobalScaleFactor (static_cast<float> (scale));
+        mainWindow->setBounds (bounds.toNearestInt());
+    }
+
+    void applyLanguage()
+    {
+        if (mainWindow == nullptr)
+            return;
+
+        setLanguage (preferences.getLanguage());
+        mainWindow->clearContentComponent();
+        createContent();
+        static_cast<MainComponent*> (mainWindow->getContentComponent())->showSettings();
+    }
 
     static juce::File getDocumentsFolder()
     {
@@ -283,6 +342,7 @@ private:
 
     void showMessage (const juce::MessageBoxOptions& options, std::function<void (int)> onResult)
     {
+        setDialogOpen (true);
         messageBox = juce::AlertWindow::showScopedAsync (options.withParentComponent (mainWindow->getContentComponent()),
                                                          [this, onResult = std::move (onResult)] (int result)
                                                          {
@@ -292,10 +352,20 @@ private:
                                                                      if (mainWindow == nullptr)
                                                                          return;
 
+                                                                     setDialogOpen (false);
                                                                      mainWindow->focusContent();
                                                                      juce::NullCheckedInvocation::invoke (onResult, result);
                                                                  });
                                                          });
+    }
+
+    void setDialogOpen (bool isOpen)
+    {
+        MainComponent* content = dynamic_cast<MainComponent*> (mainWindow->getContentComponent());
+        if (content != nullptr)
+        {
+            content->setDialogOpen (isOpen);
+        }
     }
 
     void chooseProject()
@@ -413,10 +483,7 @@ private:
             return;
 
         const std::unique_ptr<juce::XmlElement> state = engine->getDeviceManager().createStateXml();
-        if (state != nullptr)
-        {
-            settings->setAudioDeviceState (state.get());
-        }
+        settings->setAudioDeviceState (state.get());
     }
 
     void startScreenshot (const juce::String& panel, const juce::String& path)
@@ -450,6 +517,7 @@ private:
     }
 
     std::unique_ptr<AppSettings> settings;
+    Preferences preferences;
     std::unique_ptr<SyntraLookAndFeel> lookAndFeel;
     std::unique_ptr<Project> project;
     std::unique_ptr<EngineFacade> engine;

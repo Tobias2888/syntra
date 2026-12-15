@@ -1,13 +1,21 @@
 #include "ui/PianoRoll.h"
 
+#include "ui/ChannelActions.h"
 #include "ui/Cursors.h"
 #include "ui/DeletionEffect.h"
+#include "ui/LoopBar.h"
 #include "ui/TimeGrid.h"
 
 namespace syntra
 {
 namespace
 {
+    const juce::Identifier kBlockStart ("blockStart");
+    const juce::Identifier kBlockLength ("blockLength");
+    constexpr float kEndGrabDistance = 5.0f;
+    constexpr float kEndGripWidth = 8.0f;
+    constexpr float kPullScrollStep = 24.0f;
+    constexpr int kPullRepeatMs = 40;
     constexpr int kToolbarHeight = 36;
     constexpr int kRulerHeight = 22;
     constexpr int kKeyboardWidth = 62;
@@ -16,6 +24,7 @@ namespace
     constexpr int kNumKeys = 128;
     constexpr float kResizeEdge = 7.0f;
     constexpr juce::int64 kShortestNote = 30;
+    constexpr juce::int64 kFineNudge = 10;
     constexpr std::array<juce::int64, 6> kSnapValues{kPpq * 4, kPpq, kPpq / 2, kPpq / 4, kPpq / 8, kPpq / 3};
 
     bool isBlackKey (int key) { return juce::MidiMessage::isMidiNoteBlack (key); }
@@ -23,7 +32,10 @@ namespace
     juce::String getKeyName (int key) { return juce::MidiMessage::getMidiNoteName (key, true, true, 4); }
 } // namespace
 
-class PianoRollCanvas final : public juce::Component, private juce::ScrollBar::Listener
+class PianoRollCanvas final : public juce::Component,
+                              public juce::TooltipClient,
+                              private juce::ScrollBar::Listener,
+                              private UiContext::NoteListener
 {
 public:
     explicit PianoRollCanvas (UiContext& c)
@@ -46,7 +58,10 @@ public:
             addAndMakeVisible (*bar);
         }
         addChildComponent (playhead);
+        context.addNoteListener (this);
     }
+
+    ~PianoRollCanvas() override { context.removeNoteListener (this); }
 
     void setSnap (juce::int64 ticks)
     {
@@ -58,11 +73,16 @@ public:
     {
         grid.beatTicks = context.getBeatTicks();
         grid.barTicks = context.getBarTicks();
+        const std::vector<Note> notes = getNotes();
+        selection.erase (std::remove_if (selection.begin(), selection.end(), [&notes] (const Note& note)
+                                         { return std::find (notes.begin(), notes.end(), note) == notes.end(); }),
+                         selection.end());
 
         const juce::String view = context.getSelectedPattern().getId() + context.getSelectedChannel().getId();
         if (view != shownNotes)
         {
             shownNotes = view;
+            pasteTick.reset();
             selection.clear();
             centreOnNotes();
         }
@@ -93,23 +113,47 @@ public:
         paintNoteArea (g);
         paintVelocities (g);
         grid.drawRuler (g, getRulerArea(), *this);
+        loopBar.paint (g, getRulerArea(), getNoteArea(), *this);
+        paintPatternEnd (g);
         paintKeyboard (g);
         g.setColour (findColour (themePanelHeader));
         g.fillRect (0, 0, kKeyboardWidth, kRulerHeight);
         drawCursorTip (g, getContentArea(), tipPosition, tipText, *this);
     }
 
+    juce::String getTooltip() override
+    {
+        return getRulerArea().contains (getMouseXYRelative()) && drag == Drag::None ? LoopBar::getHint() : juce::String();
+    }
+
+    void mouseExit (const juce::MouseEvent&) override { setEndHovered (false); }
+
     void mouseMove (const juce::MouseEvent& event) override
     {
+        if (isOverLoopEdge (event))
+        {
+            setEndHovered (false);
+            setMouseCursor (juce::MouseCursor::LeftRightResizeCursor);
+            return;
+        }
+        if (isOverPatternEnd (event.position))
+        {
+            setEndHovered (true);
+            setMouseCursor (juce::MouseCursor::LeftRightResizeCursor);
+            return;
+        }
+
         const Note note = findNoteAt (event.position);
         const bool overEdge = note.isValid() && isOverEdge (note, event.position);
         if (overEdge)
         {
+            setEndHovered (false);
             setMouseCursor (juce::MouseCursor::LeftRightResizeCursor);
             return;
         }
 
         const bool grabbable = note.isValid() || getRulerArea().contains (event.getPosition());
+        setEndHovered (false);
         setMouseCursor (grabbable ? getOpenHandCursor() : juce::MouseCursor (juce::MouseCursor::NormalCursor));
     }
 
@@ -126,6 +170,20 @@ public:
         {
             startPreview (yToKey (event.position.y));
             drag = Drag::Keys;
+            return;
+        }
+        const bool createsLoop = event.mods.isRightButtonDown() || event.mods.isCommandDown();
+        if ((createsLoop || isOverLoopEdge (event)) && loopBar.startDrag (event, getRulerArea()))
+        {
+            drag = Drag::Loop;
+            return;
+        }
+        if (event.mods.isLeftButtonDown() && isOverPatternEnd (event.position))
+        {
+            context.beginEdit (TRANS ("Change pattern length"));
+            drag = Drag::Length;
+            beginDragAutoRepeat (kPullRepeatMs);
+            mouseDrag (event);
             return;
         }
         if (getRulerArea().contains (event.getPosition()))
@@ -154,7 +212,7 @@ public:
         }
         if (event.mods.isCommandDown())
         {
-            drag = Drag::Marquee;
+            startSelection (findNoteAt (event.position));
             return;
         }
 
@@ -170,8 +228,17 @@ public:
         case Drag::Keys:
             startPreview (yToKey (event.position.y));
             return;
+        case Drag::Loop:
+            loopBar.drag (event, getRulerArea());
+            tipText = loopBar.getText();
+            tipPosition = event.position;
+            repaint();
+            return;
         case Drag::Seek:
             seek (event);
+            return;
+        case Drag::Length:
+            pullLength (event);
             return;
         case Drag::Velocity:
             dragVelocity (event);
@@ -194,6 +261,15 @@ public:
 
     void mouseUp (const juce::MouseEvent& event) override
     {
+        if (clickedInSelection && !event.mouseWasDraggedSinceMouseDown())
+        {
+            selection.assign (1, grabbed);
+        }
+        clickedInSelection = false;
+        if (drag == Drag::Loop)
+        {
+            loopBar.endDrag (event);
+        }
         tipText.clear();
         stopPreview();
         drag = Drag::None;
@@ -251,12 +327,79 @@ public:
             return true;
         }
 
-        const juce::ModifierKeys mods = key.getModifiers();
-        const int direction = key.isKeyCode (juce::KeyPress::upKey) ? 1 : (key.isKeyCode (juce::KeyPress::downKey) ? -1 : 0);
-        if (direction == 0 || selection.empty())
+        return false;
+    }
+
+    bool runCommand (EditCommand command)
+    {
+        const Pattern pattern = context.getSelectedPattern();
+        const std::vector<Note> source = selection.empty() ? getNotes() : selection;
+        if (!pattern.isValid() || !context.getSelectedChannel().isValid())
             return false;
 
-        transposeSelection (direction * (mods.isCommandDown() ? 12 : 1));
+        const juce::int64 length =
+            selection.empty() ? pattern.getLengthTicks() : findRepeatLength (selection, grid.snapTicks, grid.beatTicks, grid.barTicks);
+        switch (command)
+        {
+        case EditCommand::SelectAll:
+            selection = source.size() > selection.size() ? source : getNotes();
+            repaint();
+            return true;
+        case EditCommand::Delete:
+            deleteSelection();
+            return true;
+        case EditCommand::Cut:
+        case EditCommand::Copy:
+            if (source.empty() || (command == EditCommand::Cut && selection.empty()))
+                return false;
+
+            context.noteBlock = copyNotesAsBlock (source, length);
+            pasteTick = static_cast<juce::int64> (context.noteBlock[kBlockStart]) + (command == EditCommand::Cut ? 0 : length);
+            if (command == EditCommand::Cut)
+            {
+                deleteSelection();
+            }
+            return true;
+        case EditCommand::Duplicate:
+        {
+            if (source.empty())
+                return false;
+
+            const juce::ValueTree block = copyNotesAsBlock (source, length);
+            addBlock (block, static_cast<juce::int64> (block[kBlockStart]) + length, TRANS ("Duplicate"));
+            return true;
+        }
+        case EditCommand::Paste:
+            if (!context.noteBlock.isValid())
+                return false;
+
+            const juce::int64 start = pasteTick.value_or (static_cast<juce::int64> (context.noteBlock[kBlockStart]));
+            addBlock (context.noteBlock, start, TRANS ("Paste"));
+            pasteTick = start + static_cast<juce::int64> (context.noteBlock[kBlockLength]);
+            return true;
+        }
+
+        return false;
+    }
+
+    bool arrowPressed (juce::Point<int> direction, const juce::ModifierKeys& mods)
+    {
+        if (selection.empty())
+        {
+            pauseFollowing();
+            grid.scrollTick = juce::jmax (0.0, grid.scrollTick + static_cast<double> (direction.x * grid.beatTicks));
+            scrollY += static_cast<float> (direction.y) * keyHeight * 2.0f;
+            updateScrollBars();
+            repaint();
+            return true;
+        }
+        if (direction.y != 0)
+        {
+            transposeSelection (-direction.y * (mods.isCommandDown() ? 12 : 1));
+            return true;
+        }
+
+        nudgeSelection (direction.x * (mods.isAltDown() ? kFineNudge : grid.snapTicks), mods.isShiftDown());
         return true;
     }
 
@@ -266,6 +409,8 @@ private:
         None,
         Keys,
         Seek,
+        Loop,
+        Length,
         Velocity,
         Erase,
         Marquee,
@@ -345,12 +490,87 @@ private:
         return position.x > bounds.getRight() - juce::jmin (kResizeEdge, bounds.getWidth() * 0.4f);
     }
 
+    bool isOverLoopEdge (const juce::MouseEvent& event) const
+    {
+        const bool onPatternHandle = isOverPatternEnd (event.position) && event.position.x >= getPatternEndX();
+        return !onPatternHandle && loopBar.isOverEdge (event, getRulerArea());
+    }
+
+    float getPatternEndX() const
+    {
+        return static_cast<float> (kKeyboardWidth) + grid.tickToX (context.getSelectedPattern().getLengthTicks());
+    }
+
+    bool isOverPatternEnd (juce::Point<float> position) const
+    {
+        if (!context.getSelectedPattern().isValid() || std::abs (position.x - getPatternEndX()) > kEndGrabDistance)
+            return false;
+
+        return getRulerArea().toFloat().contains (position) ||
+               (getNoteArea().toFloat().contains (position) && !findNoteAt (position).isValid());
+    }
+
+    void setEndHovered (bool isHovered)
+    {
+        if (std::exchange (endHovered, isHovered) != isHovered)
+        {
+            repaint();
+        }
+    }
+
+    void pullLength (const juce::MouseEvent& event)
+    {
+        const juce::Rectangle<float> area = getNoteArea().toFloat();
+        const float overshoot = event.position.x - juce::jlimit (area.getX(), area.getRight(), event.position.x);
+        if (!juce::approximatelyEqual (overshoot, 0.0f))
+        {
+            const double step = static_cast<double> (juce::jlimit (-kPullScrollStep, kPullScrollStep, overshoot));
+            grid.scrollTick = juce::jmax (0.0, grid.scrollTick + step / grid.pixelsPerTick);
+        }
+
+        Pattern pattern = context.getSelectedPattern();
+        const juce::int64 snap = event.mods.isAltDown() ? juce::jmin (grid.snapTicks, grid.beatTicks / 4) : grid.beatTicks;
+        const float x = juce::jlimit (area.getX(), area.getRight(), event.position.x) - static_cast<float> (kKeyboardWidth);
+        const juce::int64 units = (grid.xToTick (x) + snap / 2) / snap;
+        const juce::int64 length = juce::jmax (static_cast<juce::int64> (1), units) * snap;
+        if (length != pattern.getLengthTicks())
+        {
+            pattern.setLengthTicks (length, context.continueEdit());
+        }
+
+        const juce::int64 bars = length / grid.barTicks;
+        const juce::String barText = juce::String (bars) + " " + (bars == 1 ? TRANS ("bar") : TRANS ("bars"));
+        tipText = length % grid.barTicks == 0 ? barText : formatLength (length, grid.beatTicks);
+        tipPosition = event.position;
+        updateScrollBars();
+        repaint();
+    }
+
     bool isSelected (const Note& note) const { return std::find (selection.begin(), selection.end(), note) != selection.end(); }
+
+    void startSelection (const Note& note)
+    {
+        repaint();
+        if (!note.isValid())
+        {
+            selection.clear();
+            drag = Drag::Marquee;
+            return;
+        }
+        if (isSelected (note))
+        {
+            selection.erase (std::remove (selection.begin(), selection.end(), note), selection.end());
+            return;
+        }
+
+        selection.push_back (note);
+    }
 
     void startNoteDrag (Pattern& pattern, const Channel& channel, const juce::MouseEvent& event)
     {
         Note note = findNoteAt (event.position);
         const bool placing = !note.isValid();
+        lengthBeforeDrag = pattern.getLengthTicks();
         const bool resizing = placing ? event.mods.isShiftDown() : isOverEdge (note, event.position);
         drag = resizing ? Drag::Resize : Drag::Move;
         setMouseCursor (resizing ? juce::MouseCursor (juce::MouseCursor::LeftRightResizeCursor) : getClosedHandCursor());
@@ -364,7 +584,8 @@ private:
             note = list.addNote (start, lastLength, yToKey (event.position.y), 0.78f, undo);
             extendPattern (pattern, note.getStart() + note.getLength());
         }
-        if (!isSelected (note))
+        clickedInSelection = isSelected (note);
+        if (!clickedInSelection)
         {
             selection.assign (1, note);
         }
@@ -387,6 +608,7 @@ private:
         const juce::int64 tick = grid.xToTick (event.position.x - static_cast<float> (kKeyboardWidth));
         const juce::int64 target = event.mods.isAltDown() ? tick : grid.snapNearest (tick);
         context.engine.setPositionTicks (target);
+        pasteTick = target;
         tipText = formatExactPosition (target, grid.barTicks, grid.beatTicks);
         tipPosition = event.position;
         repaint();
@@ -433,7 +655,11 @@ private:
         }
 
         Pattern pattern = context.getSelectedPattern();
-        extendPattern (pattern, end);
+        const juce::int64 length = end <= lengthBeforeDrag ? lengthBeforeDrag : getExtendedLength (lengthBeforeDrag, end);
+        if (length != pattern.getLengthTicks())
+        {
+            pattern.setLengthTicks (length, undo);
+        }
         updateTip (position);
         if (drag == Drag::Move && keyDelta != 0 && previewKey >= 0)
         {
@@ -441,12 +667,18 @@ private:
         }
     }
 
+    juce::int64 getExtendedLength (juce::int64 current, juce::int64 end) const
+    {
+        const juce::int64 unit = current % grid.barTicks == 0 ? grid.barTicks : grid.beatTicks;
+        return (end + unit - 1) / unit * unit;
+    }
+
     void extendPattern (Pattern& pattern, juce::int64 end)
     {
         if (end <= pattern.getLengthTicks())
             return;
 
-        pattern.setLengthTicks ((end + grid.barTicks - 1) / grid.barTicks * grid.barTicks, context.continueEdit());
+        pattern.setLengthTicks (getExtendedLength (pattern.getLengthTicks(), end), context.continueEdit());
     }
 
     void eraseAt (juce::Point<float> position)
@@ -546,6 +778,44 @@ private:
         selection.clear();
     }
 
+    juce::ValueTree copyNotesAsBlock (const std::vector<Note>& notes, juce::int64 length) const
+    {
+        juce::int64 start = notes.front().getStart();
+        for (const Note& note : notes)
+        {
+            start = juce::jmin (start, note.getStart());
+        }
+
+        juce::ValueTree block ("BLOCK", {{kBlockStart, start}, {kBlockLength, length}});
+        for (Note note : notes)
+        {
+            block.appendChild (note.getTree().createCopy(), nullptr);
+        }
+
+        return block;
+    }
+
+    void addBlock (const juce::ValueTree& block, juce::int64 start, const juce::String& editName)
+    {
+        Pattern pattern = context.getSelectedPattern();
+        juce::UndoManager* undo = context.beginEdit (editName);
+        NoteList list = pattern.getNoteList (context.getSelectedChannel().getId(), true, undo);
+        const juce::int64 offset = start - static_cast<juce::int64> (block[kBlockStart]);
+        juce::int64 end = 0;
+        selection.clear();
+        for (const juce::ValueTree& child : block)
+        {
+            Note note (child.createCopy());
+            note.setStart (note.getStart() + offset, nullptr);
+            list.getTree().appendChild (note.getTree(), undo);
+            selection.push_back (note);
+            end = juce::jmax (end, note.getStart() + note.getLength());
+        }
+
+        extendPattern (pattern, end);
+        showTicks (start, end);
+    }
+
     void transposeSelection (int semitones)
     {
         const bool fits = std::all_of (selection.begin(), selection.end(), [semitones] (const Note& note)
@@ -560,6 +830,52 @@ private:
         }
     }
 
+    void nudgeSelection (juce::int64 ticks, bool resize)
+    {
+        const bool fits = std::all_of (selection.begin(), selection.end(), [ticks, resize] (const Note& note)
+                                       { return resize ? note.getLength() + ticks >= kShortestNote : note.getStart() + ticks >= 0; });
+        if (!fits)
+            return;
+
+        juce::UndoManager* undo = context.beginEdit (resize ? TRANS ("Resize notes") : TRANS ("Move notes"));
+        juce::int64 end = 0;
+        for (Note& note : selection)
+        {
+            if (resize)
+            {
+                note.setLength (note.getLength() + ticks, undo);
+            }
+            else
+            {
+                note.setStart (note.getStart() + ticks, undo);
+            }
+            end = juce::jmax (end, note.getStart() + note.getLength());
+        }
+
+        Pattern pattern = context.getSelectedPattern();
+        extendPattern (pattern, end);
+        showTicks (selection.front().getStart(), end);
+    }
+
+    void showTicks (juce::int64 start, juce::int64 end)
+    {
+        const float width = static_cast<float> (getNoteArea().getWidth());
+        pauseFollowing();
+        if (grid.tickToX (start) < 0.0f)
+        {
+            grid.scrollTick = static_cast<double> (start);
+        }
+        else if (grid.tickToX (end) > width)
+        {
+            grid.scrollTick =
+                juce::jmin (static_cast<double> (start), static_cast<double> (end) - static_cast<double> (width) / grid.pixelsPerTick);
+        }
+        updateScrollBars();
+        repaint();
+    }
+
+    void noteChanged (const juce::String&, int, bool) override { repaint (0, 0, kKeyboardWidth, getHeight()); }
+
     void startPreview (int key)
     {
         const Channel channel = context.getSelectedChannel();
@@ -569,8 +885,7 @@ private:
         stopPreview();
         previewKey = key;
         previewChannel = channel.getId();
-        context.engine.previewNote (previewChannel, key, 0.8f, true);
-        repaint (0, 0, kKeyboardWidth, getHeight());
+        context.playNote (previewChannel, key, 0.8f, true);
     }
 
     void stopPreview()
@@ -578,9 +893,7 @@ private:
         if (previewKey < 0)
             return;
 
-        context.engine.previewNote (previewChannel, previewKey, 0.0f, false);
-        previewKey = -1;
-        repaint (0, 0, kKeyboardWidth, getHeight());
+        context.playNote (previewChannel, std::exchange (previewKey, -1), 0.0f, false);
     }
 
     void zoomKeys (float factor, float anchorY)
@@ -736,6 +1049,24 @@ private:
         }
     }
 
+    void paintPatternEnd (juce::Graphics& g) const
+    {
+        const float x = getPatternEndX();
+        const juce::Rectangle<float> ruler = getRulerArea().toFloat();
+        if (!context.getSelectedPattern().isValid() || x < ruler.getX() || x > ruler.getRight())
+            return;
+
+        const bool active = endHovered || drag == Drag::Length;
+        const juce::Graphics::ScopedSaveState state (g);
+        g.reduceClipRegion (getContentArea().withTrimmedLeft (kKeyboardWidth).withTrimmedBottom (kVelocityHeight));
+        g.setColour (findColour (active ? themeAccent : themeTextDim));
+        g.fillRect (juce::Rectangle<float> (x - 1.0f, ruler.getY(), 2.0f, static_cast<float> (getNoteArea().getBottom()) - ruler.getY()));
+        g.fillRoundedRectangle (juce::Rectangle<float> (kEndGripWidth, ruler.getHeight() - 6.0f).withCentre ({x, ruler.getCentreY()}),
+                                2.0f);
+        g.setColour (findColour (themeBackground));
+        g.fillRect (juce::Rectangle<float> (1.0f, ruler.getHeight() - 14.0f).withCentre ({x, ruler.getCentreY()}));
+    }
+
     void paintNote (juce::Graphics& g, const Note& note, juce::Colour colour) const
     {
         const juce::Rectangle<float> bounds = getNoteBounds (note).reduced (0.5f);
@@ -791,10 +1122,12 @@ private:
         const juce::Colour white (0xffd9dee2);
         const juce::Colour black (0xff23282d);
         g.fillAll (white);
+        const Channel channel = context.getSelectedChannel();
+        const juce::String channelId = channel.isValid() ? channel.getId() : juce::String();
         for (int key = yToKey (static_cast<float> (area.getBottom())); key <= yToKey (static_cast<float> (area.getY())); ++key)
         {
             const juce::Rectangle<float> row (0.0f, keyToY (key), static_cast<float> (kKeyboardWidth), keyHeight);
-            const bool isPressed = key == previewKey;
+            const bool isPressed = context.isNoteDown (channelId, key);
             if (isBlackKey (key))
             {
                 g.setColour (isPressed ? findColour (themeAccent) : black);
@@ -826,6 +1159,7 @@ private:
 
     UiContext& context;
     TimeGrid grid;
+    LoopBar loopBar{context, PlayMode::Pattern, grid};
     juce::ScrollBar horizontal;
     juce::ScrollBar vertical;
     Playhead playhead;
@@ -840,8 +1174,12 @@ private:
     std::vector<Note> selection;
     std::vector<Original> originals;
     juce::int64 lastLength = kPpq;
+    juce::int64 lengthBeforeDrag = 0;
+    std::optional<juce::int64> pasteTick;
+    bool endHovered = false;
     int previewKey = -1;
     Note grabbed;
+    bool clickedInSelection = false;
     juce::String tipText;
     juce::Point<float> tipPosition;
     juce::String previewChannel;
@@ -883,6 +1221,10 @@ PianoRoll::PianoRoll (UiContext& c) : ModelView (c), canvas (std::make_unique<Pi
 }
 
 PianoRoll::~PianoRoll() = default;
+
+bool PianoRoll::runCommand (EditCommand command) { return canvas->runCommand (command); }
+
+bool PianoRoll::arrowPressed (juce::Point<int> direction, const juce::ModifierKeys& mods) { return canvas->arrowPressed (direction, mods); }
 
 void PianoRoll::paint (juce::Graphics& g)
 {

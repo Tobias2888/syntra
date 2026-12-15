@@ -1,11 +1,11 @@
 #include "ui/MainComponent.h"
 
 #include "ui/ChannelRack.h"
+#include "ui/InstrumentPanel.h"
 #include "ui/MixerView.h"
 #include "ui/PianoRoll.h"
 #include "ui/PlaylistView.h"
-
-#include <juce_audio_utils/juce_audio_utils.h>
+#include "ui/SettingsView.h"
 
 namespace syntra
 {
@@ -25,22 +25,24 @@ namespace
         menuUndo,
         menuRedo,
         menuRename,
+        menuCut,
+        menuCopy,
+        menuPaste,
+        menuDuplicate,
+        menuSelectAll,
+        menuDelete,
         menuBrowser,
         menuPlaylist,
         menuChannelRack,
         menuPianoRoll,
         menuMixer,
+        menuInstrument,
         menuResetLayout,
-        menuAudioSettings,
-        menuFollowFirst
+        menuSettings
     };
 
-    constexpr std::array<std::pair<const char*, FollowMode>, 4> kFollowModes{{{"Keep the playhead centred", FollowMode::Centre},
-                                                                              {"Scroll when it gets near the edge", FollowMode::Edge},
-                                                                              {"Turn the page at the edge", FollowMode::Page},
-                                                                              {"Do not follow", FollowMode::Off}}};
-
-    constexpr std::array<std::pair<const char*, PanelId>, 5> kPanelNames{{{"browser", PanelId::Browser},
+    constexpr std::array<std::pair<const char*, PanelId>, 6> kPanelNames{{{"browser", PanelId::Browser},
+                                                                          {"instrument", PanelId::Instrument},
                                                                           {"channel_rack", PanelId::ChannelRack},
                                                                           {"piano_roll", PanelId::PianoRoll},
                                                                           {"playlist", PanelId::Playlist},
@@ -78,8 +80,11 @@ MainComponent::MainComponent (Project& project, EngineFacade& engine)
     workspace.addPanel (PanelId::ChannelRack, TRANS ("Channel rack"), Icon::ChannelRack, std::make_unique<ChannelRack> (context));
     workspace.addPanel (PanelId::PianoRoll, TRANS ("Piano roll"), Icon::PianoRoll, std::make_unique<PianoRoll> (context));
     workspace.addPanel (PanelId::Mixer, TRANS ("Mixer"), Icon::Mixer, std::make_unique<MixerView> (context));
+    workspace.addPanel (PanelId::Instrument, TRANS ("Instrument"), Icon::Instrument, std::make_unique<InstrumentPanel> (context));
     workspace.addPanel (PanelId::Playlist, TRANS ("Playlist"), Icon::Playlist, std::make_unique<PlaylistView> (context));
     workspace.restoreLayout();
+    workspace.onKeyPressed = [this] (const juce::KeyPress& key) { return keyPressed (key); };
+    workspace.onKeyStateChanged = [this] (bool isKeyDown) { return keyStateChanged (isKeyDown); };
     workspace.onLayoutChanged = [this] { updatePanelButtons(); };
     context.showPanel = [this] (PanelId id) { workspace.showPanel (id); };
     toolbar.onTogglePanel = [this] (PanelId id) { workspace.togglePanel (id); };
@@ -97,6 +102,7 @@ MainComponent::MainComponent (Project& project, EngineFacade& engine)
 
 MainComponent::~MainComponent()
 {
+    settingsWindow.deleteAndZero();
     mcp::setUiBridge (nullptr);
     menuBar.setModel (nullptr);
 }
@@ -141,6 +147,9 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
     if (handleShortcut (key))
         return true;
 
+    if (handleArrow (key))
+        return true;
+
     const int note = getNoteForKey (key.getKeyCode());
     const Channel channel = context.getSelectedChannel();
     if (note < 0 || key.getModifiers().isAnyModifierKeyDown() || !channel.isValid())
@@ -148,7 +157,7 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
 
     if (heldKeys.emplace (key.getKeyCode(), channel.getId()).second)
     {
-        context.engine.previewNote (channel.getId(), note, 0.8f, true);
+        context.playNote (channel.getId(), note, 0.8f, true);
     }
 
     return true;
@@ -164,8 +173,32 @@ bool MainComponent::keyStateChanged (bool)
             continue;
         }
 
-        context.engine.previewNote (held->second, getNoteForKey (held->first), 0.0f, false);
+        context.playNote (held->second, getNoteForKey (held->first), 0.0f, false);
         held = heldKeys.erase (held);
+    }
+
+    return false;
+}
+
+bool MainComponent::runCommand (EditCommand command)
+{
+    const PanelId active = workspace.getActivePanel();
+    ModelView* view = workspace.isPanelOpen (active) ? dynamic_cast<ModelView*> (workspace.getContent (active)) : nullptr;
+    return view != nullptr && view->runCommand (command);
+}
+
+bool MainComponent::handleArrow (const juce::KeyPress& key)
+{
+    const std::array<std::pair<int, juce::Point<int>>, 4> arrows{{{juce::KeyPress::leftKey, {-1, 0}},
+                                                                  {juce::KeyPress::rightKey, {1, 0}},
+                                                                  {juce::KeyPress::upKey, {0, -1}},
+                                                                  {juce::KeyPress::downKey, {0, 1}}}};
+    const PanelId active = workspace.getActivePanel();
+    ModelView* view = workspace.isPanelOpen (active) ? dynamic_cast<ModelView*> (workspace.getContent (active)) : nullptr;
+    for (const std::pair<int, juce::Point<int>>& arrow : arrows)
+    {
+        if (view != nullptr && key.isKeyCode (arrow.first))
+            return view->arrowPressed (arrow.second, key.getModifiers());
     }
 
     return false;
@@ -176,7 +209,7 @@ bool MainComponent::handleShortcut (const juce::KeyPress& key)
     const juce::ModifierKeys mods = key.getModifiers();
     if (key == juce::KeyPress::spaceKey)
     {
-        context.engine.togglePlay();
+        context.togglePlay();
         return true;
     }
     if (key == juce::KeyPress::escapeKey && workspace.exitFullscreen())
@@ -196,6 +229,11 @@ bool MainComponent::handleShortcut (const juce::KeyPress& key)
             return true;
         }
     }
+    if (mods.isCommandDown() && isLetter (key, ','))
+    {
+        showSettings();
+        return true;
+    }
     if (mods.isCommandDown() && isLetter (key, 'Z'))
     {
         undo (mods.isShiftDown());
@@ -206,13 +244,26 @@ bool MainComponent::handleShortcut (const juce::KeyPress& key)
         undo (true);
         return true;
     }
+    if ((key == juce::KeyPress::deleteKey || key == juce::KeyPress::backspaceKey) && runCommand (EditCommand::Delete))
+        return true;
+    const std::array<std::pair<int, EditCommand>, 5> editKeys{{{'X', EditCommand::Cut},
+                                                               {'C', EditCommand::Copy},
+                                                               {'V', EditCommand::Paste},
+                                                               {'B', EditCommand::Duplicate},
+                                                               {'A', EditCommand::SelectAll}}};
+    for (const std::pair<int, EditCommand>& entry : editKeys)
+    {
+        if (mods.isCommandDown() && !mods.isShiftDown() && !mods.isAltDown() && isLetter (key, entry.first))
+            return runCommand (entry.second);
+    }
     if (mods.isAltDown() && key.isKeyCode (juce::KeyPress::F8Key))
     {
         workspace.togglePanel (PanelId::Browser);
         return true;
     }
 
-    const std::array<std::pair<int, PanelId>, 4> panelKeys{{{juce::KeyPress::F5Key, PanelId::Playlist},
+    const std::array<std::pair<int, PanelId>, 5> panelKeys{{{juce::KeyPress::F8Key, PanelId::Instrument},
+                                                            {juce::KeyPress::F5Key, PanelId::Playlist},
                                                             {juce::KeyPress::F6Key, PanelId::ChannelRack},
                                                             {juce::KeyPress::F7Key, PanelId::PianoRoll},
                                                             {juce::KeyPress::F9Key, PanelId::Mixer}}};
@@ -228,7 +279,7 @@ bool MainComponent::handleShortcut (const juce::KeyPress& key)
     return false;
 }
 
-juce::StringArray MainComponent::getMenuBarNames() { return {TRANS ("File"), TRANS ("Edit"), TRANS ("View"), TRANS ("Options")}; }
+juce::StringArray MainComponent::getMenuBarNames() { return {TRANS ("File"), TRANS ("Edit"), TRANS ("View")}; }
 
 juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
 {
@@ -248,7 +299,16 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
         menu.addItem (menuUndo, (TRANS ("Undo") + " " + undoManager.getUndoDescription()).trim(), undoManager.canUndo());
         menu.addItem (menuRedo, (TRANS ("Redo") + " " + undoManager.getRedoDescription()).trim(), undoManager.canRedo());
         menu.addSeparator();
+        menu.addItem (menuCut, TRANS ("Cut") + " (Ctrl+X)");
+        menu.addItem (menuCopy, TRANS ("Copy") + " (Ctrl+C)");
+        menu.addItem (menuPaste, TRANS ("Paste") + " (Ctrl+V)");
+        menu.addItem (menuDuplicate, TRANS ("Duplicate") + " (Ctrl+B)");
+        menu.addItem (menuDelete, TRANS ("Delete") + " (" + TRANS ("Del") + ")");
+        menu.addItem (menuSelectAll, TRANS ("Select all") + " (Ctrl+A)");
+        menu.addSeparator();
         menu.addItem (menuRename, TRANS ("Rename") + " (F2)");
+        menu.addSeparator();
+        menu.addItem (menuSettings, TRANS ("Settings...") + " (Ctrl+,)");
     }
     if (index == 2)
     {
@@ -257,20 +317,9 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
         menu.addItem (menuChannelRack, TRANS ("Channel rack"), true, workspace.isPanelOpen (PanelId::ChannelRack));
         menu.addItem (menuPianoRoll, TRANS ("Piano roll"), true, workspace.isPanelOpen (PanelId::PianoRoll));
         menu.addItem (menuMixer, TRANS ("Mixer"), true, workspace.isPanelOpen (PanelId::Mixer));
+        menu.addItem (menuInstrument, TRANS ("Instrument"), true, workspace.isPanelOpen (PanelId::Instrument));
         menu.addSeparator();
         menu.addItem (menuResetLayout, TRANS ("Reset layout"));
-    }
-    if (index == 3)
-    {
-        juce::PopupMenu followMenu;
-        int itemId = menuFollowFirst;
-        for (const std::pair<const char*, FollowMode>& entry : kFollowModes)
-        {
-            followMenu.addItem (itemId++, juce::translate (entry.first), true, context.followMode == entry.second);
-        }
-        menu.addSubMenu (TRANS ("Follow playhead"), followMenu);
-        menu.addSeparator();
-        menu.addItem (menuAudioSettings, TRANS ("Audio settings..."));
     }
 
     return menu;
@@ -278,14 +327,6 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
 
 void MainComponent::menuItemSelected (int itemId, int)
 {
-    const int followIndex = itemId - menuFollowFirst;
-    if (juce::isPositiveAndBelow (followIndex, static_cast<int> (kFollowModes.size())))
-    {
-        context.followMode = kFollowModes[static_cast<size_t> (followIndex)].second;
-        juce::NullCheckedInvocation::invoke (onFollowModeChanged, context.followMode);
-        return;
-    }
-
     switch (itemId)
     {
     case menuQuit:
@@ -309,6 +350,24 @@ void MainComponent::menuItemSelected (int itemId, int)
     case menuSaveAs:
         juce::NullCheckedInvocation::invoke (fileActions.saveAs);
         return;
+    case menuCut:
+        runCommand (EditCommand::Cut);
+        return;
+    case menuCopy:
+        runCommand (EditCommand::Copy);
+        return;
+    case menuPaste:
+        runCommand (EditCommand::Paste);
+        return;
+    case menuDuplicate:
+        runCommand (EditCommand::Duplicate);
+        return;
+    case menuSelectAll:
+        runCommand (EditCommand::SelectAll);
+        return;
+    case menuDelete:
+        runCommand (EditCommand::Delete);
+        return;
     case menuRename:
         renameSelection();
         return;
@@ -327,11 +386,14 @@ void MainComponent::menuItemSelected (int itemId, int)
     case menuMixer:
         workspace.togglePanel (PanelId::Mixer);
         return;
+    case menuInstrument:
+        workspace.togglePanel (PanelId::Instrument);
+        return;
     case menuResetLayout:
         workspace.resetLayout();
         return;
-    case menuAudioSettings:
-        showAudioSettings();
+    case menuSettings:
+        showSettings();
         return;
     default:
         return;
@@ -346,20 +408,39 @@ void MainComponent::updatePanelButtons()
     }
 }
 
-void MainComponent::showAudioSettings()
+void MainComponent::setPreferences (const Preferences& newPreferences)
 {
-    std::unique_ptr<juce::AudioDeviceSelectorComponent> selector =
-        std::make_unique<juce::AudioDeviceSelectorComponent> (context.engine.getDeviceManager(), 0, 2, 0, 2, true, false, true, false);
-    selector->setSize (520, 480);
+    preferences = newPreferences;
+    context.followMode = preferences.followMode;
+    if (std::exchange (context.playsSelectedPanel, preferences.playsSelectedPanel) != preferences.playsSelectedPanel)
+    {
+        context.panelSelected (workspace.getActivePanel());
+    }
+}
+
+void MainComponent::showSettings()
+{
+    if (settingsWindow != nullptr)
+    {
+        settingsWindow->toFront (true);
+        return;
+    }
+
+    std::unique_ptr<SettingsView> view = std::make_unique<SettingsView> (context.engine.getDeviceManager(), preferences);
+    view->onChanged = [this] (const Preferences& changed)
+    {
+        setPreferences (changed);
+        juce::NullCheckedInvocation::invoke (onPreferencesChanged, changed);
+    };
 
     juce::DialogWindow::LaunchOptions options;
-    options.content.setOwned (selector.release());
-    options.dialogTitle = TRANS ("Audio settings");
+    options.content.setOwned (view.release());
+    options.dialogTitle = TRANS ("Settings");
     options.dialogBackgroundColour = findColour (themePanel);
     options.componentToCentreAround = this;
     options.useNativeTitleBar = true;
     options.resizable = false;
-    options.launchAsync();
+    settingsWindow = options.launchAsync();
 }
 
 void MainComponent::renameSelection()

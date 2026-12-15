@@ -10,6 +10,32 @@ namespace
         list.clear (undo);
         return list;
     }
+
+    const juce::Identifier kBlock ("BLOCK");
+    const juce::Identifier kBlockRow ("ROW");
+    const juce::Identifier kBlockLength ("blockLength");
+
+    std::vector<Note> findNotes (Pattern& pattern, const juce::String& channelId, juce::int64 start, juce::int64 length)
+    {
+        const NoteList list = pattern.getNoteList (channelId, false, nullptr);
+        std::vector<Note> notes = list.isValid() ? list.getNotes() : std::vector<Note>();
+        notes.erase (std::remove_if (notes.begin(), notes.end(), [start, length] (const Note& note)
+                                     { return note.getStart() < start || note.getStart() >= start + length; }),
+                     notes.end());
+        return notes;
+    }
+
+    juce::int64 roundUp (juce::int64 value, juce::int64 unit) { return (value + unit - 1) / unit * unit; }
+
+    void moveInParent (const juce::ValueTree& tree, int offset, juce::UndoManager* undo)
+    {
+        juce::ValueTree parent = tree.getParent();
+        const int index = parent.indexOf (tree);
+        if (offset != 0 && juce::isPositiveAndBelow (index + offset, parent.getNumChildren()))
+        {
+            parent.moveChild (index, index + offset, undo);
+        }
+    }
 } // namespace
 
 void fillSteps (Pattern pattern, const juce::String& channelId, int every, int offset, juce::UndoManager* undo)
@@ -79,6 +105,80 @@ void pasteNotes (Pattern pattern, const juce::String& channelId, const juce::Val
     }
 }
 
+juce::ValueTree copyBlock (Pattern pattern, const juce::StringArray& channelIds, juce::int64 start, juce::int64 length)
+{
+    juce::ValueTree block (kBlock);
+    block.setProperty (kBlockLength, length, nullptr);
+    for (const juce::String& id : channelIds)
+    {
+        juce::ValueTree row (kBlockRow);
+        for (const Note& note : findNotes (pattern, id, start, length))
+        {
+            Note copy (Note (note).getTree().createCopy());
+            copy.setStart (note.getStart() - start, nullptr);
+            row.appendChild (copy.getTree(), nullptr);
+        }
+        block.appendChild (row, nullptr);
+    }
+
+    return block;
+}
+
+void pasteBlock (Pattern pattern, const juce::StringArray& channelIds, juce::int64 start, const juce::ValueTree& block,
+                 juce::UndoManager* undo)
+{
+    clearBlock (pattern, channelIds, start, getBlockLength (block), undo);
+    for (int i = 0; i < juce::jmin (channelIds.size(), block.getNumChildren()); ++i)
+    {
+        const juce::ValueTree row = block.getChild (i);
+        if (row.getNumChildren() == 0)
+            continue;
+
+        NoteList list = pattern.getNoteList (channelIds[i], true, undo);
+        for (const juce::ValueTree& note : row)
+        {
+            Note copy (note.createCopy());
+            copy.setStart (copy.getStart() + start, nullptr);
+            list.getTree().appendChild (copy.getTree(), undo);
+        }
+    }
+}
+
+void clearBlock (Pattern pattern, const juce::StringArray& channelIds, juce::int64 start, juce::int64 length, juce::UndoManager* undo)
+{
+    for (const juce::String& id : channelIds)
+    {
+        NoteList list = pattern.getNoteList (id, false, nullptr);
+        for (const Note& note : findNotes (pattern, id, start, length))
+        {
+            list.removeNote (note, undo);
+        }
+    }
+}
+
+juce::int64 getBlockLength (const juce::ValueTree& block) { return static_cast<juce::int64> (block[kBlockLength]); }
+
+juce::int64 findRepeatLength (const std::vector<Note>& notes, juce::int64 snap, juce::int64 beat, juce::int64 bar)
+{
+    if (notes.empty())
+        return bar;
+
+    juce::int64 first = notes.front().getStart();
+    juce::int64 last = first;
+    juce::int64 end = 0;
+    for (const Note& note : notes)
+    {
+        first = juce::jmin (first, note.getStart());
+        last = juce::jmax (last, note.getStart());
+        end = juce::jmax (end, note.getStart() + note.getLength());
+    }
+    if (first == last)
+        return roundUp (end - first, snap);
+
+    const juce::int64 needed = end - first / beat * beat;
+    return needed <= beat * 2 && beat * 2 < bar ? roundUp (needed, beat) : roundUp (needed, bar);
+}
+
 Channel cloneChannel (Project& project, const Channel& channel, juce::UndoManager* undo)
 {
     Channel clone = project.addChannel (channel.getName(), channel.getProcessorType(), undo);
@@ -95,16 +195,11 @@ Channel cloneChannel (Project& project, const Channel& channel, juce::UndoManage
     return clone;
 }
 
-void moveChannel (Channel channel, int offset, juce::UndoManager* undo)
-{
-    juce::ValueTree parent = channel.getTree().getParent();
-    const int index = parent.indexOf (channel.getTree());
-    const int target = index + offset;
-    if (juce::isPositiveAndBelow (target, parent.getNumChildren()))
-    {
-        parent.moveChild (index, target, undo);
-    }
-}
+void moveChannel (Channel channel, int offset, juce::UndoManager* undo) { moveInParent (channel.getTree(), offset, undo); }
+
+void movePattern (Pattern pattern, int offset, juce::UndoManager* undo) { moveInParent (pattern.getTree(), offset, undo); }
+
+int getMoveOffset (int from, int insertionIndex) { return insertionIndex > from ? insertionIndex - from - 1 : insertionIndex - from; }
 
 int findFreeInsert (const Project& project)
 {

@@ -104,3 +104,27 @@ TEST_CASE ("Extreme notes, reverse and looping stay in range", "[sampler]")
         }
     }
 }
+
+TEST_CASE ("Notes on their own MIDI channel can be panned and bent", "[sampler]")
+{
+    const KitFixture kit;
+    Sampler sampler;
+    REQUIRE (sampler.loadFile (kit.get ("Crash")));
+    const juce::AudioBuffer<float> octave = render (sampler, 512, 72, 23000);
+
+    sampler.prepareToPlay (48000.0, 24000);
+    juce::AudioBuffer<float> bent (2, 24000);
+    juce::MidiBuffer midi;
+    midi.addEvent (juce::MidiMessage::controllerEvent (4, 10, 127), 0);
+    midi.addEvent (juce::MidiMessage::pitchWheel (4, 8192 + 8192 * 12 / 48), 0);
+    midi.addEvent (juce::MidiMessage::noteOn (4, 60, 0.8f), 100);
+    sampler.processBlock (bent, midi);
+
+    CHECK (bent.getMagnitude (0, 0, 24000) < 1.0e-6f);
+    float difference = 0.0f;
+    for (int i = 0; i < 20000; ++i)
+    {
+        difference = juce::jmax (difference, std::abs (bent.getSample (1, i) - octave.getSample (1, i)));
+    }
+    CHECK (difference < 0.01f);
+}

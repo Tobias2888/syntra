@@ -2,6 +2,7 @@
 
 #include "ui/Controls.h"
 #include "ui/Icons.h"
+#include "ui/Metronome.h"
 
 namespace syntra
 {
@@ -39,6 +40,7 @@ private:
     IconButton rackButton;
     IconButton pianoButton;
     IconButton mixerButton;
+    IconButton instrumentButton;
     Knob masterVolume;
     LevelMeter masterMeter;
     juce::Rectangle<int> positionArea;
@@ -47,6 +49,6 @@ private:
     juce::String positionText;
     int cpuPercent = 0;
     bool recordArmed = false;
-    bool metronome = false;
+    Metronome metronome;
 };
 } // namespace syntra

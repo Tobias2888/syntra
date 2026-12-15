@@ -2,11 +2,13 @@
 
 #include "engine/ProcessorRegistry.h"
 #include "instruments/Sampler.h"
+#include "instruments/Synth.h"
 
 namespace syntra
 {
 void registerInstrumentBuiltins()
 {
     registerBuiltin ({Sampler::kTypeId, "Sampler", "Sampler", ProcessorKind::Instrument, [] { return std::make_unique<Sampler>(); }});
+    registerBuiltin ({Synth::kTypeId, "SYNTRA Synth", "Synth", ProcessorKind::Instrument, [] { return std::make_unique<Synth>(); }});
 }
 } // namespace syntra

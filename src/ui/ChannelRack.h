@@ -16,6 +16,8 @@ public:
     ~ChannelRack() override;
 
     void renameSelectedChannel();
+    bool arrowPressed (juce::Point<int> direction, const juce::ModifierKeys& mods) override;
+    bool runCommand (EditCommand command) override;
 
     void paint (juce::Graphics& g) override;
     void paintOverChildren (juce::Graphics& g) override;
@@ -35,6 +37,25 @@ private:
         bool replace;
     };
 
+    struct Reorder
+    {
+        juce::Image image;
+        int y;
+    };
+
+    struct Cells
+    {
+        int row;
+        int step;
+        int numRows;
+        int numSteps;
+
+        bool operator== (const Cells& other) const
+        {
+            return row == other.row && step == other.step && numRows == other.numRows && numSteps == other.numSteps;
+        }
+    };
+
     struct Pull
     {
         float x;
@@ -50,7 +71,20 @@ private:
     void pullLength();
     float getVisibleStepWidth() const;
     juce::String getLengthText() const;
-    Drop findDrop (juce::Point<int> position) const;
+    Drop findDrop (const SourceDetails& details) const;
+    int getInsertionIndex (int y) const;
+    void reorderChannel (ChannelRow& row, const juce::MouseEvent& event, bool finished);
+    void stepChannel (int offset, bool move);
+    void paintLoop (juce::Graphics& g) const;
+    void selectCells (const juce::MouseEvent& event, bool started);
+    void setSelection (std::optional<Cells> cells);
+    void showCells (const Cells& cells);
+    int getSelectedRow() const;
+    void pasteAt (int row, int step, const juce::ValueTree& block, const juce::String& editName);
+    void clearCells (const Cells& cells, const juce::String& editName);
+    juce::ValueTree copyCells (const Cells& cells) const;
+    juce::StringArray getChannelIds (int firstRow, int numRows) const;
+    juce::Rectangle<float> getCellBounds (const Cells& cells) const;
 
     juce::Viewport viewport;
     juce::Component rowContainer;
@@ -65,5 +99,9 @@ private:
     juce::uint32 followPausedUntil = 0;
     std::optional<Drop> drop;
     std::optional<Pull> pull;
+    std::optional<Reorder> reorder;
+    std::optional<Cells> selection;
+    std::optional<Cells> lastBlock;
+    juce::Point<int> selectionAnchor;
 };
 } // namespace syntra

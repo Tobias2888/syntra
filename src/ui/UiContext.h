@@ -4,10 +4,15 @@
 #include "model/Model.h"
 #include "ui/TimeGrid.h"
 
+#include <juce_audio_devices/juce_audio_devices.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include <array>
 #include <functional>
+#include <map>
+#include <optional>
+#include <set>
+#include <vector>
 
 namespace syntra
 {
@@ -17,10 +22,21 @@ enum class PanelId
     Playlist,
     PianoRoll,
     Mixer,
-    Browser
+    Browser,
+    Instrument
 };
 
-class UiContext final : private juce::Timer
+enum class EditCommand
+{
+    Cut,
+    Copy,
+    Paste,
+    Duplicate,
+    SelectAll,
+    Delete
+};
+
+class UiContext final : private juce::Timer, private juce::MidiInputCallback
 {
 public:
     UiContext (Project& project, EngineFacade& engine);
@@ -40,6 +56,28 @@ public:
     void toggleTrackSolo (int trackIndex);
     void toggleInsertSolo (int insertIndex);
 
+    struct NoteListener
+    {
+        virtual ~NoteListener() = default;
+        virtual void noteChanged (const juce::String& channelId, int key, bool isDown) = 0;
+    };
+
+    void playNote (const juce::String& channelId, int key, float velocity, bool isDown);
+    bool isNoteDown (const juce::String& channelId, int key) const;
+    void handleIncomingMidiMessage (juce::MidiInput* source, const juce::MidiMessage& message) override;
+    void showKeyboardNotes();
+    void addNoteListener (NoteListener* listener) { noteListeners.add (listener); }
+    void removeNoteListener (NoteListener* listener) { noteListeners.remove (listener); }
+
+    void togglePlay();
+    void stop();
+    void setPlayMode (PlayMode mode);
+    void panelSelected (PanelId id);
+
+    juce::Range<juce::int64> getLoop (PlayMode mode) const;
+    void setLoop (PlayMode mode, juce::Range<juce::int64> loop);
+    void moveToLoopStart (PlayMode mode);
+
     juce::int64 getBeatTicks() const;
     juce::int64 getBarTicks() const;
     MeterReading getMeter (int insert) const;
@@ -48,7 +86,11 @@ public:
     EngineFacade& engine;
     std::function<void (PanelId)> showPanel;
     juce::ValueTree noteClipboard;
+    juce::ValueTree stepBlock;
+    juce::ValueTree noteBlock;
+    juce::ValueTree clipBlock;
     FollowMode followMode = FollowMode::Centre;
+    bool playsSelectedPanel = true;
 
 private:
     static constexpr int kMaxMeters = 128;
@@ -62,9 +104,26 @@ private:
 
     void toggleSolo (const juce::String& group, const std::vector<MuteItem>& items, const juce::String& target);
 
+    void markNote (const juce::String& channelId, int key, bool isDown);
+    void applySelectedMode();
+    void changePlayMode (PlayMode mode);
+    PlayMode getPlayMode() const;
+    juce::String getLoopTarget (PlayMode mode) const;
+    void sendLoop();
+    void adoptEngineLoop();
     void timerCallback() override;
 
+    std::optional<PlayMode> selectedMode;
+    std::optional<PlayMode> requestedMode;
+    juce::Range<juce::int64> sentLoop;
+    juce::Range<juce::int64> seenLoop;
+    juce::uint32 loopSentAt = 0;
     std::array<MeterReading, static_cast<size_t> (kMaxMeters)> meters;
+    std::set<std::pair<juce::String, int>> notesDown;
+    juce::ListenerList<NoteListener> noteListeners;
+    juce::CriticalSection keyboardLock;
+    std::vector<juce::MidiMessage> keyboardMessages;
+    std::map<int, juce::String> keyboardNotes;
 };
 
 class ModelView : public juce::Component, private juce::ValueTree::Listener, private juce::AsyncUpdater
@@ -72,6 +131,9 @@ class ModelView : public juce::Component, private juce::ValueTree::Listener, pri
 public:
     explicit ModelView (UiContext& context);
     ~ModelView() override;
+
+    virtual bool arrowPressed (juce::Point<int> direction, const juce::ModifierKeys& mods);
+    virtual bool runCommand (EditCommand command);
 
 protected:
     virtual void modelChanged() = 0;

@@ -1,8 +1,8 @@
 #include "ui/DemoProject.h"
 
 #include "engine/ProcessorRegistry.h"
-#include "engine/TestToneInstrument.h"
 #include "instruments/Sampler.h"
+#include "instruments/Synth.h"
 
 namespace syntra
 {
@@ -56,16 +56,22 @@ std::unique_ptr<Project> createDemoProject (const juce::File& drumKit)
 
     const juce::StringArray names{"Kick", "Clap", "Hi-Hat", "Open Hat", "Bass", "Chords", "Lead", "Pad"};
     const juce::StringArray sounds{"Kick", "Clap", "Closed Hat", "Open Hat"};
+    const juce::StringArray presets{"Round bass", "Electric keys", "Soft lead", "Warm pad"};
     std::vector<Channel> channels;
     for (int i = 0; i < names.size(); ++i)
     {
         const juce::File sound = drumKit.getChildFile (i < sounds.size() ? sounds[i] + ".wav" : juce::String());
         const bool sampled = i < sounds.size() && sound.existsAsFile();
-        const juce::String type = sampled ? Sampler::kTypeId : TestToneInstrument::kTypeId;
+        const juce::String type = sampled ? Sampler::kTypeId : Synth::kTypeId;
         Channel channel = project->addChannel (names[i], makeBuiltinProcessorType (type), nullptr);
         if (sampled)
         {
             channel.setProcessorState (Sampler::createState (sound), nullptr);
+        }
+        else
+        {
+            const int preset = Synth::getPresetNames().indexOf (presets[juce::jmax (0, i - sounds.size())]);
+            channel.setProcessorState (Synth::createState (preset), nullptr);
         }
         channel.setMixerInsert (i + 1, nullptr);
         MixerInsert insert = project->getInsert (i + 1);

@@ -13,7 +13,15 @@ void randomiseSteps (Pattern pattern, const juce::String& channelId, juce::Rando
 void rotateNotes (Pattern pattern, const juce::String& channelId, juce::int64 ticks, juce::UndoManager* undo);
 juce::ValueTree copyNotes (Pattern pattern, const juce::String& channelId);
 void pasteNotes (Pattern pattern, const juce::String& channelId, const juce::ValueTree& notes, juce::UndoManager* undo);
+juce::ValueTree copyBlock (Pattern pattern, const juce::StringArray& channelIds, juce::int64 start, juce::int64 length);
+void pasteBlock (Pattern pattern, const juce::StringArray& channelIds, juce::int64 start, const juce::ValueTree& block,
+                 juce::UndoManager* undo);
+void clearBlock (Pattern pattern, const juce::StringArray& channelIds, juce::int64 start, juce::int64 length, juce::UndoManager* undo);
+juce::int64 getBlockLength (const juce::ValueTree& block);
+juce::int64 findRepeatLength (const std::vector<Note>& notes, juce::int64 snap, juce::int64 beat, juce::int64 bar);
 Channel cloneChannel (Project& project, const Channel& channel, juce::UndoManager* undo);
 void moveChannel (Channel channel, int offset, juce::UndoManager* undo);
+void movePattern (Pattern pattern, int offset, juce::UndoManager* undo);
+int getMoveOffset (int from, int insertionIndex);
 int findFreeInsert (const Project& project);
 } // namespace syntra

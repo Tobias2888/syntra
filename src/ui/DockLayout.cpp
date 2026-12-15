@@ -11,7 +11,7 @@ namespace
     const juce::Identifier kSize ("size");
     const juce::Identifier kPanels ("panels");
     const juce::Identifier kActive ("active");
-    constexpr int kNumPanels = 5;
+    constexpr int kNumPanels = 6;
     constexpr int kGap = 5;
     constexpr int kMinimumPixels = 120;
     constexpr double kEdgeShare = 0.25;
@@ -160,8 +160,9 @@ namespace
 
 DockLayout::DockLayout() : root (kDock)
 {
-    const juce::ValueTree middle =
-        createSplit (false, 0.42, {createStack (PanelId::ChannelRack, 0.4), createStack (PanelId::PianoRoll, 0.6)});
+    const juce::ValueTree editors = createStack (PanelId::PianoRoll, 0.6);
+    setPanels (editors, {PanelId::PianoRoll, PanelId::Instrument});
+    const juce::ValueTree middle = createSplit (false, 0.42, {createStack (PanelId::ChannelRack, 0.4), editors});
     const juce::ValueTree right = createSplit (false, 0.45, {createStack (PanelId::Playlist, 0.55), createStack (PanelId::Mixer, 0.45)});
     root.appendChild (createSplit (true, 1.0, {createStack (PanelId::Browser, 0.13), middle, right}), nullptr);
 }
@@ -171,10 +172,20 @@ bool DockLayout::restore (const juce::ValueTree& state)
     std::array<int, static_cast<size_t> (kNumPanels)> counts{};
     if (!state.hasType (kDock) || state.getNumChildren() != 1 || !collectPanels (state.getChild (0), counts))
         return false;
+
+    const bool addInstrument = counts[static_cast<size_t> (PanelId::Instrument)] == 0;
+    counts[static_cast<size_t> (PanelId::Instrument)] += addInstrument ? 1 : 0;
     if (std::any_of (counts.begin(), counts.end(), [] (int count) { return count != 1; }))
         return false;
 
     root = state.createCopy();
+    if (addInstrument)
+    {
+        const juce::ValueTree stack = findStack (PanelId::PianoRoll);
+        std::vector<PanelId> panels = getPanels (stack);
+        panels.push_back (PanelId::Instrument);
+        setPanels (stack, panels);
+    }
     return true;
 }
 

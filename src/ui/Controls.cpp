@@ -60,19 +60,29 @@ void ParameterSlider::mouseDown (const juce::MouseEvent& event)
 
 void ParameterSlider::mouseDrag (const juce::MouseEvent& event)
 {
-    if (!event.mods.isPopupMenu())
+    if (event.mods.isPopupMenu())
+        return;
+
+    if (dragging && getSliderStyle() != LinearVertical && event.mouseWasDraggedSinceMouseDown())
     {
-        scaledPosition += getScaledDrag (event, lastPosition);
-        Slider::mouseDrag (event.withNewPosition (scaledPosition));
+        event.source.enableUnboundedMouseMovement (true, false);
     }
+    scaledPosition += getScaledDrag (event, lastPosition);
+    Slider::mouseDrag (event.withNewPosition (scaledPosition));
 }
 
 void ParameterSlider::mouseUp (const juce::MouseEvent& event)
 {
-    if (!event.mods.isPopupMenu() || dragging)
+    if (event.mods.isPopupMenu() && !dragging)
+        return;
+
+    if (event.source.isUnboundedMouseMovementEnabled())
     {
-        Slider::mouseUp (event);
+        juce::MouseInputSource source = event.source;
+        source.enableUnboundedMouseMovement (false);
+        source.setScreenPosition (source.getLastMouseDownPosition());
     }
+    Slider::mouseUp (event);
 }
 
 void ParameterSlider::startedDragging()
@@ -116,15 +126,6 @@ ValueBox::ValueBox (UiContext& c, const juce::String& name, juce::Range<double> 
     setValue (defaultValue, juce::dontSendNotification);
     setSliderSnapsToMousePosition (false);
     setMouseDragSensitivity (juce::roundToInt (range.getLength() / step * pixelsPerStep));
-}
-
-void ValueBox::mouseDrag (const juce::MouseEvent& event)
-{
-    if (event.mods.isLeftButtonDown())
-    {
-        event.source.enableUnboundedMouseMovement (true, true);
-    }
-    ParameterSlider::mouseDrag (event);
 }
 
 void ValueBox::paint (juce::Graphics& g)
@@ -335,6 +336,23 @@ void drawCursorTip (juce::Graphics& g, juce::Rectangle<int> area, juce::Point<fl
     g.setColour (colours.findColour (themeText));
     g.setFont (font);
     g.drawText (text, box, juce::Justification::centred);
+}
+
+void scrollIntoView (juce::Viewport& viewport, juce::Rectangle<int> area)
+{
+    const juce::Point<int> position = viewport.getViewPosition();
+    const int x = juce::jlimit (juce::jmin (area.getX(), area.getRight() - viewport.getViewWidth()), area.getX(), position.x);
+    const int y = juce::jlimit (juce::jmin (area.getY(), area.getBottom() - viewport.getViewHeight()), area.getY(), position.y);
+    viewport.setViewPosition (x, y);
+}
+
+void drawInsertionLine (juce::Graphics& g, juce::Rectangle<float> line, juce::Colour colour)
+{
+    g.setColour (colour.withAlpha (0.25f));
+    g.fillRoundedRectangle (line.expanded (0.0f, 2.0f), 3.0f);
+    g.setColour (colour);
+    g.fillRoundedRectangle (line, 1.0f);
+    g.fillEllipse (juce::Rectangle<float> (8.0f, 8.0f).withCentre ({line.getX() + 2.0f, line.getCentreY()}));
 }
 
 void drawEmptyHint (juce::Graphics& g, juce::Rectangle<int> area, const juce::String& text, juce::Colour colour)

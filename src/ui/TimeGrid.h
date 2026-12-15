@@ -9,7 +9,8 @@ enum class FollowMode
     Centre,
     Page,
     Edge,
-    Off
+    Off,
+    Start
 };
 
 struct TimeGrid

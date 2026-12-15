@@ -44,6 +44,10 @@ bool TimeGrid::follow (FollowMode mode, double tick, float width, double endTick
     {
         target = tick - visible * 0.5;
     }
+    if (mode == FollowMode::Start)
+    {
+        target = tick - visible * (1.0 - kFollowEdge);
+    }
     if (mode == FollowMode::Page && (offset < 0.0 || offset > visible * kPageTurn))
     {
         target = tick - visible * (1.0 - kPageTurn);

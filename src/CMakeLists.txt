@@ -24,7 +24,8 @@ target_compile_definitions(syntra-core PUBLIC SYNTRA_VERSION="${PROJECT_VERSION}
 # ---- syntra-instruments: built-in instruments and MIDI FX (Session B) ------------------------
 add_library(syntra-instruments STATIC
     instruments/Instruments.cpp
-    instruments/Sampler.cpp)
+    instruments/Sampler.cpp
+    instruments/Synth.cpp)
 target_include_directories(syntra-instruments PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(syntra-instruments PUBLIC syntra-core PRIVATE syntra-warnings)
 
@@ -51,12 +52,18 @@ add_library(syntra-ui STATIC
     ui/DockLayout.cpp
     ui/HorizontalScroll.cpp
     ui/Icons.cpp
+    ui/InstrumentPanel.cpp
     ui/Localisation.cpp
     ui/MainComponent.cpp
+    ui/LoopBar.cpp
+    ui/Metronome.cpp
     ui/MixerView.cpp
     ui/NoteThumbnail.cpp
     ui/PianoRoll.cpp
     ui/PlaylistView.cpp
+    ui/Preferences.cpp
+    ui/ProcessorEdit.cpp
+    ui/SettingsView.cpp
     ui/SyntraLookAndFeel.cpp
     ui/Theme.cpp
     ui/TimeGrid.cpp

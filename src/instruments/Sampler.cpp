@@ -9,6 +9,8 @@ namespace
     constexpr int kRootKey = 60;
     constexpr double kMaximumSeconds = 300.0;
     constexpr float kFastReleaseSeconds = 0.004f;
+    constexpr double kMemberBendRange = 48.0;
+    constexpr double kKeyboardBendRange = 2.0;
 
     enum ParameterIndex : size_t
     {
@@ -132,6 +134,8 @@ void Sampler::prepareToPlay (double newSampleRate, int)
 {
     sampleRate = newSampleRate;
     voices = {};
+    channelBend.fill (1.0);
+    channelPan = {};
 }
 
 void Sampler::saveExtraState (juce::ValueTree& extra) { extra.setProperty ("file", sampleFile.getFullPathName(), nullptr); }
@@ -200,22 +204,52 @@ void Sampler::handleMidi (const juce::MidiMessage& message, const Sample& sample
 {
     if (message.isNoteOn())
     {
-        startVoice (message.getNoteNumber(), message.getFloatVelocity(), sample, settings);
+        startVoice (message.getNoteNumber(), message.getChannel(), message.getFloatVelocity(), sample, settings);
+        return;
+    }
+    if (message.isPitchWheel() || message.isControllerOfType (10))
+    {
+        handleExpression (message);
         return;
     }
 
     const bool stopAll = message.isAllNotesOff() || message.isAllSoundOff();
-    const bool noteOff = message.isNoteOff() && (!settings.oneShot || settings.loop);
+    const bool follows = !settings.oneShot || settings.loop;
     for (Voice& voice : voices)
     {
-        if (stopAll || (noteOff && voice.key == message.getNoteNumber()))
+        const bool noteOff = message.isNoteOff() && voice.key == message.getNoteNumber() && voice.channel == message.getChannel();
+        voice.held = voice.held && !stopAll && !noteOff;
+        if (stopAll || (noteOff && follows))
         {
-            releaseVoice (voice, settings.releaseSamples);
+            releaseVoice (voice, message.isAllSoundOff() ? 0.0f : settings.releaseSamples);
         }
     }
 }
 
-void Sampler::startVoice (int key, float velocity, const Sample& sample, const Settings& settings) noexcept
+void Sampler::handleExpression (const juce::MidiMessage& message) noexcept
+{
+    const size_t channel = static_cast<size_t> (juce::jlimit (1, kNumChannels - 1, message.getChannel()));
+    if (message.isPitchWheel())
+    {
+        const double range = channel == 1 ? kKeyboardBendRange : kMemberBendRange;
+        channelBend[channel] = std::exp2 ((message.getPitchWheelValue() - 8192) / 8192.0 * range / 12.0);
+    }
+    else
+    {
+        channelPan[channel] = juce::jlimit (-1.0f, 1.0f, static_cast<float> (message.getControllerValue() - 64) / 63.0f);
+    }
+
+    for (Voice& voice : voices)
+    {
+        if (voice.held && voice.channel == static_cast<int> (channel))
+        {
+            voice.bend = channelBend[channel];
+            voice.pan = channelPan[channel];
+        }
+    }
+}
+
+void Sampler::startVoice (int key, int channel, float velocity, const Sample& sample, const Settings& settings) noexcept
 {
     Voice* target = &voices[0];
     for (Voice& voice : voices)
@@ -236,6 +270,10 @@ void Sampler::startVoice (int key, float velocity, const Sample& sample, const S
     *target = {};
     target->stage = Stage::Attack;
     target->key = key;
+    target->channel = channel;
+    target->held = true;
+    target->bend = channelBend[static_cast<size_t> (channel)];
+    target->pan = channelPan[static_cast<size_t> (channel)];
     target->position = settings.reverse ? settings.end - 1.0 : settings.start;
     target->increment = settings.reverse ? -increment : increment;
     target->velocity = velocity;
@@ -244,12 +282,13 @@ void Sampler::startVoice (int key, float velocity, const Sample& sample, const S
 
 void Sampler::releaseVoice (Voice& voice, float numSamples) const noexcept
 {
-    if (voice.stage == Stage::Off || voice.stage == Stage::Release)
+    if (voice.stage == Stage::Off)
         return;
 
     const float shortest = kFastReleaseSeconds * static_cast<float> (sampleRate);
+    const float step = voice.level / juce::jmax (shortest, numSamples);
+    voice.releaseStep = voice.stage == Stage::Release ? juce::jmax (voice.releaseStep, step) : step;
     voice.stage = Stage::Release;
-    voice.releaseStep = voice.level / juce::jmax (shortest, numSamples);
 }
 
 float Sampler::advanceEnvelope (Voice& voice, const Settings& settings) const noexcept
@@ -312,9 +351,11 @@ void Sampler::renderVoice (Voice& voice, const Sample& sample, const Settings& s
         for (int channel = 0; channel < buffer.getNumChannels(); ++channel)
         {
             const int source = juce::jmin (channel, sample.audio.getNumChannels() - 1);
-            buffer.addSample (channel, start + i, interpolate (sample.audio.getReadPointer (source), length, voice.position) * gain);
+            const float side = channel == 0 ? -voice.pan : voice.pan;
+            const float value = interpolate (sample.audio.getReadPointer (source), length, voice.position);
+            buffer.addSample (channel, start + i, value * gain * juce::jmin (1.0f, 1.0f + side));
         }
-        voice.position += voice.increment;
+        voice.position += voice.increment * voice.bend;
     }
 }
 } // namespace syntra

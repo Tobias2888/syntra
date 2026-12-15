@@ -14,12 +14,14 @@ public:
     ~MixerView() override;
 
     void renameSelectedInsert();
+    bool arrowPressed (juce::Point<int> direction, const juce::ModifierKeys& mods) override;
 
     void paint (juce::Graphics& g) override;
     void resized() override;
 
 private:
     void modelChanged() override;
+    void showInsert (int index);
 
     juce::Viewport viewport;
     juce::Component stripContainer;

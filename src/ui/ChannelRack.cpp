@@ -21,6 +21,8 @@ namespace
     constexpr float kHandleSpace = 14.0f;
     constexpr float kPullScrollSpeed = 5.0f;
     constexpr float kWheelScrollSpeed = 400.0f;
+    constexpr int kDragRepeatMs = 30;
+    constexpr int kDragScrollSpeed = 8;
     constexpr std::array<juce::uint32, 10> kChannelColours{0xff5fa8d3, 0xffe07a5f, 0xff81b29a, 0xfff2cc8f, 0xffb388eb,
                                                            0xff4ecdc4, 0xffff6b9d, 0xffc7d36f, 0xffff9f43, 0xff8a9ba8};
 
@@ -30,11 +32,23 @@ namespace
     }
 
     float getStepX (int step) { return static_cast<float> (step) * kStepWidth + static_cast<float> (step / kStepsPerGroup) * kGroupGap; }
+
+    int findStepAt (float contentX, int numSteps)
+    {
+        const float position = juce::jmax (0.0f, contentX);
+        const float groupWidth = getStepX (kStepsPerGroup);
+        const int group = static_cast<int> (position / groupWidth);
+        const int column = static_cast<int> ((position - static_cast<float> (group) * groupWidth) / kStepWidth);
+        return juce::jlimit (0, numSteps - 1, group * kStepsPerGroup + juce::jlimit (0, kStepsPerGroup - 1, column));
+    }
 } // namespace
 
 class StepStrip final : public juce::Component, private juce::Timer
 {
 public:
+    std::function<void (const juce::MouseEvent&, bool)> onSelect;
+    std::function<void()> onDeselect;
+
     StepStrip (UiContext& c, const juce::String& id) : context (c), channelId (id) { startTimerHz (30); }
 
     void setSteps (int newNumSteps)
@@ -97,11 +111,20 @@ public:
     void mouseDown (const juce::MouseEvent& event) override
     {
         Pattern pattern = context.getSelectedPattern();
+        editable = false;
         if (!pattern.isValid())
             return;
 
+        selecting = event.mods.isCommandDown() && event.mods.isLeftButtonDown() && event.position.x + scroll < getStepX (numSteps);
+        if (selecting)
+        {
+            beginDragAutoRepeat (kDragRepeatMs);
+            juce::NullCheckedInvocation::invoke (onSelect, event, true);
+            return;
+        }
+
+        juce::NullCheckedInvocation::invoke (onDeselect);
         context.selectChannel (channelId);
-        editable = false;
         if (event.position.x + scroll >= getStepX (numSteps))
             return;
 
@@ -120,6 +143,11 @@ public:
 
     void mouseDrag (const juce::MouseEvent& event) override
     {
+        if (selecting)
+        {
+            juce::NullCheckedInvocation::invoke (onSelect, event, false);
+            return;
+        }
         if (editable)
         {
             setStep (getStepAt (event.position.x), painting);
@@ -150,14 +178,7 @@ private:
         return {};
     }
 
-    int getStepAt (float x) const
-    {
-        const float position = juce::jmax (0.0f, x + scroll);
-        const float groupWidth = getStepX (kStepsPerGroup);
-        const int group = static_cast<int> (position / groupWidth);
-        const int column = static_cast<int> ((position - static_cast<float> (group) * groupWidth) / kStepWidth);
-        return juce::jlimit (0, numSteps - 1, group * kStepsPerGroup + juce::jlimit (0, kStepsPerGroup - 1, column));
-    }
+    int getStepAt (float x) const { return findStepAt (x + scroll, numSteps); }
 
     void setStep (int step, bool on)
     {
@@ -273,6 +294,7 @@ private:
     int playingColumn = -1;
     bool painting = true;
     bool editable = true;
+    bool selecting = false;
     DeletionEffect deletions{*this};
 };
 
@@ -320,6 +342,9 @@ public:
 
     std::function<void (float)> onScroll;
     std::function<void()> onDeleted;
+    std::function<void (const juce::MouseEvent&, bool)> onReorder;
+    std::function<void (const juce::MouseEvent&, bool)>& getSelectCallback() { return steps.onSelect; }
+    std::function<void()>& getDeselectCallback() { return steps.onDeselect; }
 
     const juce::String& getId() const { return channelId; }
 
@@ -385,18 +410,32 @@ public:
             return;
         }
 
-        context.engine.previewNote (channelId, kStepKey, 0.8f, true);
+        context.playNote (channelId, kStepKey, 0.8f, true);
         previewing = true;
+        beginDragAutoRepeat (kDragRepeatMs);
     }
 
-    void mouseUp (const juce::MouseEvent&) override
+    void mouseDrag (const juce::MouseEvent& event) override
     {
-        if (!previewing)
+        if (!event.mods.isLeftButtonDown() || !event.mouseWasDraggedSinceMouseDown() ||
+            !getNameArea().contains (event.getMouseDownPosition()))
             return;
 
-        previewing = false;
-        context.engine.previewNote (channelId, kStepKey, 0.0f, false);
+        stopPreview();
+        reordering = true;
+        juce::NullCheckedInvocation::invoke (onReorder, event, false);
     }
+
+    void mouseUp (const juce::MouseEvent& event) override
+    {
+        stopPreview();
+        if (std::exchange (reordering, false))
+        {
+            juce::NullCheckedInvocation::invoke (onReorder, event, true);
+        }
+    }
+
+    juce::Rectangle<int> getNameArea() const { return {kNameX, 2, kInfoWidth - kNameX - 8, getHeight() - 4}; }
 
     void mouseWheelMove (const juce::MouseEvent& event, const juce::MouseWheelDetails& wheel) override
     {
@@ -421,7 +460,14 @@ public:
 private:
     Channel getChannel() const { return context.project.findChannel (channelId); }
 
-    juce::Rectangle<int> getNameArea() const { return {kNameX, 2, kInfoWidth - kNameX - 8, getHeight() - 4}; }
+    void stopPreview()
+    {
+        if (!previewing)
+            return;
+
+        previewing = false;
+        context.playNote (channelId, kStepKey, 0.0f, false);
+    }
 
     void addMenuItem (juce::PopupMenu& menu, const juce::String& text, std::function<void (ChannelRow&)> action, bool enabled = true)
     {
@@ -591,6 +637,12 @@ private:
         juce::PopupMenu menu;
         addMenuItem (menu, TRANS ("Open piano roll"),
                      [] (ChannelRow& row) { juce::NullCheckedInvocation::invoke (row.context.showPanel, PanelId::PianoRoll); });
+        addMenuItem (menu, TRANS ("Open instrument"),
+                     [] (ChannelRow& row)
+                     {
+                         row.context.selectChannel (row.channelId);
+                         juce::NullCheckedInvocation::invoke (row.context.showPanel, PanelId::Instrument);
+                     });
         addMenuItem (menu, TRANS ("Rename"), [] (ChannelRow& row) { row.rename(); });
         menu.addSubMenu (TRANS ("Colour"), createColourMenu());
         menu.addSeparator();
@@ -623,6 +675,7 @@ private:
     StepStrip steps;
     bool selected = false;
     bool previewing = false;
+    bool reordering = false;
 };
 
 class ChannelRack::LengthHandle final : public juce::Component, public juce::SettableTooltipClient
@@ -698,6 +751,7 @@ ChannelRack::ChannelRack (UiContext& c)
 
     viewport.setViewedComponent (&rowContainer, false);
     viewport.setScrollBarsShown (true, false);
+    viewport.setWantsKeyboardFocus (false);
     for (juce::Component* child :
          std::initializer_list<juce::Component*>{&viewport, &addButton, &swingKnob, &stepScrollBar, lengthHandle.get()})
     {
@@ -741,11 +795,218 @@ void ChannelRack::renameSelectedChannel()
     {
         if (row->getId() == id)
         {
-            viewport.setViewPosition (
-                0, juce::jlimit (juce::jmax (0, row->getBottom() - viewport.getViewHeight()), row->getY(), viewport.getViewPositionY()));
+            scrollIntoView (viewport, row->getBounds());
             row->rename();
             return;
         }
+    }
+}
+
+bool ChannelRack::arrowPressed (juce::Point<int> direction, const juce::ModifierKeys& mods)
+{
+    if (direction.y != 0)
+    {
+        stepChannel (direction.y, mods.isAltDown());
+        return true;
+    }
+    if (!mods.isAltDown())
+    {
+        followPausedUntil = juce::Time::getMillisecondCounter() + kFollowPauseMs;
+        setStepScroll (stepScroll + static_cast<float> (direction.x) * getStepX (kStepsPerGroup));
+        return true;
+    }
+
+    const Channel channel = context.getSelectedChannel();
+    const Pattern pattern = context.getSelectedPattern();
+    if (channel.isValid() && pattern.isValid())
+    {
+        rotateNotes (pattern, channel.getId(), direction.x * kStepTicks, context.beginEdit (TRANS ("Shift steps")));
+    }
+    return true;
+}
+
+void ChannelRack::paintLoop (juce::Graphics& g) const
+{
+    const juce::Range<juce::int64> loop = context.getLoop (PlayMode::Pattern);
+    if (loop.isEmpty())
+        return;
+
+    const int first = static_cast<int> (loop.getStart() / kStepTicks);
+    const int last = static_cast<int> ((loop.getEnd() + kStepTicks - 1) / kStepTicks);
+    const juce::Rectangle<float> cells = getCellBounds ({0, first, 1, juce::jmax (1, last - first)});
+    const juce::Graphics::ScopedSaveState savedState (g);
+    g.reduceClipRegion (viewport.getBounds().withTrimmedLeft (kInfoWidth - 2));
+    g.setColour (findColour (themeWarning));
+    g.fillRect (cells.withY (static_cast<float> (viewport.getY())).withHeight (2.0f));
+}
+
+void ChannelRack::selectCells (const juce::MouseEvent& event, bool started)
+{
+    const juce::Point<float> position = event.getEventRelativeTo (&viewport).position;
+    const float left = static_cast<float> (kInfoWidth);
+    const float visible = getVisibleStepWidth();
+    if (!started)
+    {
+        const float direction = position.x > left + visible ? 1.0f : (position.x < left && stepScroll > 0.0f ? -1.0f : 0.0f);
+        setStepScroll (stepScroll + direction * kPullScrollSpeed);
+        viewport.autoScroll (viewport.getWidth() / 2, juce::roundToInt (position.y), 4, kDragScrollSpeed);
+    }
+
+    const float x = juce::jlimit (0.0f, juce::jmax (0.0f, visible), position.x - left) + stepScroll;
+    const int y = juce::roundToInt (position.y) + viewport.getViewPositionY();
+    const juce::Point<int> cell (findStepAt (x, getNumSteps (context.getSelectedPattern())),
+                                 juce::jlimit (0, static_cast<int> (rows.size()) - 1, y / kRowHeight));
+    if (started)
+    {
+        selectionAnchor = cell;
+    }
+
+    const int row = juce::jmin (cell.y, selectionAnchor.y);
+    const int step = juce::jmin (cell.x, selectionAnchor.x);
+    setSelection (Cells{row, step, std::abs (cell.y - selectionAnchor.y) + 1, std::abs (cell.x - selectionAnchor.x) + 1});
+}
+
+void ChannelRack::setSelection (std::optional<Cells> cells)
+{
+    selection = cells;
+    repaint();
+}
+
+void ChannelRack::showCells (const Cells& cells)
+{
+    const float start = getStepX (cells.step);
+    const float end = getStepX (cells.step + cells.numSteps) + kHandleSpace;
+    followPausedUntil = juce::Time::getMillisecondCounter() + kFollowPauseMs;
+    setStepScroll (juce::jmin (start, juce::jmax (stepScroll, end - getVisibleStepWidth())));
+}
+
+juce::StringArray ChannelRack::getChannelIds (int firstRow, int numRows) const
+{
+    juce::StringArray ids;
+    for (int row = firstRow; row < juce::jmin (firstRow + numRows, static_cast<int> (rows.size())); ++row)
+    {
+        ids.add (rows[static_cast<size_t> (row)]->getId());
+    }
+
+    return ids;
+}
+
+juce::Rectangle<float> ChannelRack::getCellBounds (const Cells& cells) const
+{
+    const float x = static_cast<float> (kInfoWidth) + getStepX (cells.step) - stepScroll;
+    const float right = static_cast<float> (kInfoWidth) + getStepX (cells.step + cells.numSteps - 1) + kStepWidth - stepScroll;
+    const int y = viewport.getY() - viewport.getViewPositionY() + cells.row * kRowHeight;
+    return {x, static_cast<float> (y), right - x, static_cast<float> (cells.numRows * kRowHeight)};
+}
+
+juce::ValueTree ChannelRack::copyCells (const Cells& cells) const
+{
+    return copyBlock (context.getSelectedPattern(), getChannelIds (cells.row, cells.numRows), cells.step * kStepTicks,
+                      cells.numSteps * kStepTicks);
+}
+
+void ChannelRack::clearCells (const Cells& cells, const juce::String& editName)
+{
+    const juce::Rectangle<float> bounds = getCellBounds (cells);
+    deletions->add ([bounds] { return bounds; });
+    clearBlock (context.getSelectedPattern(), getChannelIds (cells.row, cells.numRows), cells.step * kStepTicks,
+                cells.numSteps * kStepTicks, context.beginEdit (editName));
+}
+
+void ChannelRack::pasteAt (int row, int step, const juce::ValueTree& block, const juce::String& editName)
+{
+    Pattern pattern = context.getSelectedPattern();
+    const juce::int64 start = step * kStepTicks;
+    const juce::int64 end = start + getBlockLength (block);
+    const juce::int64 bar = context.getBarTicks();
+    const juce::StringArray ids = getChannelIds (row, block.getNumChildren());
+    juce::UndoManager* undo = context.beginEdit (editName);
+    if (end > pattern.getLengthTicks())
+    {
+        pattern.setLengthTicks (pattern.getLengthTicks() % bar == 0 ? (end + bar - 1) / bar * bar : end, undo);
+    }
+    pasteBlock (pattern, ids, start, block, undo);
+
+    lastBlock = Cells{row, step, ids.size(), static_cast<int> (getBlockLength (block) / kStepTicks)};
+    setSelection (lastBlock);
+    showCells (*lastBlock);
+}
+
+bool ChannelRack::runCommand (EditCommand command)
+{
+    if (!context.getSelectedPattern().isValid() || rows.empty())
+        return false;
+
+    const Cells everything{0, 0, static_cast<int> (rows.size()), getNumSteps (context.getSelectedPattern())};
+    const Cells source = selection.value_or (everything);
+    switch (command)
+    {
+    case EditCommand::SelectAll:
+        setSelection (everything);
+        return true;
+    case EditCommand::Delete:
+    case EditCommand::Cut:
+        if (!selection.has_value())
+            return false;
+        if (command == EditCommand::Cut)
+        {
+            context.stepBlock = copyCells (source);
+            lastBlock.reset();
+        }
+        clearCells (source, command == EditCommand::Cut ? TRANS ("Cut") : TRANS ("Delete"));
+        return true;
+    case EditCommand::Copy:
+        context.stepBlock = copyCells (source);
+        lastBlock = source;
+        return true;
+    case EditCommand::Duplicate:
+        pasteAt (source.row, source.step + source.numSteps, copyCells (source), TRANS ("Duplicate"));
+        return true;
+    case EditCommand::Paste:
+        break;
+    }
+    if (!context.stepBlock.isValid())
+        return false;
+
+    const bool chosen = selection.has_value() && selection != lastBlock;
+    if (!chosen && lastBlock.has_value())
+    {
+        pasteAt (lastBlock->row, lastBlock->step + lastBlock->numSteps, context.stepBlock, TRANS ("Paste"));
+        return true;
+    }
+
+    const int lastRow = static_cast<int> (rows.size()) - context.stepBlock.getNumChildren();
+    const int row = chosen ? selection->row : juce::jlimit (0, juce::jmax (0, lastRow), getSelectedRow());
+    pasteAt (row, chosen ? selection->step : 0, context.stepBlock, TRANS ("Paste"));
+    return true;
+}
+
+int ChannelRack::getSelectedRow() const
+{
+    const juce::String id = context.getSelectedChannel().getId();
+    return juce::jmax (0, getChannelIds (0, static_cast<int> (rows.size())).indexOf (id));
+}
+
+void ChannelRack::stepChannel (int offset, bool move)
+{
+    const std::vector<Channel> channels = context.project.getChannels();
+    const Channel selected = context.getSelectedChannel();
+    for (int i = 0; i < static_cast<int> (channels.size()); ++i)
+    {
+        const int target = i + offset;
+        if (channels[static_cast<size_t> (i)] != selected || !juce::isPositiveAndBelow (target, static_cast<int> (channels.size())))
+            continue;
+        if (move)
+        {
+            context.selectChannel (selected.getId());
+            moveChannel (selected, offset, context.beginEdit (TRANS ("Move channel")));
+        }
+        else
+        {
+            context.selectChannel (channels[static_cast<size_t> (target)].getId());
+        }
+        scrollIntoView (viewport, {0, target * kRowHeight, 1, kRowHeight});
+        return;
     }
 }
 
@@ -755,11 +1016,26 @@ void ChannelRack::paintOverChildren (juce::Graphics& g)
         const juce::Graphics::ScopedSaveState savedState (g);
         g.reduceClipRegion (viewport.getBounds());
         deletions->paint (g);
+        paintLoop (g);
+        if (selection.has_value())
+        {
+            const juce::Rectangle<float> area = getCellBounds (*selection).expanded (1.0f, -1.0f);
+            g.reduceClipRegion (viewport.getBounds().withTrimmedLeft (kInfoWidth - 2));
+            g.setColour (findColour (themeAccent).withAlpha (0.06f));
+            g.fillRoundedRectangle (area, 3.0f);
+            g.setColour (findColour (themeAccent));
+            g.drawRoundedRectangle (area, 3.0f, 1.5f);
+        }
     }
     if (pull.has_value())
     {
         const juce::Point<float> position (pull->x, static_cast<float> (lengthHandle->getY()));
         drawCursorTip (g, getLocalBounds(), position, getLengthText(), *this);
+    }
+    if (reorder.has_value())
+    {
+        g.setOpacity (0.8f);
+        g.drawImageAt (reorder->image, kNameX, reorder->y);
     }
     if (!drop.has_value())
         return;
@@ -778,11 +1054,7 @@ void ChannelRack::paintOverChildren (juce::Graphics& g)
 
     const float y = static_cast<float> (juce::jlimit (viewport.getY() + 2, viewport.getBottom() - 2, rowY));
     const float right = static_cast<float> (viewport.getMaximumVisibleWidth()) - 4.0f;
-    g.setColour (accent.withAlpha (0.25f));
-    g.fillRoundedRectangle (4.0f, y - 3.0f, right - 4.0f, 6.0f, 3.0f);
-    g.setColour (accent);
-    g.fillRoundedRectangle (4.0f, y - 1.0f, right - 4.0f, 2.0f, 1.0f);
-    g.fillEllipse (2.0f, y - 4.0f, 8.0f, 8.0f);
+    drawInsertionLine (g, {4.0f, y - 1.0f, right - 4.0f, 2.0f}, accent);
 }
 
 bool ChannelRack::isInterestedInDragSource (const SourceDetails& details)
@@ -793,7 +1065,9 @@ bool ChannelRack::isInterestedInDragSource (const SourceDetails& details)
 
 void ChannelRack::itemDragMove (const SourceDetails& details)
 {
-    drop = findDrop (details.localPosition);
+    drop = findDrop (details);
+    const juce::Point<int> position = viewport.getLocalPoint (this, details.localPosition);
+    viewport.autoScroll (position.x, position.y, kRowHeight, 8);
     repaint();
 }
 
@@ -805,7 +1079,7 @@ void ChannelRack::itemDragExit (const SourceDetails&)
 
 void ChannelRack::itemDropped (const SourceDetails& details)
 {
-    const Drop target = findDrop (details.localPosition);
+    const Drop target = findDrop (details);
     const std::optional<Asset> asset = Asset::fromDescription (details.description);
     itemDragExit (details);
     if (!asset.has_value())
@@ -823,15 +1097,45 @@ void ChannelRack::itemDropped (const SourceDetails& details)
     moveChannel (channel, target.index - last, undo);
 }
 
-ChannelRack::Drop ChannelRack::findDrop (juce::Point<int> position) const
+void ChannelRack::reorderChannel (ChannelRow& row, const juce::MouseEvent& event, bool finished)
+{
+    const int index = row.getY() / kRowHeight;
+    if (!reorder.has_value())
+    {
+        reorder = Reorder{row.createComponentSnapshot (row.getNameArea()), 0};
+    }
+
+    const int mouseY = event.getEventRelativeTo (&viewport).y;
+    const int scroll = mouseY < 0 ? -kDragScrollSpeed : (mouseY > viewport.getHeight() ? kDragScrollSpeed : 0);
+    viewport.setViewPosition (0, viewport.getViewPositionY() + scroll);
+    const int y = juce::jlimit (0, viewport.getHeight(), mouseY);
+    reorder->y = viewport.getY() + y - kRowHeight / 2;
+    drop = Drop{getInsertionIndex (y + viewport.getViewPositionY()), false};
+    repaint();
+    if (!finished)
+        return;
+
+    const int offset = getMoveOffset (index, drop->index);
+    reorder.reset();
+    drop.reset();
+    moveChannel (context.project.findChannel (row.getId()), offset, context.beginEdit (TRANS ("Move channel")));
+}
+
+int ChannelRack::getInsertionIndex (int y) const
+{
+    const int index = juce::roundToInt (static_cast<float> (y) / static_cast<float> (kRowHeight));
+    return juce::jlimit (0, static_cast<int> (rows.size()), index);
+}
+
+ChannelRack::Drop ChannelRack::findDrop (const SourceDetails& details) const
 {
     const int numRows = static_cast<int> (rows.size());
-    const int y = rowContainer.getLocalPoint (this, position).y;
+    const int y = rowContainer.getLocalPoint (this, details.localPosition).y;
     const int row = y / kRowHeight;
     if (juce::ModifierKeys::getCurrentModifiersRealtime().isCommandDown() && y >= 0 && row < numRows)
         return {row, true};
 
-    return {juce::jlimit (0, numRows, juce::roundToInt (static_cast<float> (y) / static_cast<float> (kRowHeight))), false};
+    return {getInsertionIndex (y), false};
 }
 
 void ChannelRack::resized()
@@ -863,6 +1167,8 @@ void ChannelRack::modelChanged()
                     [] (const std::unique_ptr<ChannelRow>& row, const Channel& channel) { return row->getId() == channel.getId(); });
     if (!unchanged)
     {
+        selection.reset();
+        lastBlock.reset();
         rebuildRows (channels);
     }
 
@@ -871,9 +1177,16 @@ void ChannelRack::modelChanged()
     if (std::exchange (shownPattern, patternId) != patternId)
     {
         stepScroll = 0.0f;
+        selection.reset();
+        lastBlock.reset();
     }
 
     const int numSteps = getNumSteps (context.getSelectedPattern());
+    if (selection.has_value() && selection->step + selection->numSteps > numSteps)
+    {
+        selection.reset();
+        lastBlock.reset();
+    }
     for (const std::unique_ptr<ChannelRow>& row : rows)
     {
         row->refresh (numSteps);
@@ -900,6 +1213,9 @@ void ChannelRack::rebuildRows (const std::vector<Channel>& channels)
             const juce::Rectangle<float> bounds = getLocalArea (&row, row.getLocalBounds()).toFloat();
             deletions->add ([bounds] { return bounds; });
         };
+        row.getSelectCallback() = [this] (const juce::MouseEvent& event, bool started) { selectCells (event, started); };
+        row.getDeselectCallback() = [this] { setSelection (std::nullopt); };
+        row.onReorder = [this, &row] (const juce::MouseEvent& event, bool finished) { reorderChannel (row, event, finished); };
         rowContainer.addAndMakeVisible (row);
     }
     resized();
@@ -939,7 +1255,7 @@ void ChannelRack::pullLength()
 
     const float position = juce::jmax (0.0f, pull->x - static_cast<float> (kInfoWidth) + stepScroll);
     const float steps = position / getStepX (kStepsPerGroup) * static_cast<float> (kStepsPerGroup);
-    const juce::int64 snap = pull->free ? kStepTicks : context.getBarTicks();
+    const juce::int64 snap = pull->free ? kStepTicks : context.getBeatTicks();
     const juce::int64 units = juce::roundToInt (steps * static_cast<float> (kStepTicks) / static_cast<float> (snap));
     const juce::int64 length = juce::jmax (static_cast<juce::int64> (1), units) * snap;
     if (length != pattern.getLengthTicks())

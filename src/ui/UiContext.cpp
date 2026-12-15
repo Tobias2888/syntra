@@ -6,13 +6,33 @@ namespace
 {
     const juce::Identifier kSelectedChannel ("selectedChannel");
     const juce::Identifier kSelectedInsert ("selectedInsert");
+    const juce::Identifier kLoops ("LOOPS");
+    const juce::Identifier kLoop ("LOOP");
+    const juce::Identifier kLoopTarget ("target");
+    const juce::Identifier kLoopStart ("start");
+    const juce::Identifier kLoopEnd ("end");
+    constexpr juce::uint32 kLoopSettleMs = 500;
     constexpr int kMeterRate = 30;
     constexpr float kMeterDecay = 0.86f;
 } // namespace
 
-UiContext::UiContext (Project& p, EngineFacade& e) : project (p), engine (e) { startTimerHz (kMeterRate); }
+UiContext::UiContext (Project& p, EngineFacade& e) : project (p), engine (e)
+{
+    const juce::String previousSelection = project.getUiState()[kSelectedChannel].toString();
+    if (!project.getState().hasProperty (ids::selectedChannel) && project.findChannel (previousSelection).isValid())
+    {
+        project.setSelectedChannel (previousSelection);
+    }
 
-UiContext::~UiContext() { stopTimer(); }
+    engine.getDeviceManager().addMidiInputDeviceCallback ({}, this);
+    startTimerHz (kMeterRate);
+}
+
+UiContext::~UiContext()
+{
+    engine.getDeviceManager().removeMidiInputDeviceCallback ({}, this);
+    stopTimer();
+}
 
 juce::UndoManager* UiContext::beginEdit (const juce::String& name)
 {
@@ -24,15 +44,7 @@ juce::UndoManager* UiContext::continueEdit() { return &project.getUndoManager();
 
 Pattern UiContext::getSelectedPattern() const { return project.getCurrentPattern(); }
 
-Channel UiContext::getSelectedChannel() const
-{
-    const Channel selected = project.findChannel (project.getUiState()[kSelectedChannel].toString());
-    if (selected.isValid())
-        return selected;
-
-    const std::vector<Channel> channels = project.getChannels();
-    return channels.empty() ? Channel() : channels.front();
-}
+Channel UiContext::getSelectedChannel() const { return project.getSelectedChannel(); }
 
 int UiContext::getSelectedInsert() const
 {
@@ -42,9 +54,209 @@ int UiContext::getSelectedInsert() const
 
 void UiContext::selectPattern (const juce::String& id) { project.setCurrentPattern (id, nullptr); }
 
-void UiContext::selectChannel (const juce::String& id) { project.getUiState().setProperty (kSelectedChannel, id, nullptr); }
+void UiContext::selectChannel (const juce::String& id) { project.setSelectedChannel (id); }
 
 void UiContext::selectInsert (int index) { project.getUiState().setProperty (kSelectedInsert, index, nullptr); }
+
+void UiContext::togglePlay()
+{
+    if (engine.getTransportState().playing)
+    {
+        stop();
+        return;
+    }
+
+    applySelectedMode();
+    sendLoop();
+    engine.play();
+}
+
+void UiContext::stop()
+{
+    engine.stop();
+    applySelectedMode();
+}
+
+void UiContext::setPlayMode (PlayMode mode)
+{
+    selectedMode.reset();
+    changePlayMode (mode);
+}
+
+void UiContext::changePlayMode (PlayMode mode)
+{
+    if (getPlayMode() == mode)
+        return;
+
+    requestedMode = mode;
+    engine.setPlayMode (mode);
+    sendLoop();
+}
+
+PlayMode UiContext::getPlayMode() const { return requestedMode.value_or (engine.getTransportState().mode); }
+
+juce::String UiContext::getLoopTarget (PlayMode mode) const
+{
+    return mode == PlayMode::Song ? juce::String ("song") : getSelectedPattern().getId();
+}
+
+juce::Range<juce::int64> UiContext::getLoop (PlayMode mode) const
+{
+    const juce::ValueTree loops = project.getUiState().getChildWithName (kLoops);
+    const juce::ValueTree loop = loops.getChildWithProperty (kLoopTarget, getLoopTarget (mode));
+    const juce::int64 start = loop[kLoopStart];
+    const juce::int64 end = loop[kLoopEnd];
+    const juce::int64 limit = mode == PlayMode::Pattern ? getSelectedPattern().getLengthTicks() : end;
+    if (!loop.isValid() || start < 0 || juce::jmin (end, limit) <= start)
+        return {};
+
+    return {start, juce::jmin (end, limit)};
+}
+
+void UiContext::setLoop (PlayMode mode, juce::Range<juce::int64> loop)
+{
+    const juce::String target = getLoopTarget (mode);
+    if (target.isEmpty())
+        return;
+
+    juce::ValueTree loops = project.getUiState().getOrCreateChildWithName (kLoops, nullptr);
+    juce::ValueTree entry = loops.getChildWithProperty (kLoopTarget, target);
+    if (loop.isEmpty())
+    {
+        loops.removeChild (entry, nullptr);
+    }
+    else if (entry.isValid())
+    {
+        entry.setProperty (kLoopStart, loop.getStart(), nullptr);
+        entry.setProperty (kLoopEnd, loop.getEnd(), nullptr);
+    }
+    else
+    {
+        loops.appendChild ({kLoop, {{kLoopTarget, target}, {kLoopStart, loop.getStart()}, {kLoopEnd, loop.getEnd()}}}, nullptr);
+    }
+    sendLoop();
+}
+
+void UiContext::moveToLoopStart (PlayMode mode)
+{
+    const juce::Range<juce::int64> loop = getLoop (mode);
+    if (!loop.isEmpty() && getPlayMode() == mode && !engine.getTransportState().playing)
+    {
+        engine.setPositionTicks (loop.getStart());
+    }
+}
+
+void UiContext::sendLoop()
+{
+    const juce::Range<juce::int64> loop = getLoop (getPlayMode());
+    if (loop == sentLoop)
+        return;
+
+    sentLoop = loop;
+    loopSentAt = juce::Time::getMillisecondCounter();
+    engine.setLoop (loop.getStart(), loop.getEnd());
+}
+
+void UiContext::adoptEngineLoop()
+{
+    const TransportState transport = engine.getTransportState();
+    const bool hasLoop = transport.loopEnd > transport.loopStart;
+    const juce::Range<juce::int64> loop =
+        hasLoop ? juce::Range<juce::int64> (transport.loopStart, transport.loopEnd) : juce::Range<juce::int64>();
+    const bool changed = std::exchange (seenLoop, loop) != loop;
+    if (!changed || loop == sentLoop || juce::Time::getMillisecondCounter() - loopSentAt < kLoopSettleMs)
+        return;
+
+    sentLoop = loop;
+    setLoop (getPlayMode(), loop);
+}
+
+void UiContext::panelSelected (PanelId id)
+{
+    const bool isPatternPanel = id == PanelId::ChannelRack || id == PanelId::PianoRoll;
+    if (!playsSelectedPanel || (!isPatternPanel && id != PanelId::Playlist))
+        return;
+
+    selectedMode = isPatternPanel ? PlayMode::Pattern : PlayMode::Song;
+    if (!engine.getTransportState().playing)
+    {
+        applySelectedMode();
+    }
+}
+
+void UiContext::applySelectedMode()
+{
+    if (playsSelectedPanel && selectedMode.has_value())
+    {
+        changePlayMode (*selectedMode);
+    }
+    selectedMode.reset();
+}
+
+void UiContext::playNote (const juce::String& channelId, int key, float velocity, bool isDown)
+{
+    engine.previewNote (channelId, key, velocity, isDown);
+    markNote (channelId, key, isDown);
+}
+
+void UiContext::handleIncomingMidiMessage (juce::MidiInput*, const juce::MidiMessage& message)
+{
+    if (!message.isNoteOnOrOff() && !message.isAllNotesOff() && !message.isAllSoundOff())
+        return;
+
+    const juce::ScopedLock lock (keyboardLock);
+    keyboardMessages.push_back (message);
+}
+
+void UiContext::showKeyboardNotes()
+{
+    std::vector<juce::MidiMessage> messages;
+    {
+        const juce::ScopedLock lock (keyboardLock);
+        messages.swap (keyboardMessages);
+    }
+
+    for (const juce::MidiMessage& message : messages)
+    {
+        if (!message.isNoteOnOrOff())
+        {
+            for (const std::pair<const int, juce::String>& note : std::exchange (keyboardNotes, {}))
+            {
+                markNote (note.second, note.first, false);
+            }
+            continue;
+        }
+
+        const int key = message.getNoteNumber();
+        const std::map<int, juce::String>::iterator held = keyboardNotes.find (key);
+        if (held != keyboardNotes.end())
+        {
+            markNote (held->second, key, false);
+            keyboardNotes.erase (held);
+        }
+        if (message.isNoteOn())
+        {
+            const juce::String channelId = getSelectedChannel().getId();
+            keyboardNotes[key] = channelId;
+            markNote (channelId, key, true);
+        }
+    }
+}
+
+void UiContext::markNote (const juce::String& channelId, int key, bool isDown)
+{
+    if (isDown)
+    {
+        notesDown.insert ({channelId, key});
+    }
+    else
+    {
+        notesDown.erase ({channelId, key});
+    }
+    noteListeners.call ([&] (NoteListener& listener) { listener.noteChanged (channelId, key, isDown); });
+}
+
+bool UiContext::isNoteDown (const juce::String& channelId, int key) const { return notesDown.count ({channelId, key}) > 0; }
 
 void UiContext::toggleChannelSolo (const juce::String& channelId)
 {
@@ -132,6 +344,14 @@ MeterReading UiContext::getMeter (int insert) const
 
 void UiContext::timerCallback()
 {
+    if (requestedMode == engine.getTransportState().mode)
+    {
+        requestedMode.reset();
+    }
+    showKeyboardNotes();
+    adoptEngineLoop();
+    sendLoop();
+
     for (const MixerInsert& insert : project.getInserts())
     {
         const int index = insert.getIndex();
@@ -154,6 +374,10 @@ ModelView::~ModelView()
     cancelPendingUpdate();
     state.removeListener (this);
 }
+
+bool ModelView::runCommand (EditCommand) { return false; }
+
+bool ModelView::arrowPressed (juce::Point<int>, const juce::ModifierKeys&) { return false; }
 
 void ModelView::handleAsyncUpdate() { modelChanged(); }
 

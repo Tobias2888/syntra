@@ -15,6 +15,7 @@ enum class Icon
     Playlist,
     Mixer,
     Browser,
+    Instrument,
     Plus,
     Close,
     Previous,

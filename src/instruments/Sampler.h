@@ -30,6 +30,7 @@ protected:
 
 private:
     static constexpr int kNumVoices = 16;
+    static constexpr int kNumChannels = 17;
 
     struct Sample
     {
@@ -50,6 +51,10 @@ private:
     {
         Stage stage = Stage::Off;
         int key = 0;
+        int channel = 1;
+        bool held = false;
+        double bend = 1.0;
+        float pan = 0.0f;
         double position = 0.0;
         double increment = 1.0;
         float velocity = 0.0f;
@@ -76,7 +81,8 @@ private:
     float getParameter (size_t index) const noexcept;
     Settings readSettings (const Sample& sample) const noexcept;
     void handleMidi (const juce::MidiMessage& message, const Sample& sample, const Settings& settings) noexcept;
-    void startVoice (int key, float velocity, const Sample& sample, const Settings& settings) noexcept;
+    void handleExpression (const juce::MidiMessage& message) noexcept;
+    void startVoice (int key, int channel, float velocity, const Sample& sample, const Settings& settings) noexcept;
     void releaseVoice (Voice& voice, float samples) const noexcept;
     void renderVoice (Voice& voice, const Sample& sample, const Settings& settings, juce::AudioBuffer<float>& buffer, int start,
                       int numSamples) noexcept;
@@ -88,6 +94,8 @@ private:
     std::atomic<const Sample*> inUse{nullptr};
     std::array<std::atomic<float>*, 11> parameters{};
     std::array<Voice, kNumVoices> voices{};
+    std::array<double, kNumChannels> channelBend{};
+    std::array<float, kNumChannels> channelPan{};
     double sampleRate = 48000.0;
     juce::uint32 voiceCounter = 0;
 };

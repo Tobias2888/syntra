@@ -7,7 +7,7 @@
 
 namespace syntra
 {
-class PanelWindow final : public juce::Component, public juce::SettableTooltipClient
+class PanelWindow final : public juce::Component, public juce::DragAndDropContainer, public juce::SettableTooltipClient
 {
 public:
     struct Tab
@@ -24,12 +24,18 @@ public:
     std::function<void (PanelId)> onToggleFloating;
     std::function<void (PanelId)> onToggleFullscreen;
     std::function<void (juce::Component&)> onMenu;
+    std::function<bool (const juce::KeyPress&)> onKeyPressed;
+    std::function<bool (bool)> onKeyStateChanged;
+    std::function<void()> onDragStarted;
     std::function<void (PanelId)> onSelectTab;
     std::function<void (PanelId, juce::Point<int>, bool)> onDockDrag;
 
     void setFloating (bool shouldFloat);
     void setFullscreen (bool shouldFill);
+    void setSelected (bool shouldBeSelected);
     void setTabs (std::vector<Tab> newTabs);
+    void openAsWindow (juce::Component& owner, bool onTop, bool fillsScreen);
+    void returnTo (juce::Component& parent);
 
     void paint (juce::Graphics& g) override;
     void paintOverChildren (juce::Graphics& g) override;
@@ -38,11 +44,16 @@ public:
     void mouseDrag (const juce::MouseEvent& event) override;
     void mouseUp (const juce::MouseEvent& event) override;
     void mouseDoubleClick (const juce::MouseEvent& event) override;
+    void moved() override;
+    bool keyPressed (const juce::KeyPress& key) override;
+    bool keyStateChanged (bool isKeyDown) override;
+    void userTriedToCloseWindow() override;
 
 private:
     bool isTitleBarEvent (const juce::MouseEvent& event) const;
     juce::Rectangle<int> getTabArea (size_t index) const;
     PanelId getTabAt (juce::Point<int> position) const;
+    void dragOperationStarted (const juce::DragAndDropTarget::SourceDetails& details) override;
 
     PanelId id;
     juce::Path icon;
@@ -53,13 +64,16 @@ private:
     juce::ComponentBoundsConstrainer constrainer;
     juce::ResizableBorderComponent border;
     std::vector<Tab> tabs;
+    std::unique_ptr<juce::TooltipWindow> tooltips;
+    bool fillingScreen = false;
     PanelId pressedTab;
     bool floating = false;
     bool fullscreen = false;
+    bool selected = false;
     bool draggingTitle = false;
 };
 
-class Workspace final : public juce::Component
+class Workspace final : public juce::Component, private juce::ComponentListener
 {
 public:
     explicit Workspace (UiContext& context);
@@ -69,23 +83,28 @@ public:
     void restoreLayout();
     void resetLayout();
     void showPanel (PanelId id);
+    void selectPanel (PanelId id);
     void togglePanel (PanelId id);
     void toggleFloating (PanelId id);
     void toggleFullscreen (PanelId id);
     void toggleAlwaysOnTop (PanelId id);
     bool exitFullscreen();
+    void setDialogOpen (bool isOpen);
     void dockPanel (PanelId id, PanelId target, DockZone zone);
     bool isPanelOpen (PanelId id) const;
     bool isPanelFloating (PanelId id) const;
-    bool isPanelFullscreen (PanelId id) const { return fullscreenPanel == id; }
+    bool isPanelFullscreen (PanelId id) const;
     bool isPanelAlwaysOnTop (PanelId id) const;
     juce::Component* getContent (PanelId id) const;
     PanelId getActivePanel() const { return activePanel; }
 
     std::function<void()> onLayoutChanged;
+    std::function<bool (const juce::KeyPress&)> onKeyPressed;
+    std::function<bool (bool)> onKeyStateChanged;
 
     void paint (juce::Graphics& g) override;
     void resized() override;
+    void parentHierarchyChanged() override;
 
 private:
     class SplitterBar;
@@ -97,10 +116,12 @@ private:
         juce::String title;
         std::unique_ptr<juce::Component> content;
         std::unique_ptr<PanelWindow> window;
-        juce::Rectangle<float> floatingBounds;
+        juce::Rectangle<int> floatingBounds;
+        juce::Rectangle<int> windowBounds;
         bool open = true;
         bool floating = false;
         bool alwaysOnTop = false;
+        bool maximised = false;
     };
 
     struct DropTarget
@@ -118,13 +139,20 @@ private:
     void showMenu (PanelId id, juce::Component& button);
     void dragPanel (PanelId id, juce::Point<int> position, bool released);
     std::optional<DropTarget> findDropTarget (PanelId dragged, juce::Point<int> position) const;
-    void storeFloatingBounds (Panel& panel);
+    void placeFloating (Panel& panel);
+    void floatingMoved (Panel& panel);
+    void componentMovedOrResized (juce::Component& component, bool wasMoved, bool wasResized) override;
+    void raiseFloating();
     void store();
 
     UiContext& context;
     DockLayout layout;
     PanelId activePanel = PanelId::ChannelRack;
     std::optional<PanelId> fullscreenPanel;
+    bool placing = false;
+    bool mainWindowMoving = false;
+    bool dialogOpen = false;
+    juce::Component::SafePointer<juce::Component> mainWindow;
     DockLayout::Arrangement arrangement;
     std::vector<std::unique_ptr<Panel>> panels;
     std::vector<std::unique_ptr<SplitterBar>> splitterBars;

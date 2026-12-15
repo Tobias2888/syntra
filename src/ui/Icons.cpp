@@ -123,6 +123,10 @@ juce::Path createIcon (Icon icon)
         return createMixer();
     case Icon::Browser:
         return createBrowser();
+    case Icon::Instrument:
+        path.addCentredArc (12.0f, 12.5f, 8.0f, 8.0f, 0.0f, -2.4f, 2.4f, true);
+        addLine (path, 12.0f, 12.5f, 15.5f, 7.5f);
+        return stroked (path);
     case Icon::Plus:
         addLine (path, 12.0f, 5.5f, 12.0f, 18.5f);
         addLine (path, 5.5f, 12.0f, 18.5f, 12.0f);

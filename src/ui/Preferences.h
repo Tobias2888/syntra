@@ -1,0 +1,33 @@
+#pragma once
+
+#include "ui/Localisation.h"
+#include "ui/TimeGrid.h"
+
+#include <juce_data_structures/juce_data_structures.h>
+
+namespace syntra
+{
+enum class LanguageChoice
+{
+    System,
+    English,
+    German
+};
+
+struct Preferences
+{
+    LanguageChoice language = LanguageChoice::System;
+    FollowMode followMode = FollowMode::Centre;
+    bool playsSelectedPanel = true;
+    int scalePercent = 100;
+
+    static Preferences load (const juce::PropertiesFile& file);
+    void store (juce::PropertiesFile& file) const;
+    Language getLanguage() const;
+};
+
+constexpr int kMinimumWindowWidth = 1180;
+constexpr int kMinimumWindowHeight = 700;
+
+bool doesScaleFitScreen (int scalePercent);
+} // namespace syntra

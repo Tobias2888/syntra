@@ -51,7 +51,6 @@ public:
               double pixelsPerStep);
 
     void paint (juce::Graphics& g) override;
-    void mouseDrag (const juce::MouseEvent& event) override;
 };
 
 class LedButton final : public juce::Button
@@ -120,5 +119,7 @@ juce::String formatExactPosition (juce::int64 tick, juce::int64 barTicks, juce::
 juce::String formatLength (juce::int64 ticks, juce::int64 beatTicks);
 void drawCursorTip (juce::Graphics& g, juce::Rectangle<int> area, juce::Point<float> cursor, const juce::String& text,
                     const juce::Component& colours);
+void scrollIntoView (juce::Viewport& viewport, juce::Rectangle<int> area);
+void drawInsertionLine (juce::Graphics& g, juce::Rectangle<float> line, juce::Colour colour);
 void drawEmptyHint (juce::Graphics& g, juce::Rectangle<int> area, const juce::String& text, juce::Colour colour);
 } // namespace syntra

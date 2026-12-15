@@ -12,6 +12,9 @@ public:
     explicit PianoRoll (UiContext& context);
     ~PianoRoll() override;
 
+    bool arrowPressed (juce::Point<int> direction, const juce::ModifierKeys& mods) override;
+    bool runCommand (EditCommand command) override;
+
     void paint (juce::Graphics& g) override;
     void resized() override;
 

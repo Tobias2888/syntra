@@ -1,5 +1,7 @@
 #include "ui/Assets.h"
 
+#include "ui/ProcessorEdit.h"
+
 #include "engine/BuiltinProcessor.h"
 #include "instruments/Sampler.h"
 #include "ui/ChannelActions.h"
@@ -168,6 +170,10 @@ Channel addAssetChannel (UiContext& context, const Asset& asset, juce::UndoManag
     Channel channel = context.project.addChannel (asset.name, getProcessorType (asset), undo);
     channel.setProcessorState (getProcessorState (asset), undo);
     context.selectChannel (channel.getId());
+    if (asset.kind == Asset::Kind::Instrument)
+    {
+        juce::NullCheckedInvocation::invoke (context.showPanel, PanelId::Instrument);
+    }
     return channel;
 }
 
@@ -176,15 +182,19 @@ void replaceChannelAsset (UiContext& context, Channel channel, const Asset& asse
     const bool sameType = channel.getProcessorType() == getProcessorType (asset);
     const juce::String state = getProcessorState (asset);
     channel.setName (asset.name, undo);
+    context.selectChannel (channel.getId());
+    juce::AudioProcessor* processor = sameType ? context.engine.getChannelProcessor (channel.getId()) : nullptr;
+    if (processor != nullptr)
+    {
+        if (state.isNotEmpty())
+        {
+            changeProcessorState (context, channel.getId(), encodeProcessorState (*processor), state, undo);
+        }
+        return;
+    }
+
     channel.setProcessorState (state, undo);
     channel.setProcessorType (getProcessorType (asset), undo);
-    context.selectChannel (channel.getId());
-
-    juce::AudioProcessor* processor = sameType ? context.engine.getChannelProcessor (channel.getId()) : nullptr;
-    if (processor != nullptr && state.isNotEmpty())
-    {
-        restoreProcessorState (*processor, state);
-    }
 }
 
 Clip addAssetClip (UiContext& context, const Asset& asset, int track, juce::int64 start, juce::UndoManager* undo)
