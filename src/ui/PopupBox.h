@@ -18,7 +18,21 @@ public:
         box.reset();
         content = std::move (newContent);
         box = std::make_unique<juce::CallOutBox> (*content, parent->getLocalArea (&owner, area), parent);
-        box->enterModalState (true);
+        box->setDismissalMouseClicksAreAlwaysConsumed (true);
+        juce::Component::SafePointer<juce::CallOutBox> shown (box.get());
+        box->enterModalState (true, juce::ModalCallbackFunction::create (
+                                        [this, shown] (int)
+                                        {
+                                            if (shown == nullptr)
+                                                return;
+
+                                            box.reset();
+                                            content.reset();
+                                        }));
+        if (content->getWantsKeyboardFocus())
+        {
+            content->grabKeyboardFocus();
+        }
     }
 
     void dismiss()

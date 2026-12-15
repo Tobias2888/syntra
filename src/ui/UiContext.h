@@ -108,6 +108,7 @@ public:
     ScrollOptions scrolling;
     bool matchesTempo = true;
     StretchOptions stretching;
+    int velocityHeight = 72;
     std::function<void()> optionsChanged;
     std::map<juce::String, SoundInfo> sounds;
     Recording recording;

@@ -28,6 +28,7 @@ struct Preferences
     bool spacePauses = false;
     bool matchesTempo = true;
     StretchOptions stretching;
+    int velocityHeight = 72;
     juce::File projectFolder = getDefaultProjectFolder();
     RecordingOptions recording;
 

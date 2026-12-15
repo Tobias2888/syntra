@@ -17,6 +17,7 @@ namespace
     constexpr const char* kMatchesTempoKey = "matchesTempo";
     constexpr const char* kStretchSoundsKey = "stretchSounds";
     constexpr const char* kStretchPatternsKey = "stretchPatterns";
+    constexpr const char* kVelocityHeightKey = "velocityHeight";
     constexpr const char* kProjectFolderKey = "projectFolder";
     constexpr const char* kRecordMetronomeKey = "recordMetronome";
     constexpr const char* kRecordOthersKey = "recordPlaysOthers";
@@ -48,6 +49,7 @@ Preferences Preferences::load (const juce::PropertiesFile& file)
     result.matchesTempo = file.getBoolValue (kMatchesTempoKey, result.matchesTempo);
     result.stretching.sounds = file.getValue (kStretchSoundsKey, result.stretching.sounds);
     result.stretching.patterns = file.getValue (kStretchPatternsKey, result.stretching.patterns);
+    result.velocityHeight = file.getIntValue (kVelocityHeightKey, result.velocityHeight);
     const juce::String folder = file.getValue (kProjectFolderKey);
     if (juce::File::isAbsolutePath (folder))
     {
@@ -84,6 +86,7 @@ void Preferences::store (juce::PropertiesFile& file) const
     file.setValue (kMatchesTempoKey, matchesTempo);
     file.setValue (kStretchSoundsKey, stretching.sounds);
     file.setValue (kStretchPatternsKey, stretching.patterns);
+    file.setValue (kVelocityHeightKey, velocityHeight);
     file.setValue (kProjectFolderKey, projectFolder == getDefaultProjectFolder() ? juce::String() : projectFolder.getFullPathName());
     file.setValue (kRecordMetronomeKey, recording.metronome);
     file.setValue (kRecordOthersKey, recording.playsOtherChannels);

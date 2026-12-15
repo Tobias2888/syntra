@@ -82,6 +82,7 @@ add_library(syntra-ui STATIC
     ui/ObjectActions.cpp
     ui/PanGesture.cpp
     ui/PianoRoll.cpp
+    ui/VelocityLfo.cpp
     ui/PlaylistView.cpp
     ui/Preferences.cpp
     ui/ProcessorEdit.cpp

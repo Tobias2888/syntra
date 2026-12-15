@@ -18,6 +18,7 @@
 #include "ui/StretchSettings.h"
 #include "ui/SyntraLookAndFeel.h"
 #include "ui/TempoDetection.h"
+#include "ui/VelocityLfo.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -2082,9 +2083,9 @@ TEST_CASE ("Handles on an audio clip change its volume and fades", "[ui][playlis
     Clip clip = ui.project->addClip ("audio", file.getId(), 7, kPpq * 4, kPpq * 8, nullptr);
     const int top = 36 + 22 + 48 * 7;
     const int left = ui.xOf (kPpq * 4);
-    const juce::Point<int> fadeIn (left + 14, top + 21);
-    const juce::Point<int> fadeOut (ui.xOf (kPpq * 12) - 14, top + 21);
-    const juce::Point<int> gain (left + 48, top + 42);
+    const juce::Point<int> fadeIn (left + 5, top + 19);
+    const juce::Point<int> fadeOut (ui.xOf (kPpq * 12) - 5, top + 19);
+    const juce::Point<int> gain (left + 48, top + 43);
 
     drag (ui.playlist, fadeIn, fadeIn.translated (24, 0));
     CHECK (clip.getFadeIn() == kPpq * 2);
@@ -2097,7 +2098,7 @@ TEST_CASE ("Handles on an audio clip change its volume and fades", "[ui][playlis
 
     click (ui.playlist, gain, juce::ModifierKeys (juce::ModifierKeys::rightButtonModifier));
     CHECK (clip.getGainDb() == 0.0f);
-    click (ui.playlist, {left + 24, top + 21}, juce::ModifierKeys (juce::ModifierKeys::rightButtonModifier));
+    click (ui.playlist, {left + 24 + 5, top + 19}, juce::ModifierKeys (juce::ModifierKeys::rightButtonModifier));
     CHECK (clip.getFadeIn() == 0);
     CHECK (clip.getTree().getParent().isValid());
 }
@@ -2223,4 +2224,73 @@ TEST_CASE ("Sounds can be dropped from the file manager", "[ui][assets]")
     CHECK (ui.project->getUndoManager().undo());
     CHECK (ui.project->getChannels().size() == channels);
     folder.getFile().deleteRecursively();
+}
+
+TEST_CASE ("The velocity wave previews, cancels and is one undo step", "[ui][pianoroll]")
+{
+    UiFixture ui;
+    const Channel channel = ui.project->getChannels().front();
+    Pattern pattern = ui.project->addPattern ("Wave", nullptr);
+    NoteList list = pattern.getNoteList (channel.getId(), true, nullptr);
+    for (int i = 0; i < 5; ++i)
+    {
+        list.addNote (i * kPpq, kPpq / 2, 60, 0.9f, nullptr);
+    }
+    const std::vector<Note> notes = list.getNotes();
+    const auto hasVelocities = [&notes] (std::array<float, 5> expected)
+    {
+        for (size_t i = 0; i < expected.size(); ++i)
+        {
+            if (std::abs (notes[i].getVelocity() - expected[i]) > 0.005f)
+                return false;
+        }
+        return true;
+    };
+    const std::array<float, 5> before{0.9f, 0.9f, 0.9f, 0.9f, 0.9f};
+    const std::array<float, 5> wave{0.7f, 0.95f, 0.7f, 0.45f, 0.7f};
+
+    LfoSettings settings;
+    {
+        VelocityLfo lfo (ui.context, notes, settings);
+        CHECK (hasVelocities (wave));
+    }
+    CHECK (hasVelocities (before));
+
+    {
+        VelocityLfo lfo (ui.context, notes, settings);
+        lfo.accept();
+    }
+    CHECK (hasVelocities (wave));
+    CHECK (ui.project->getUndoManager().undo());
+    CHECK (hasVelocities (before));
+
+    settings.usesEnd = true;
+    settings.start = {0.2, 0.0, 1.0};
+    settings.end = {1.0, 0.0, 1.0};
+    VelocityLfo lfo (ui.context, notes, settings);
+    CHECK (hasVelocities ({0.2f, 0.4f, 0.6f, 0.8f, 1.0f}));
+    lfo.getStartValue().setValue (0.6, juce::sendNotificationSync);
+    CHECK (hasVelocities ({0.6f, 0.7f, 0.8f, 0.9f, 1.0f}));
+    lfo.reset();
+    CHECK (hasVelocities (wave));
+    CHECK_FALSE (lfo.getEndButton().getToggleState());
+    lfo.getShapes().setSelectedItemIndex (2, juce::sendNotificationSync);
+    CHECK (hasVelocities ({0.95f, 0.95f, 0.45f, 0.45f, 0.95f}));
+}
+
+TEST_CASE ("The velocity area is resized at its upper edge", "[ui][pianoroll]")
+{
+    UiFixture ui;
+    int saves = 0;
+    ui.context.optionsChanged = [&saves] { ++saves; };
+    PianoRoll roll (ui.context);
+    roll.setSize (640, 460);
+    const juce::Point<int> edge (200, 460 - 12 - 72);
+    drag (roll, edge, edge.translated (0, -50));
+    CHECK (ui.context.velocityHeight == 122);
+    CHECK (saves == 1);
+    drag (roll, edge.translated (0, -50), {200, 440});
+    CHECK (ui.context.velocityHeight == 48);
+    drag (roll, {200, 460 - 12 - 48}, {200, 5});
+    CHECK (ui.context.velocityHeight == 460 - 36 - 12 - 22 - 60);
 }

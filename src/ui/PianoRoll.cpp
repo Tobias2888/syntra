@@ -6,7 +6,9 @@
 #include "ui/KeyboardCursor.h"
 #include "ui/LoopBar.h"
 #include "ui/PanGesture.h"
+#include "ui/PopupBox.h"
 #include "ui/TimeGrid.h"
+#include "ui/VelocityLfo.h"
 
 namespace syntra
 {
@@ -23,6 +25,9 @@ namespace
     constexpr int kRulerHeight = 22;
     constexpr int kKeyboardWidth = 62;
     constexpr int kVelocityHeight = 72;
+    constexpr int kMinVelocityHeight = 48;
+    constexpr int kMinNoteAreaHeight = 60;
+    constexpr int kVelocityGrabDistance = 4;
     constexpr int kScrollBarSize = 12;
     constexpr int kNumKeys = 128;
     constexpr float kResizeEdge = 7.0f;
@@ -61,6 +66,10 @@ public:
             addAndMakeVisible (*bar);
         }
         addChildComponent (playhead);
+        lfoButton.setWantsKeyboardFocus (false);
+        lfoButton.setTooltip (TRANS ("Draws a wave through the velocity of all notes, or only the selected ones"));
+        lfoButton.onClick = [this] { showLfo(); };
+        addAndMakeVisible (lfoButton);
         context.addNoteListener (this);
     }
 
@@ -84,6 +93,7 @@ public:
         grid.beatTicks = context.getBeatTicks();
         grid.barTicks = context.getBarTicks();
         const std::vector<Note> notes = getNotes();
+        lfoButton.setEnabled (!notes.empty());
         selection.erase (std::remove_if (selection.begin(), selection.end(), [&notes] (const Note& note)
                                          { return std::find (notes.begin(), notes.end(), note) == notes.end(); }),
                          selection.end());
@@ -105,7 +115,8 @@ public:
     {
         juce::Rectangle<int> area = getLocalBounds();
         horizontal.setBounds (area.removeFromBottom (kScrollBarSize).withTrimmedLeft (kKeyboardWidth).withTrimmedRight (kScrollBarSize));
-        vertical.setBounds (area.removeFromRight (kScrollBarSize).withTrimmedTop (kRulerHeight).withTrimmedBottom (kVelocityHeight));
+        vertical.setBounds (area.removeFromRight (kScrollBarSize).withTrimmedTop (kRulerHeight).withTrimmedBottom (getVelocityHeight()));
+        lfoButton.setBounds (6, getVelocityArea().getBottom() - 25, kKeyboardWidth - 14, 20);
         playhead.setBounds (playhead.getX(), kRulerHeight - Playhead::kHeadHeight, Playhead::kWidth,
                             juce::jmax (0, area.getHeight() - kRulerHeight + Playhead::kHeadHeight));
         if (!centred && getHeight() > 0)
@@ -138,8 +149,23 @@ public:
 
     void mouseExit (const juce::MouseEvent&) override { setEndHovered (false); }
 
+    void mouseDoubleClick (const juce::MouseEvent& event) override
+    {
+        if (isOverVelocityEdge (event.position))
+        {
+            setVelocityHeight (kVelocityHeight);
+            juce::NullCheckedInvocation::invoke (context.optionsChanged);
+        }
+    }
+
     void mouseMove (const juce::MouseEvent& event) override
     {
+        if (isOverVelocityEdge (event.position))
+        {
+            setEndHovered (false);
+            setMouseCursor (juce::MouseCursor::UpDownResizeCursor);
+            return;
+        }
         if (isOverLoopEdge (event))
         {
             setEndHovered (false);
@@ -173,6 +199,12 @@ public:
         dragStart = event.position;
         if (event.mods.isMiddleButtonDown())
             return;
+        if (event.mods.isLeftButtonDown() && isOverVelocityEdge (event.position))
+        {
+            drag = Drag::VelocityHeight;
+            heightBeforeDrag = getVelocityHeight();
+            return;
+        }
 
         Pattern pattern = context.getSelectedPattern();
         const Channel channel = context.getSelectedChannel();
@@ -256,6 +288,9 @@ public:
         case Drag::Velocity:
             dragVelocity (event);
             return;
+        case Drag::VelocityHeight:
+            setVelocityHeight (heightBeforeDrag - event.getDistanceFromDragStartY());
+            return;
         case Drag::Erase:
             eraseAt (event.position);
             return;
@@ -282,6 +317,10 @@ public:
         if (drag == Drag::Loop)
         {
             loopBar.endDrag (event);
+        }
+        if (drag == Drag::VelocityHeight)
+        {
+            juce::NullCheckedInvocation::invoke (context.optionsChanged);
         }
         tipText.clear();
         stopPreview();
@@ -477,6 +516,7 @@ private:
         Loop,
         Length,
         Velocity,
+        VelocityHeight,
         Erase,
         Marquee,
         Move,
@@ -584,13 +624,44 @@ private:
         return getLocalBounds().withTrimmedRight (kScrollBarSize).withTrimmedBottom (kScrollBarSize);
     }
     juce::Rectangle<int> getRulerArea() const { return getContentArea().withHeight (kRulerHeight).withTrimmedLeft (kKeyboardWidth); }
+    int getVelocityHeight() const
+    {
+        const int available = getContentArea().getHeight() - kRulerHeight - kMinNoteAreaHeight;
+        return juce::jlimit (kMinVelocityHeight, juce::jmax (kMinVelocityHeight, available), context.velocityHeight);
+    }
+
+    void setVelocityHeight (int height)
+    {
+        context.velocityHeight = height;
+        context.velocityHeight = getVelocityHeight();
+        resized();
+        repaint();
+    }
+
+    bool isOverVelocityEdge (juce::Point<float> position) const
+    {
+        return getContentArea().toFloat().contains (position) &&
+               std::abs (position.y - static_cast<float> (getVelocityArea().getY())) <= static_cast<float> (kVelocityGrabDistance);
+    }
+
+    void showLfo()
+    {
+        const std::vector<Note> notes = selection.empty() ? getNotes() : selection;
+        if (notes.empty())
+            return;
+
+        std::unique_ptr<VelocityLfo> window = std::make_unique<VelocityLfo> (context, notes, lfoSettings);
+        window->onClose = [this] { lfoBox.dismiss(); };
+        lfoBox.show (lfoButton, lfoButton.getLocalBounds(), std::move (window));
+    }
+
     juce::Rectangle<int> getVelocityArea() const
     {
-        return getContentArea().withTrimmedLeft (kKeyboardWidth).removeFromBottom (kVelocityHeight);
+        return getContentArea().withTrimmedLeft (kKeyboardWidth).removeFromBottom (getVelocityHeight());
     }
     juce::Rectangle<int> getNoteArea() const
     {
-        return getContentArea().withTrimmedLeft (kKeyboardWidth).withTrimmedTop (kRulerHeight).withTrimmedBottom (kVelocityHeight);
+        return getContentArea().withTrimmedLeft (kKeyboardWidth).withTrimmedTop (kRulerHeight).withTrimmedBottom (getVelocityHeight());
     }
 
     float keyToY (int key) const
@@ -1262,7 +1333,7 @@ private:
 
         const bool active = endHovered || drag == Drag::Length;
         const juce::Graphics::ScopedSaveState state (g);
-        g.reduceClipRegion (getContentArea().withTrimmedLeft (kKeyboardWidth).withTrimmedBottom (kVelocityHeight));
+        g.reduceClipRegion (getContentArea().withTrimmedLeft (kKeyboardWidth).withTrimmedBottom (getVelocityHeight()));
         g.setColour (findColour (active ? themeAccent : themeTextDim));
         g.fillRect (juce::Rectangle<float> (x - 1.0f, ruler.getY(), 2.0f, static_cast<float> (getNoteArea().getBottom()) - ruler.getY()));
         g.fillRoundedRectangle (juce::Rectangle<float> (kEndGripWidth, ruler.getHeight() - 6.0f).withCentre ({x, ruler.getCentreY()}),
@@ -1332,7 +1403,7 @@ private:
         g.fillRect (0, area.getY() + 1, kKeyboardWidth, area.getHeight());
         g.setColour (findColour (themeTextDim));
         g.setFont (juce::FontOptions (11.0f));
-        g.drawText (TRANS ("Velocity"), 6, area.getY(), kKeyboardWidth - 8, area.getHeight(), juce::Justification::centredLeft);
+        g.drawText (TRANS ("Velocity"), 6, area.getY() + 4, kKeyboardWidth - 8, 16, juce::Justification::centredLeft);
     }
 
     void paintKeyboard (juce::Graphics& g) const
@@ -1404,6 +1475,10 @@ private:
                        updateScrollBars();
                        repaint();
                    }};
+    juce::TextButton lfoButton{"LFO"};
+    LfoSettings lfoSettings;
+    PopupBox lfoBox;
+    int heightBeforeDrag = 0;
     juce::ScrollBar horizontal;
     juce::ScrollBar vertical;
     Playhead playhead;

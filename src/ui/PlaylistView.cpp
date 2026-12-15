@@ -31,7 +31,8 @@ namespace
     constexpr float kResizeEdge = 7.0f;
     constexpr float kClipMenuWidth = 14.0f;
     constexpr float kHandleSize = 9.0f;
-    constexpr float kHandleInset = 14.0f;
+    constexpr float kGainHandleRadius = 7.0f;
+    constexpr float kResizeGap = 4.0f;
     constexpr float kNarrowestHandleClip = 64.0f;
     constexpr float kMuteWidth = 26.0f;
     constexpr float kDecibelsPerPixel = 0.2f;
@@ -445,6 +446,10 @@ public:
             repaint();
         }
         const std::optional<Drag> handle = findHandle (clip, event.position);
+        if (std::exchange (hoveredHandle, handle) != handle)
+        {
+            repaint();
+        }
         if (handle.has_value())
         {
             setMouseCursor (handle == Drag::Gain ? juce::MouseCursor::UpDownResizeCursor : juce::MouseCursor::LeftRightResizeCursor);
@@ -1167,17 +1172,17 @@ private:
         if (clip.getKind() != "audio" || bounds.getWidth() < kNarrowestHandleClip)
             return {};
 
-        const float top = bounds.getY() + kClipHeaderHeight + kHandleSize * 0.5f + 2.0f;
-        const juce::Range<float> inside (bounds.getX() + kHandleInset, bounds.getRight() - kHandleInset);
-        const float fadeIn = inside.clipValue (bounds.getX() + grid.lengthToWidth (clip.getFadeIn()));
-        const float fadeOut = inside.clipValue (bounds.getRight() - grid.lengthToWidth (clip.getFadeOut()));
-        const juce::Rectangle<float> shape (kHandleSize, kHandleSize);
+        const float top = bounds.getY() + kClipHeaderHeight + 1.0f;
+        const juce::Range<float> inside (bounds.getX() + 1.0f, bounds.getRight() - 1.0f);
+        const float fadeIn = juce::jmin (inside.getEnd() - kHandleSize, inside.getStart() + grid.lengthToWidth (clip.getFadeIn()));
+        const float fadeOut = juce::jmax (inside.getStart() + kHandleSize, inside.getEnd() - grid.lengthToWidth (clip.getFadeOut()));
         if (handle == Drag::FadeIn)
-            return shape.withCentre ({fadeIn, top});
+            return {fadeIn, top, kHandleSize, kHandleSize};
         if (handle == Drag::FadeOut)
-            return shape.withCentre ({fadeOut, top});
+            return {fadeOut - kHandleSize, top, kHandleSize, kHandleSize};
 
-        return juce::Rectangle<float> (22.0f, 6.0f).withCentre ({bounds.getCentreX(), bounds.getBottom() - 5.0f});
+        return {bounds.getCentreX() - kGainHandleRadius, bounds.getBottom() - kGainHandleRadius - 1.0f, kGainHandleRadius * 2.0f,
+                kGainHandleRadius};
     }
 
     std::optional<Drag> findHandle (const Clip& clip, juce::Point<float> position) const
@@ -1185,7 +1190,9 @@ private:
         for (const Drag handle : {Drag::Gain, Drag::FadeOut, Drag::FadeIn})
         {
             const juce::Rectangle<float> area = clip.isValid() ? getHandleArea (clip, handle) : juce::Rectangle<float>();
-            if (!area.isEmpty() && area.expanded (2.0f).contains (position))
+            const juce::Rectangle<float> reachable =
+                area.expanded (3.0f, 2.0f).getIntersection (getClipBounds (clip).reduced (kResizeGap, 0.0f));
+            if (!area.isEmpty() && reachable.contains (position))
                 return handle;
         }
 
@@ -1281,7 +1288,22 @@ private:
         }
     }
 
-    void paintHandles (juce::Graphics& g, const Clip& clip) const
+    juce::Path createHandle (Drag handle, juce::Rectangle<float> area) const
+    {
+        juce::Path shape;
+        if (handle == Drag::Gain)
+        {
+            shape.addPieSegment (area.withHeight (area.getWidth()), -juce::MathConstants<float>::halfPi, juce::MathConstants<float>::halfPi,
+                                 0.0f);
+            return shape;
+        }
+
+        const juce::Point<float> tip = handle == Drag::FadeIn ? area.getBottomLeft() : area.getBottomRight();
+        shape.addTriangle (area.getTopLeft(), area.getTopRight(), tip);
+        return shape;
+    }
+
+    void paintHandles (juce::Graphics& g, const Clip& clip, juce::Colour colour) const
     {
         const bool isDragging = drag == Drag::FadeIn || drag == Drag::FadeOut || drag == Drag::Gain;
         if (isDragging ? clip != dragged : clip != hovered || drag != Drag::None)
@@ -1293,11 +1315,12 @@ private:
             if (area.isEmpty())
                 return;
 
-            const float corner = area.getHeight() * 0.5f;
-            g.setColour (findColour (themeText));
-            g.fillRoundedRectangle (area, corner);
-            g.setColour (findColour (themeCanvas));
-            g.drawRoundedRectangle (area, corner, 1.2f);
+            const bool isActive = isDragging ? handle == drag : handle == hoveredHandle;
+            const juce::Path shape = createHandle (handle, area);
+            g.setColour (isActive ? juce::Colours::white : colour.brighter (0.5f));
+            g.fillPath (shape);
+            g.setColour (findColour (themeCanvas).withAlpha (0.7f));
+            g.strokePath (shape, juce::PathStrokeType (1.0f));
         }
     }
 
@@ -1867,7 +1890,7 @@ private:
             paintAutomation (g, automation, body, colour.withMultipliedAlpha (alpha));
         }
 
-        paintHandles (g, clip);
+        paintHandles (g, clip, colour);
 
         const bool selected = isSelected (clip);
         g.setColour (selected ? findColour (themeText) : colour.darker (0.5f));
@@ -1947,6 +1970,7 @@ private:
     mutable Waveforms waveforms{[this] { repaint(); }};
     Clip hovered;
     int selectedTrack = -1;
+    std::optional<Drag> hoveredHandle;
     float lastHandleY = 0.0f;
     float handleGain = 0.0f;
     NameEditor trackName;
