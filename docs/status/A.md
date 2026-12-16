@@ -103,6 +103,12 @@
   `<time>` in the bar where it changes (checked in MuseScore), import reads them; MCP `set_time_signature` has `bar`
   (from 1) and `remove`. Pattern mode keeps using the project's own signature.
 
+## Collect & save (PR a/collect-samples)
+- `io::saveProject (..., SaveOptions{collectSamples = true}, &report)` copies every sample (AUDIO_FILE paths and file
+  paths in built-in processors' EXTRA state) into `samples/` inside the .snt; the open project keeps its paths.
+  `loadProject` unpacks them to `getCollectedSamplesFolder (file)` and looks for missing samples next to the project and
+  in its `samples` folder. MCP `save_project collectSamples`, CLI `collect`.
+
 ## Next
 - First release: tag `v0.1.0` once Session B's M5/M6 parts are in (a manual run of the release workflow built all three
   packages successfully).

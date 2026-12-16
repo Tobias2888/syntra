@@ -161,6 +161,8 @@ def main():
         check("set_steps" in r["content"][0]["text"], "undo reverts the AI's last change")
         save_path = os.path.join(tmp, "beat.snt")
         r = tool(port, token, "save_project", {"path": save_path})
+        r2 = tool(port, token, "save_project", {"path": os.path.join(tmp, "collected.snt"), "collectSamples": True})
+        check(not r2["isError"] and r2["structuredContent"]["collectedSamples"] == 0, "save_project with collectSamples")
         check(not r["isError"] and os.path.exists(save_path), "save_project inside an allowed folder")
         r = tool(port, token, "save_project", {"path": "/tmp/../etc/hack.snt"})
         check(r["isError"], "save_project outside allowed folders is refused")

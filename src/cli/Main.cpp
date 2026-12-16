@@ -41,6 +41,7 @@ void printHelp()
               << "  syntra-cli import-midi <in.mid> <out.snt> [--processor <type>]        New project from a MIDI file\n"
               << "  syntra-cli export-musicxml <project.snt> <out.musicxml> [--pattern [name|id]]   Export as sheet music\n"
               << "  syntra-cli import-musicxml <in.musicxml|mxl> <out.snt> [--processor <type>]   New project from MusicXML\n"
+              << "  syntra-cli collect <in.snt> <out.snt>   Copy all samples into the project file (collect & save)\n"
               << "  syntra-cli import-flp <in.flp> <out.snt>   New project from an FL Studio project (best effort)\n"
               << "  syntra-cli export-flp <project.snt> <out.flp>   EXPERIMENTAL: notes, patterns and playlist as an FL project\n"
               << "  syntra-cli serve-mcp [options]    Run the MCP server without a window (for AI clients and tests)\n"
@@ -406,6 +407,35 @@ int main (int argc, char* argv[])
         return render (args);
     if (args[0] == "import-flp")
         return importFlpCommand (args);
+    if (args[0] == "collect")
+    {
+        if (args.size() < 3)
+        {
+            std::cerr << "collect needs <in.snt> and <out.snt>\n";
+            return 1;
+        }
+        const auto cwd = juce::File::getCurrentWorkingDirectory();
+        juce::String error;
+        auto project = syntra::io::loadProject (cwd.getChildFile (args[1]), error);
+        if (project == nullptr)
+        {
+            std::cerr << error << "\n";
+            return 2;
+        }
+        syntra::io::SaveOptions options;
+        options.collectSamples = true;
+        syntra::io::SaveReport report;
+        const auto out = cwd.getChildFile (args[2]);
+        if (const auto result = syntra::io::saveProject (*project, out, nullptr, options, &report); result.failed())
+        {
+            std::cerr << result.getErrorMessage() << "\n";
+            return 3;
+        }
+        std::cout << "Wrote " << out.getFullPathName() << " with " << report.collected.size() << " samples\n";
+        for (auto& m : report.missing)
+            std::cout << "  missing: " << m << "\n";
+        return report.missing.isEmpty() ? 0 : 4;
+    }
     if (args[0] == "export-flp")
     {
         if (args.size() < 3)

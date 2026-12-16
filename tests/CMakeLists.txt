@@ -15,6 +15,7 @@ add_executable(syntra-tests
     io/ExportTests.cpp
     io/MusicXmlTests.cpp
     io/FlpTests.cpp
+    io/CollectTests.cpp
     content/InstrumentDownloadTests.cpp
     instruments/SampledInstrumentTests.cpp
     instruments/SamplerTests.cpp

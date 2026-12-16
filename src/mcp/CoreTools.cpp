@@ -496,8 +496,13 @@ namespace
                  return ToolResult::text ("Opened " + file.getFullPathName());
              });
 
-        add ("save_project", "Save the project. Without path it saves to the current file; with path (ending in .snt) it saves there.",
-             schemaObject ({{"path", schemaString ("Absolute path ending in .snt (optional)")}}), false,
+        add ("save_project",
+             "Save the project. Without path it saves to the current file; with path (ending in .snt) it saves there. "
+             "collectSamples=true copies every sample the project uses into the file (\"collect & save\"), so it opens "
+             "complete on another computer.",
+             schemaObject ({{"path", schemaString ("Absolute path ending in .snt (optional)")},
+                            {"collectSamples", schemaBoolean ("Copy the samples into the project file")}}),
+             false,
              [] (const juce::var& args)
              {
                  auto file = host().getProjectFile();
@@ -513,11 +518,20 @@ namespace
                      fail ("The project has never been saved; pass a path");
                  if (!isPathAllowed (file))
                      fail ("Access to " + file.getFullPathName() + " is not allowed");
-                 const auto result = io::saveProject (project(), file, &host().getEngine());
+                 io::SaveOptions options;
+                 options.collectSamples = (bool) args["collectSamples"];
+                 io::SaveReport report;
+                 const auto result = io::saveProject (project(), file, &host().getEngine(), options, &report);
                  if (result.failed())
                      fail (result.getErrorMessage());
                  host().setProjectFile (file);
-                 return ToolResult::text ("Saved " + file.getFullPathName());
+                 if (!options.collectSamples)
+                     return ToolResult::text ("Saved " + file.getFullPathName());
+                 juce::Array<juce::var> missing;
+                 for (auto& m : report.missing)
+                     missing.add (m);
+                 return ToolResult::json (
+                     O().set ("file", file.getFullPathName()).set ("collectedSamples", report.collected.size()).set ("missing", missing));
              });
     }
 
