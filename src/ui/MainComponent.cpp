@@ -234,6 +234,7 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
 
 bool MainComponent::keyStateChanged (bool)
 {
+    restartHeld = restartHeld && (juce::KeyPress::isKeyCurrentlyDown ('r') || juce::KeyPress::isKeyCurrentlyDown ('R'));
     for (auto held = heldKeys.begin(); held != heldKeys.end();)
     {
         if (juce::KeyPress::isKeyCurrentlyDown (held->first))
@@ -311,6 +312,12 @@ bool MainComponent::handleArrow (const juce::KeyPress& key)
     return false;
 }
 
+bool MainComponent::restartPlayback (const juce::KeyPress& key)
+{
+    const bool repeats = std::exchange (restartHeld, true) && juce::KeyPress::isKeyCurrentlyDown (key.getKeyCode());
+    return repeats || context.restart();
+}
+
 bool MainComponent::handleShortcut (const juce::KeyPress& key)
 {
     const juce::ModifierKeys mods = key.getModifiers();
@@ -326,6 +333,8 @@ bool MainComponent::handleShortcut (const juce::KeyPress& key)
         }
         return true;
     }
+    if (!mods.isAnyModifierKeyDown() && isLetter (key, 'R'))
+        return restartPlayback (key);
     if (mods.isCommandDown() && isLetter (key, 'R'))
     {
         context.toggleRecording();

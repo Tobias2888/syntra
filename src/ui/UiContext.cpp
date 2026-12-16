@@ -12,6 +12,10 @@ namespace
     const juce::Identifier kSelectedChannel ("selectedChannel");
     const juce::Identifier kSelectedInsert ("selectedInsert");
     const juce::Identifier kLoops ("LOOPS");
+    const juce::Identifier kStartPoints ("START_POINTS");
+    const juce::Identifier kStartPoint ("START_POINT");
+    const juce::Identifier kStartTick ("tick");
+    constexpr juce::int64 kEndlessTicks = kPpq * 4 * 100000;
     const juce::Identifier kLoop ("LOOP");
     const juce::Identifier kLoopTarget ("target");
     const juce::Identifier kLoopStart ("start");
@@ -107,6 +111,11 @@ void UiContext::togglePause()
         start();
         return;
     }
+    if (getStartPoint (getPlayMode()) > 0)
+    {
+        stop();
+        return;
+    }
 
     engine.stop();
     engine.setPositionTicks (transport.tick);
@@ -118,21 +127,82 @@ void UiContext::start()
     {
         setPlayMode (PlayMode::Song);
     }
+    const PlayMode previous = getPlayMode();
     applySelectedMode();
     sendLoop();
+    if (getPlayMode() != previous)
+    {
+        returnToStart();
+    }
     recording.start();
+}
+
+bool UiContext::restart()
+{
+    if (!recording.isCountingIn() && !engine.getTransportState().playing)
+        return false;
+
+    stop();
+    engine.setPositionTicks (getRestartTick (getPlayMode()));
+    start();
+    return true;
+}
+
+void UiContext::returnToStart()
+{
+    const juce::int64 tick = getRestartTick (getPlayMode());
+    if (tick > 0)
+    {
+        engine.setPositionTicks (tick);
+    }
+}
+
+juce::int64 UiContext::getRestartTick (PlayMode mode) const
+{
+    const juce::Range<juce::int64> loop = getLoop (mode);
+    const juce::int64 point = getStartPoint (mode);
+    return point > 0 && (loop.isEmpty() || loop.contains (point)) ? point : loop.getStart();
+}
+
+juce::int64 UiContext::getStartPoint (PlayMode mode) const
+{
+    const juce::ValueTree points = project.getUiState().getChildWithName (kStartPoints);
+    const juce::int64 tick = points.getChildWithProperty (kLoopTarget, getLoopTarget (mode))[kStartTick];
+    const bool isOutside = mode == PlayMode::Pattern && tick >= getSelectedPattern().getLengthTicks();
+    return tick <= 0 || isOutside ? 0 : tick;
+}
+
+void UiContext::setStartPoint (PlayMode mode, juce::int64 tick)
+{
+    const juce::String target = getLoopTarget (mode);
+    juce::ValueTree points = project.getUiState().getOrCreateChildWithName (kStartPoints, nullptr);
+    juce::ValueTree entry = points.getChildWithProperty (kLoopTarget, target);
+    if (tick <= 0 || target.isEmpty())
+    {
+        points.removeChild (entry, nullptr);
+        return;
+    }
+    if (entry.isValid())
+    {
+        entry.setProperty (kStartTick, tick, nullptr);
+        return;
+    }
+
+    points.appendChild ({kStartPoint, {{kLoopTarget, target}, {kStartTick, tick}}}, nullptr);
 }
 
 void UiContext::rewind()
 {
+    const TransportState transport = engine.getTransportState();
+    const bool isAtPoint = !transport.playing && !recording.isCountingIn() && transport.tick == getRestartTick (getPlayMode());
     stop();
-    const juce::Range<juce::int64> loop = getLoop (getPlayMode());
-    engine.setPositionTicks (loop.isEmpty() ? 0 : loop.getStart());
+    engine.setPositionTicks (isAtPoint ? getLoop (getPlayMode()).getStart() : getRestartTick (getPlayMode()));
 }
 
 void UiContext::toggleRecording()
 {
     recording.setArmed (!recording.isArmed());
+    sendLoop();
     if (recording.isArmed() && recording.getOptions().startsPlaying && !engine.getTransportState().playing)
     {
         start();
@@ -144,6 +214,7 @@ void UiContext::stop()
     recording.cancel();
     engine.stop();
     applySelectedMode();
+    returnToStart();
 }
 
 void UiContext::setPlayMode (PlayMode mode)
@@ -226,7 +297,8 @@ void UiContext::moveToLoopStart (PlayMode mode)
 
 void UiContext::sendLoop()
 {
-    const juce::Range<juce::int64> loop = getLoop (getPlayMode());
+    const juce::Range<juce::int64> endless (0, kEndlessTicks);
+    const juce::Range<juce::int64> loop = recording.isArmed() ? endless : getLoop (getPlayMode());
     if (loop == sentLoop)
         return;
 

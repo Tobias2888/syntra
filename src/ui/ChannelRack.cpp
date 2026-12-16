@@ -1094,6 +1094,16 @@ void ChannelRack::paintKeys (juce::Graphics& g)
 
 void ChannelRack::paintLoop (juce::Graphics& g) const
 {
+    const juce::int64 startPoint = context.getStartPoint (PlayMode::Pattern);
+    if (startPoint > 0)
+    {
+        const juce::Graphics::ScopedSaveState startState (g);
+        g.reduceClipRegion (viewport.getBounds().withTrimmedLeft (kInfoWidth - 2));
+        const juce::Rectangle<float> cell = getCellBounds ({0, static_cast<int> (startPoint / kStepTicks), 1, 1});
+        g.setColour (findColour (themeAccent));
+        g.fillRect (cell.getX() - 2.0f, static_cast<float> (viewport.getY()), 2.0f, static_cast<float> (viewport.getHeight()));
+    }
+
     const juce::Range<juce::int64> loop = context.getLoop (PlayMode::Pattern);
     if (loop.isEmpty())
         return;

@@ -55,12 +55,21 @@ private:
         bool early = false;
     };
 
+    struct Growth
+    {
+        juce::String patternId;
+        juce::int64 original = 0;
+        juce::int64 grown = 0;
+    };
+
     void pressNote (const juce::String& channelId, int key, float velocity, juce::uint32 time, bool early);
     void releaseNote (const juce::String& channelId, int key, juce::uint32 time);
     void writeNote (const PlayedNote& note);
     void writeEarlyNotes();
     void finishTake();
     void resetTake();
+    void growPattern (const TransportState& transport);
+    void trimPattern();
     bool isCloseToStart (const PlayedNote& note) const;
 
     void timerCallback() override;
@@ -87,5 +96,7 @@ private:
     std::vector<PlayedNote> playedNotes;
     juce::StringArray replacedChannels;
     bool hasWritten = false;
+    std::optional<Growth> growth;
+    std::optional<juce::uint32> trimAt;
 };
 } // namespace syntra

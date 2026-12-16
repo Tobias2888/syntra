@@ -8,6 +8,8 @@ namespace syntra
 namespace
 {
     constexpr float kEdgeDistance = 5.0f;
+    constexpr float kFlagWidth = 9.0f;
+    constexpr float kFlagHeight = 10.0f;
     constexpr juce::int64 kShortestLoop = 60;
 } // namespace
 
@@ -15,7 +17,8 @@ LoopBar::LoopBar (UiContext& c, PlayMode m, const TimeGrid& g) : context (c), mo
 
 juce::String LoopBar::getHint()
 {
-    return TRANS ("Drag to move the playhead. Right-drag or Ctrl+drag to loop a section, right-click to remove the loop.");
+    return TRANS ("Drag to move the playhead. Double-click to place a start point that playback always returns to. Right-drag or Ctrl+drag "
+                  "to loop a section. Right-click to remove both.");
 }
 
 LoopBar::Edge LoopBar::findEdge (float x, juce::Rectangle<int> ruler) const
@@ -89,8 +92,48 @@ void LoopBar::endDrag (const juce::MouseEvent& event)
     {
         context.setLoop (mode, {});
     }
+    if (edge == Edge::None)
+    {
+        context.setStartPoint (mode, 0);
+    }
     edge = Edge::None;
     context.moveToLoopStart (mode);
+}
+
+bool LoopBar::toggleStartPoint (const juce::MouseEvent& event, juce::Rectangle<int> ruler)
+{
+    if (!ruler.contains (event.getPosition()) || !event.mods.isLeftButtonDown() || event.mods.isCommandDown())
+        return false;
+
+    const float x = event.position.x - static_cast<float> (ruler.getX());
+    const juce::int64 current = context.getStartPoint (mode);
+    const bool onPoint = current > 0 && std::abs (grid.tickToX (current) - x) <= kEdgeDistance;
+    const juce::int64 tick = grid.xToTick (x);
+    const juce::int64 target = event.mods.isAltDown() ? tick : grid.snapNearest (tick);
+    context.setStartPoint (mode, onPoint || target == current ? 0 : target);
+    return true;
+}
+
+void LoopBar::paintStartPoint (juce::Graphics& g, juce::Rectangle<int> ruler, juce::Rectangle<int> content,
+                               const juce::Component& colours) const
+{
+    const juce::int64 tick = context.getStartPoint (mode);
+    if (tick <= 0)
+        return;
+
+    const juce::Graphics::ScopedSaveState state (g);
+    g.reduceClipRegion (ruler.getUnion (content));
+    const float x = static_cast<float> (ruler.getX()) + grid.tickToX (tick);
+    const float top = static_cast<float> (ruler.getY()) + 2.0f;
+    const float bottom = static_cast<float> (ruler.getBottom());
+    juce::Path flag;
+    flag.addTriangle (x, top, x + kFlagWidth, top + kFlagHeight * 0.5f, x, top + kFlagHeight);
+    const juce::Colour colour = colours.findColour (themeAccent);
+    g.setColour (colour);
+    g.fillPath (flag);
+    g.fillRect (x - 1.0f, top, 2.0f, bottom - top);
+    g.setColour (colour.withAlpha (0.45f));
+    g.fillRect (x - 0.5f, bottom, 1.0f, static_cast<float> (content.getBottom()) - bottom);
 }
 
 juce::String LoopBar::getText() const
@@ -105,6 +148,7 @@ juce::String LoopBar::getText() const
 
 void LoopBar::paint (juce::Graphics& g, juce::Rectangle<int> ruler, juce::Rectangle<int> content, const juce::Component& colours) const
 {
+    paintStartPoint (g, ruler, content, colours);
     const juce::Range<juce::int64> loop = context.getLoop (mode);
     if (loop.isEmpty())
         return;

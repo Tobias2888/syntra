@@ -9,6 +9,8 @@ namespace
     constexpr juce::uint32 kStartGraceMs = 600;
     constexpr double kEarlyBeats = 0.5;
     constexpr juce::int64 kShortestNote = kPpq / 32;
+    constexpr juce::uint32 kTrimDelayMs = 250;
+    constexpr double kGrowAheadSeconds = 0.5;
 } // namespace
 
 Recording::Recording (Project& p, EngineFacade& e) : project (p), engine (e), metronome (e) { restoreOthers(); }
@@ -16,6 +18,7 @@ Recording::Recording (Project& p, EngineFacade& e) : project (p), engine (e), me
 Recording::~Recording()
 {
     stopTimer();
+    trimPattern();
     restoreOthers();
 }
 
@@ -64,6 +67,7 @@ void Recording::start()
     }
 
     resetTake();
+    trimAt.reset();
     active = true;
     starting = true;
     startDeadline = juce::Time::getMillisecondCounter() + kStartGraceMs;
@@ -252,7 +256,66 @@ void Recording::finishTake()
             writeNote (note);
         }
     }
+    if (growth.has_value())
+    {
+        trimAt = juce::Time::getMillisecondCounter() + kTrimDelayMs;
+    }
     resetTake();
+}
+
+void Recording::growPattern (const TransportState& transport)
+{
+    Pattern pattern = project.getCurrentPattern();
+    if (growth.has_value() && (!pattern.isValid() || pattern.getId() != growth->patternId))
+    {
+        trimPattern();
+    }
+    if (!pattern.isValid() || transport.mode != PlayMode::Pattern)
+        return;
+
+    const juce::int64 bar = juce::jmax (1, kPpq * 4 * project.getTimeSigNumerator() / project.getTimeSigDenominator());
+    const juce::int64 ahead = static_cast<juce::int64> (kGrowAheadSeconds * project.getBpm() / 60.0 * kPpq);
+    const juce::int64 length = pattern.getLengthTicks();
+    if (growth.has_value() && growth->grown != length)
+    {
+        growth.reset();
+    }
+    if (transport.tick + ahead < length)
+        return;
+
+    const juce::int64 grown = ((transport.tick + ahead) / bar + 1) * bar;
+    growth = Growth{pattern.getId(), growth.has_value() ? growth->original : length, grown};
+    pattern.setLengthTicks (grown, nullptr);
+}
+
+void Recording::trimPattern()
+{
+    trimAt.reset();
+    const std::optional<Growth> finished = std::exchange (growth, std::nullopt);
+    Pattern pattern = finished.has_value() ? project.findPattern (finished->patternId) : Pattern();
+    if (!pattern.isValid() || pattern.getLengthTicks() != finished->grown)
+        return;
+
+    const juce::int64 beat = kPpq * 4 / project.getTimeSigDenominator();
+    const juce::int64 bar = juce::jmax ((juce::int64) 1, beat * project.getTimeSigNumerator());
+    juce::int64 needed = finished->original;
+    for (const NoteList& list : pattern.getNoteLists())
+    {
+        for (const Note& note : list.getNotes())
+        {
+            const juce::int64 end = juce::jmax (note.getStart() + 1, note.getStart() + note.getLength() - beat / 2);
+            if (end > needed)
+            {
+                needed = (end + bar - 1) / bar * bar;
+            }
+        }
+    }
+
+    pattern.setLengthTicks (finished->original, nullptr);
+    if (needed > finished->original)
+    {
+        pattern.setLengthTicks (needed, &project.getUndoManager());
+    }
 }
 
 void Recording::resetTake()
@@ -284,7 +347,8 @@ void Recording::update()
     if (countingIn)
         return;
 
-    const bool playing = engine.getTransportState().playing;
+    const TransportState transport = engine.getTransportState();
+    const bool playing = transport.playing;
     if (playing || juce::Time::getMillisecondCounter() > startDeadline)
     {
         starting = false;
@@ -304,6 +368,14 @@ void Recording::update()
     }
 
     active = shouldBeActive;
+    if (active && playing)
+    {
+        growPattern (transport);
+    }
+    if (trimAt.has_value() && juce::Time::getMillisecondCounter() >= *trimAt)
+    {
+        trimPattern();
+    }
     updateMetronome();
 }
 

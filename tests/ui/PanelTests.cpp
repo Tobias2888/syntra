@@ -1650,6 +1650,137 @@ TEST_CASE ("Pause keeps the position and stop returns to the loop", "[ui][transp
     CHECK (ui.engine->getTransportState().tick == 960);
 }
 
+TEST_CASE ("Recording does not loop and the pattern grows with the take", "[ui][recording]")
+{
+    UiFixture ui;
+    const juce::int64 bar = kPpq * 4;
+    Pattern drums = ui.project->getPatterns().front();
+    const juce::String kick = ui.project->getChannels().front().getId();
+    REQUIRE (drums.getLengthTicks() == bar);
+    RecordingOptions options;
+    options.countInBars = 0;
+    ui.context.recording.setOptions (options);
+    ui.context.setPlayMode (PlayMode::Pattern);
+    ui.context.selectPattern (drums.getId());
+    ui.context.setLoop (PlayMode::Pattern, {0, kPpq * 2});
+    ui.context.toggleRecording();
+    CHECK (ui.engine->getTransportState().loopEnd > bar * 1000);
+
+    ui.context.togglePlay();
+    ui.engine->setPositionTicks (bar - 10);
+    ui.context.recording.update();
+    CHECK (drums.getLengthTicks() == bar * 2);
+    ui.engine->setPositionTicks (bar * 2 - 10);
+    ui.context.recording.update();
+    CHECK (drums.getLengthTicks() == bar * 3);
+
+    SECTION ("the length fits the recorded notes")
+    {
+        ui.engine->setPositionTicks (bar + kPpq);
+        ui.context.performNote (kick, 64, 0.8f, true);
+        ui.engine->setPositionTicks (bar + kPpq * 2);
+        ui.context.performNote (kick, 64, 0.0f, false);
+        ui.context.togglePlay();
+        juce::Thread::sleep (300);
+        ui.context.recording.update();
+        CHECK (drums.getLengthTicks() == bar * 2);
+        CHECK (ui.project->getUndoManager().undo());
+        CHECK (drums.getLengthTicks() == bar);
+    }
+    SECTION ("an empty take leaves the pattern as it was")
+    {
+        ui.context.togglePlay();
+        juce::Thread::sleep (300);
+        ui.context.recording.update();
+        CHECK (drums.getLengthTicks() == bar);
+    }
+    SECTION ("a length chosen while recording stays")
+    {
+        drums.setLengthTicks (bar * 5, nullptr);
+        ui.context.togglePlay();
+        juce::Thread::sleep (300);
+        ui.context.recording.update();
+        CHECK (drums.getLengthTicks() == bar * 5);
+    }
+
+    ui.context.toggleRecording();
+    CHECK (ui.engine->getTransportState().loopEnd == kPpq * 2);
+}
+
+TEST_CASE ("Playback returns to the start point and can be restarted", "[ui][transport]")
+{
+    UiFixture ui;
+    MainComponent main (*ui.project, *ui.engine);
+    main.setSize (1400, 900);
+    UiContext& context = ui.context;
+    const juce::int64 bar = kPpq * 4;
+    const auto tick = [&ui] { return ui.engine->getTransportState().tick; };
+    const juce::KeyPress restart ('r', juce::ModifierKeys(), 'r');
+    context.setPlayMode (PlayMode::Song);
+    CHECK_FALSE (main.keyPressed (restart));
+
+    context.setStartPoint (PlayMode::Song, bar * 3);
+    CHECK (context.getStartPoint (PlayMode::Pattern) == 0);
+    context.togglePlay();
+    ui.engine->setPositionTicks (bar * 6);
+    context.togglePlay();
+    CHECK (tick() == bar * 3);
+    context.togglePause();
+    ui.engine->setPositionTicks (bar * 6);
+    context.togglePause();
+    CHECK (tick() == bar * 3);
+    CHECK_FALSE (ui.engine->getTransportState().playing);
+
+    context.togglePlay();
+    ui.engine->setPositionTicks (bar * 6);
+    CHECK (main.keyPressed (restart));
+    CHECK (ui.engine->getTransportState().playing);
+    CHECK (tick() < bar * 4);
+    context.rewind();
+    CHECK (tick() == bar * 3);
+    context.rewind();
+    CHECK (tick() == 0);
+
+    RecordingOptions options;
+    options.countInBars = 1;
+    context.recording.setOptions (options);
+    context.toggleRecording();
+    context.togglePlay();
+    context.recording.finishCountIn();
+    ui.engine->setPositionTicks (bar * 6);
+    CHECK (context.restart());
+    CHECK (context.recording.isCountingIn());
+    CHECK (tick() == bar * 3);
+    context.stop();
+    context.toggleRecording();
+}
+
+TEST_CASE ("A double click on the timeline places and removes the start point", "[ui][transport]")
+{
+    UiFixture ui;
+    PianoRoll roll (ui.context);
+    roll.setSize (900, 460);
+    const juce::Point<int> ruler (62, 46);
+    const auto doubleClick = [&roll] (juce::Point<int> position)
+    {
+        juce::Component* target = roll.getComponentAt (position);
+        const juce::Point<float> local = target->getLocalPoint (&roll, position).toFloat();
+        target->mouseDoubleClick (makeEvent (*target, local, local, kLeft));
+    };
+    const auto point = [&ui] { return ui.context.getStartPoint (PlayMode::Pattern); };
+
+    roll.setVisible (true);
+    doubleClick (ruler.translated (84, 0));
+    CHECK (point() == kPpq * 2);
+    doubleClick (ruler.translated (42, 0));
+    CHECK (point() == kPpq);
+    doubleClick (ruler.translated (43, 0));
+    CHECK (point() == 0);
+    doubleClick (ruler.translated (84, 0));
+    click (roll, ruler.translated (20, 0), kRight);
+    CHECK (point() == 0);
+}
+
 TEST_CASE ("Recording can silence the other channels and restores them", "[ui][recording]")
 {
     UiFixture ui;

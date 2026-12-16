@@ -84,6 +84,7 @@ public:
     void togglePause();
     void stop();
     void rewind();
+    bool restart();
     void toggleRecording();
     void setPlayMode (PlayMode mode);
     void panelSelected (PanelId id);
@@ -92,6 +93,8 @@ public:
     juce::Range<juce::int64> getPlayingRange (PlayMode mode) const;
     void setLoop (PlayMode mode, juce::Range<juce::int64> loop);
     void moveToLoopStart (PlayMode mode);
+    juce::int64 getStartPoint (PlayMode mode) const;
+    void setStartPoint (PlayMode mode, juce::int64 tick);
 
     juce::int64 getBeatTicks() const;
     juce::int64 getBarTicks() const;
@@ -151,6 +154,8 @@ private:
     PlayMode getPlayMode() const;
     juce::String getLoopTarget (PlayMode mode) const;
     void sendLoop();
+    juce::int64 getRestartTick (PlayMode mode) const;
+    void returnToStart();
     void adoptEngineLoop();
     void timerCallback() override;
     void mouseDown (const juce::MouseEvent& event) override;

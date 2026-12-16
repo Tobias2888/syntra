@@ -155,6 +155,11 @@ public:
 
     void mouseDoubleClick (const juce::MouseEvent& event) override
     {
+        if (loopBar.toggleStartPoint (event, getRulerArea()))
+        {
+            repaint();
+            return;
+        }
         if (isOverVelocityEdge (event.position))
         {
             setVelocityHeight (kVelocityHeight);

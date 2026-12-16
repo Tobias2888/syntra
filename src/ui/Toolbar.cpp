@@ -163,7 +163,8 @@ void Toolbar::setSpacePauses (bool spacePauses)
 {
     const juce::String space = " (" + TRANS ("Space") + ")";
     const juce::String ctrlSpace = " (" + TRANS ("Ctrl+Space") + ")";
-    playButton.setTooltip (TRANS ("Play or pause") + (spacePauses ? space : ctrlSpace));
+    playButton.setTooltip (TRANS ("Play or pause") + (spacePauses ? space : ctrlSpace) + "\n" +
+                           TRANS ("R starts over while it is playing."));
     stopButton.setTooltip (TRANS ("Stop and return to the start") + (spacePauses ? ctrlSpace : space));
 }
 

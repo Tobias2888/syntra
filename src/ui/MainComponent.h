@@ -74,6 +74,7 @@ public:
     void resized() override;
     bool keyPressed (const juce::KeyPress& key) override;
     bool keyStateChanged (bool isKeyDown) override;
+    bool restartPlayback (const juce::KeyPress& key);
 
 private:
     juce::StringArray getMenuBarNames() override;
@@ -97,6 +98,7 @@ private:
     juce::Component::SafePointer<SongTabs> songTabs;
     juce::TooltipWindow tooltips;
     std::map<int, juce::String> heldKeys;
+    bool restartHeld = false;
     Preferences preferences;
     juce::Component::SafePointer<juce::DialogWindow> settingsWindow;
 };

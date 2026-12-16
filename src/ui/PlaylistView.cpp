@@ -844,6 +844,11 @@ public:
 
     void mouseDoubleClick (const juce::MouseEvent& event) override
     {
+        if (loopBar.toggleStartPoint (event, getRulerArea()))
+        {
+            repaint();
+            return;
+        }
         if (event.x < kTrackHeaderWidth && event.y >= kRulerHeight && !isOverMute (event.position))
         {
             selectedTrack = getTrackAt (event.position.y);
