@@ -3348,3 +3348,34 @@ TEST_CASE ("The piano roll's tools change the selected notes or all notes", "[ui
     CHECK (ui.project->getUndoManager().undo());
     CHECK (note.getStart() == kPpq / 4 + 50);
 }
+
+TEST_CASE ("The chord stamp places and moves whole chords", "[ui][pianoroll]")
+{
+    UiFixture ui;
+    const Channel pad = ui.project->getChannels().back();
+    const Pattern lead = ui.project->getPatterns().back();
+    ui.context.selectPattern (lead.getId());
+    ui.context.selectChannel (pad.getId());
+    PianoRoll roll (ui.context);
+    roll.setSize (900, 460);
+    roll.setChord (1);
+
+    const juce::Point<int> position (150, 200);
+    drag (roll, position, position.translated (42, 0));
+    Pattern pattern = lead;
+    const std::vector<Note> notes = pattern.getNoteList (pad.getId(), false, nullptr).getNotes();
+    REQUIRE (notes.size() == 3);
+    CHECK (notes[1].getKey() == notes[0].getKey() + 3);
+    CHECK (notes[2].getKey() == notes[0].getKey() + 7);
+    for (const Note& note : notes)
+    {
+        CHECK (note.getStart() == notes[0].getStart());
+        CHECK (note.getStart() >= kPpq);
+    }
+    CHECK (ui.project->getUndoManager().undo());
+    CHECK (countNotes (lead, pad) == 0);
+
+    roll.setChord (-1);
+    click (roll, position);
+    CHECK (countNotes (lead, pad) == 1);
+}

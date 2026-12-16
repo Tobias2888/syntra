@@ -23,9 +23,11 @@ public:
     bool escapePressed() override;
     void hideKeyCursor() override;
     bool shortcutPressed (const juce::KeyPress& key) override;
-    /** Runs an entry of the Tools menu (1 = quick quantize ... 8 = move into the scale). */
+    /** Runs an entry of the Tools menu (1 = quick quantize ... 8 = move into the scale, 9 = arpeggiate). */
     bool runTool (int tool);
     NoteToolWindow* getToolWindow() const;
+    /** Chooses the chord stamp (-1 = none, otherwise a notetools::Chord). */
+    void setChord (int chord);
     void toggleSlideMode();
     void toggleMeetingPiano();
     void followPlayback();
@@ -45,6 +47,7 @@ private:
     juce::ComboBox snapBox;
     juce::ComboBox scaleBox;
     juce::ComboBox rootBox;
+    juce::ComboBox chordBox;
     IconButton slideButton;
     IconButton transposeButton;
     ToolStrip tools;

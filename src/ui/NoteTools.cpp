@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
 
 namespace syntra::notetools
 {
@@ -21,6 +22,31 @@ namespace
         piece.setLength (length, nullptr);
         list.getTree().appendChild (piece.getTree(), undo);
         return piece;
+    }
+
+    /** Notes grouped by their start, each group sorted by key. */
+    std::map<juce::int64, std::vector<Note>> groupByStart (const std::vector<Note>& notes)
+    {
+        std::map<juce::int64, std::vector<Note>> groups;
+        for (const Note& note : notes)
+        {
+            groups[note.getStart()].push_back (note);
+        }
+        for (auto& [start, group] : groups)
+        {
+            std::stable_sort (group.begin(), group.end(), [] (const Note& a, const Note& b) { return a.getKey() < b.getKey(); });
+        }
+        return groups;
+    }
+
+    int stepInScale (int key, int steps, const Scale& scale)
+    {
+        while (steps > 0 && key < 127)
+        {
+            ++key;
+            steps -= scale.contains (key) ? 1 : 0;
+        }
+        return key;
     }
 } // namespace
 
@@ -162,6 +188,132 @@ void randomize (const std::vector<Note>& notes, const RandomOptions& options, ju
         const double newLength = static_cast<double> (note.getLength()) * (1.0 + length);
         note.setLength (juce::jmax (static_cast<juce::int64> (1), static_cast<juce::int64> (std::llround (newLength))), undo);
     }
+}
+
+juce::StringArray getChordNames()
+{
+    return {TRANS ("Major"),
+            TRANS ("Minor"),
+            "7",
+            "maj7",
+            "m7",
+            "sus2",
+            "sus4",
+            TRANS ("Diminished"),
+            TRANS ("Augmented"),
+            TRANS ("Power chord"),
+            TRANS ("Triad in the scale"),
+            TRANS ("Seventh chord in the scale")};
+}
+
+std::vector<int> getChordKeys (int root, Chord chord, const Scale& scale)
+{
+    std::vector<int> steps;
+    switch (chord)
+    {
+    case Chord::Major:
+        steps = {0, 4, 7};
+        break;
+    case Chord::Minor:
+        steps = {0, 3, 7};
+        break;
+    case Chord::Seventh:
+        steps = {0, 4, 7, 10};
+        break;
+    case Chord::MajorSeventh:
+        steps = {0, 4, 7, 11};
+        break;
+    case Chord::MinorSeventh:
+        steps = {0, 3, 7, 10};
+        break;
+    case Chord::Sus2:
+        steps = {0, 2, 7};
+        break;
+    case Chord::Sus4:
+        steps = {0, 5, 7};
+        break;
+    case Chord::Diminished:
+        steps = {0, 3, 6};
+        break;
+    case Chord::Augmented:
+        steps = {0, 4, 8};
+        break;
+    case Chord::Power:
+        steps = {0, 7, 12};
+        break;
+    case Chord::ScaleTriad:
+    case Chord::ScaleSeventh:
+    {
+        const Scale used = scale.isActive() ? scale : Scale (0, root % 12);
+        const int count = chord == Chord::ScaleTriad ? 3 : 4;
+        for (int i = 0; i < count; ++i)
+        {
+            steps.push_back (stepInScale (root, i * 2, used) - root);
+        }
+        break;
+    }
+    }
+
+    std::vector<int> keys;
+    for (const int step : steps)
+    {
+        if (juce::isPositiveAndBelow (root + step, 128))
+        {
+            keys.push_back (root + step);
+        }
+    }
+    return keys;
+}
+
+std::vector<Note> arpeggiate (NoteList list, const std::vector<Note>& notes, const ArpOptions& options, juce::UndoManager* undo)
+{
+    const juce::int64 step = juce::jmax (static_cast<juce::int64> (1), options.step);
+    const juce::int64 length = juce::jmax (static_cast<juce::int64> (1), static_cast<juce::int64> (std::llround (step * options.gate)));
+    juce::Random random (options.seed);
+    std::vector<Note> result;
+    for (const auto& [start, group] : groupByStart (notes))
+    {
+        std::vector<int> keys;
+        for (int octave = 0; octave < juce::jmax (1, options.octaves); ++octave)
+        {
+            for (const Note& note : group)
+            {
+                if (note.getKey() + octave * 12 < 128)
+                {
+                    keys.push_back (note.getKey() + octave * 12);
+                }
+            }
+        }
+        std::sort (keys.begin(), keys.end());
+        keys.erase (std::unique (keys.begin(), keys.end()), keys.end());
+
+        std::vector<int> run = keys;
+        if (options.order == ArpOptions::Order::Down)
+        {
+            std::reverse (run.begin(), run.end());
+        }
+        if (options.order == ArpOptions::Order::UpDown && keys.size() > 2)
+        {
+            run.insert (run.end(), keys.rbegin() + 1, keys.rend() - 1);
+        }
+
+        const juce::int64 end = findEnd (group);
+        const Note& model = group.front();
+        for (juce::int64 tick = start, index = 0; tick < end; tick += step, ++index)
+        {
+            const int key = options.order == ArpOptions::Order::Random
+                                ? keys[static_cast<size_t> (random.nextInt (static_cast<int> (keys.size())))]
+                                : run[static_cast<size_t> (index) % run.size()];
+            Note note = addCopy (list, model, tick, juce::jmin (length, end - tick), undo);
+            note.setKey (key, nullptr);
+            result.push_back (note);
+        }
+        for (const Note& note : group)
+        {
+            list.removeNote (note, undo);
+        }
+    }
+    return result;
 }
 
 int findNearestKeyInScale (int key, const Scale& scale)
