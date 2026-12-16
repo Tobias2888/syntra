@@ -814,3 +814,39 @@ TEST_CASE ("Clip edges inside a bent automation curve play the drawn curve (issu
         CHECK (std::abs (after - end) < 1.0e-5f);
     }
 }
+
+TEST_CASE ("Level changes rebuild once and do not recompile the song (issue #65)", "[engine]")
+{
+    registerCoreBuiltins();
+    auto project = Project::createDefault();
+    auto ch = project->addChannel ("Tone", "builtin:testtone", nullptr);
+    auto pattern = project->getCurrentPattern();
+    pattern.getNoteList (ch.getId(), true, nullptr).addNote (0, 480, 69, 1.0f, nullptr);
+    project->addClip ("pattern", pattern.getId(), 0, 0, 3840, nullptr);
+    Engine engine (project->getState(), project->getUndoManager(), offline());
+    const int start = engine.getSequenceCompileCount();
+    CHECK (start == 1); // the first snapshot, built once
+
+    for (float v : {0.1f, 0.5f, 0.7f})
+    {
+        ch.setVolume (v, nullptr);
+        project->getInsert (0).setPan (v - 0.5f, nullptr);
+        project->setMasterVolume (v, nullptr);
+        engine.rebuildNow();
+    }
+    CHECK (engine.getSequenceCompileCount() == start);
+
+    // a note edit compiles again, and the song plays the new note
+    pattern.getNoteList (ch.getId(), true, nullptr).addNote (960, 480, 72, 1.0f, nullptr);
+    engine.rebuildNow();
+    CHECK (engine.getSequenceCompileCount() == start + 1);
+    ch.setVolume (0.8f, nullptr);
+    project->setMasterVolume (0.8f, nullptr);
+    engine.rebuildNow();
+    engine.setPlayMode (PlayMode::Song);
+    engine.play();
+    juce::AudioBuffer<float> out (2, 48000);
+    out.clear();
+    engine.renderOffline (out);
+    CHECK (out.getMagnitude (0, 24000, 4000) > 0.05f); // the second note (beat 2 at 130 BPM ~ 0.46 s) sounds
+}

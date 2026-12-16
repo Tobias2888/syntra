@@ -520,8 +520,28 @@ std::unique_ptr<RenderSnapshot> Engine::buildSnapshot()
         snap->channels.push_back (std::move (r));
     }
 
-    snap->patternSequence = compilePattern (view.getCurrentPattern(), playMap, view.getSwing());
-    snap->songSequence = compileSong (view, playMap, view.getSwing());
+    // The note sequences only depend on notes, clips, patterns, swing and the channels' layout. Level changes (a fader
+    // dragged during playback) reuse the last ones instead of compiling the whole song again.
+    const auto sameLayout = [] (const ChannelPlayMap& a, const ChannelPlayMap& b)
+    {
+        return a.size() == b.size() && std::equal (a.begin(), a.end(), b.begin(),
+                                                   [] (const auto& x, const auto& y)
+                                                   {
+                                                       return x.first == y.first && x.second.index == y.second.index &&
+                                                              x.second.transpose == y.second.transpose &&
+                                                              x.second.playsRecordings == y.second.playsRecordings;
+                                                   });
+    };
+    if (sequencesDirty || !sameLayout (playMap, cachedPlayMap))
+    {
+        cachedPatternSequence = compilePattern (view.getCurrentPattern(), playMap, view.getSwing());
+        cachedSongSequence = compileSong (view, playMap, view.getSwing());
+        cachedPlayMap = playMap;
+        sequencesDirty = false;
+        ++sequenceCompiles;
+    }
+    snap->patternSequence = cachedPatternSequence;
+    snap->songSequence = cachedSongSequence;
     for (std::pair<const int, std::vector<ClipLevel>>& levels : compileClipLevels (view, playMap))
     {
         snap->channels[(size_t) levels.first].clipLevels = std::move (levels.second);
@@ -804,7 +824,6 @@ void Engine::rebuildNow()
 {
     cancelPendingUpdate();
     updateMappedControllers();
-    renderer.publish (buildSnapshot());
     auto snapshot = buildSnapshot();
     outputLatency = snapshot->outputLatency;
     renderer.publish (std::move (snapshot));
@@ -836,7 +855,16 @@ void Engine::modelChanged (const juce::ValueTree& changed)
     for (auto t = changed; t.isValid(); t = t.getParent())
         if (t.hasType (ids::UI_STATE))
             return; // UI-only data never affects audio
+    sequencesDirty = true;
     triggerAsyncUpdate();
+}
+
+bool Engine::isLevelOnlyChange (const juce::ValueTree& t, const juce::Identifier& property)
+{
+    // levels the renderer applies itself; the note sequences do not depend on them
+    if (t.hasType (ids::CHANNEL) || t.hasType (ids::INSERT))
+        return property == ids::volume || property == ids::pan || property == ids::mute || property == ids::solo;
+    return t.hasType (ids::PROJECT) && property == ids::masterVolume;
 }
 
 void Engine::valueTreePropertyChanged (juce::ValueTree& t, const juce::Identifier& property)
@@ -860,6 +888,11 @@ void Engine::valueTreePropertyChanged (juce::ValueTree& t, const juce::Identifie
             recordAutomationValue ("master/volume", (float) t[property]);
         else if (t.hasType (ids::PROJECT) && property == ids::bpm)
             recordAutomationValue ("tempo", (float) (((double) t[property] - kAutomationMinBpm) / (kAutomationMaxBpm - kAutomationMinBpm)));
+    }
+    if (isLevelOnlyChange (t, property))
+    {
+        triggerAsyncUpdate(); // a new snapshot, but the note sequences stay
+        return;
     }
     modelChanged (t);
 }
