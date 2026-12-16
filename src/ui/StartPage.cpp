@@ -426,6 +426,14 @@ void StartPage::showMenu (const juce::String& path)
          });
     add (TRANS ("Show in folder"), file.existsAsFile(), [file] (StartPage&) { file.revealToUser(); });
     menu.addSeparator();
+    add (TRANS ("Choose cover image..."), file.existsAsFile(),
+         [file] (StartPage& page) { juce::NullCheckedInvocation::invoke (page.onChooseCover, file); });
+    if (previews[path].cover.isValid())
+    {
+        add (TRANS ("Remove cover image"), file.existsAsFile(),
+             [file] (StartPage& page) { juce::NullCheckedInvocation::invoke (page.onRemoveCover, file); });
+    }
+    menu.addSeparator();
     add (TRANS ("Remove from the list"), true,
          [path] (StartPage& page)
          {

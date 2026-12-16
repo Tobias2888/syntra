@@ -22,6 +22,8 @@ public:
     std::function<void()> onNextTab;
     std::function<void()> onAbout;
     std::function<void (const juce::File&)> onOpenProject;
+    std::function<void (const juce::File&)> onChooseCover;
+    std::function<void (const juce::File&)> onRemoveCover;
 
     void refresh();
     void setSongTabs (SongTabs& tabs);

@@ -456,6 +456,8 @@ private:
             }
         };
         shell->startPage.onOpenProject = [this] (const juce::File& file) { later ([this, file] { openProject (file); }); };
+        shell->startPage.onChooseCover = [this] (const juce::File& file) { chooseCoverOf (file); };
+        shell->startPage.onRemoveCover = [this] (const juce::File& file) { changeCoverOf (file, {}); };
         shell->startPage.onAbout = [this] { showAbout(); };
         shell->tabs.onMove = [this] (int from, int to) { moveSong (from, to); };
         shell->tabs.onHome = [this] { later ([this] { activateSong (std::nullopt); }); };
@@ -818,6 +820,70 @@ private:
                                       showError (TRANS ("Could not open the image"), image.getFullPathName());
                                   }
                               });
+    }
+
+    void chooseCoverOf (const juce::File& file)
+    {
+        chooser = std::make_unique<juce::FileChooser> (
+            TRANS ("Choose cover image"), juce::File::getSpecialLocation (juce::File::userPicturesDirectory), "*.png;*.jpg;*.jpeg;*.gif");
+        chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                              [this, file] (const juce::FileChooser& result)
+                              {
+                                  if (result.getResult() != juce::File())
+                                  {
+                                      changeCoverOf (file, result.getResult());
+                                  }
+                              });
+    }
+
+    bool applyCover (Project& project, const juce::File& image, juce::UndoManager* undo)
+    {
+        if (image == juce::File())
+        {
+            removeCover (project, undo);
+            return true;
+        }
+        if (setCover (project, image, undo))
+            return true;
+
+        showError (TRANS ("Could not open the image"), image.getFullPathName());
+        return false;
+    }
+
+    void changeCoverOf (const juce::File& file, const juce::File& image)
+    {
+        const Song* open = findSongWithFile (file);
+        if (open != nullptr)
+        {
+            const bool hadChanges = open->changes->hasChanges();
+            juce::UndoManager& undo = open->project->getUndoManager();
+            undo.beginNewTransaction (image == juce::File() ? TRANS ("Remove cover image") : TRANS ("Choose cover image"));
+            if (!applyCover (*open->project, image, &undo))
+                return;
+            if (!hadChanges)
+            {
+                saveTo (open->id, file, {});
+                shell->startPage.refresh();
+                return;
+            }
+        }
+
+        juce::String error;
+        const std::unique_ptr<Project> stored = io::loadProject (file, error);
+        if (stored == nullptr)
+        {
+            showError (TRANS ("Could not open the project"), error);
+            return;
+        }
+        if (!applyCover (*stored, image, nullptr))
+            return;
+
+        const juce::Result result = io::saveProject (*stored, file);
+        if (result.failed())
+        {
+            showError (TRANS ("Could not save the project"), result.getErrorMessage());
+        }
+        shell->startPage.refresh();
     }
 
     void showMessage (const juce::MessageBoxOptions& options, std::function<void (int)> onResult)
