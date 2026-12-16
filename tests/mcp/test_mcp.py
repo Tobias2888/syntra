@@ -9,6 +9,8 @@ import socket
 import subprocess
 import sys
 import tempfile
+import queue
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -89,12 +91,16 @@ def main():
         check(post(port, None, {"jsonrpc": "2.0", "id": 1, "method": "ping"})[0] == 401, "no token -> 401")
         check(post(port, "wrong", {"jsonrpc": "2.0", "id": 1, "method": "ping"})[0] == 401, "wrong token -> 401")
         check(post(port, token, {"jsonrpc": "2.0", "id": 1, "method": "ping"}, {"Origin": "https://evil.example"})[0] == 403, "foreign Origin -> 403")
-        req = urllib.request.Request(f"http://127.0.0.1:{port}/mcp", method="GET")
-        try:
-            urllib.request.urlopen(req, timeout=5); get_status = 200
-        except urllib.error.HTTPError as e:
-            get_status = e.code
-        check(get_status == 405, "GET -> 405")
+        def get_status(headers):
+            req = urllib.request.Request(f"http://127.0.0.1:{port}/mcp", method="GET", headers=headers)
+            try:
+                urllib.request.urlopen(req, timeout=5)
+                return 200
+            except urllib.error.HTTPError as e:
+                return e.code
+        check(get_status({}) == 401, "GET without token -> 401")
+        check(get_status({"Authorization": f"Bearer {token}"}) == 405, "GET without session -> 405 (no event stream)")
+        check(get_status({"Authorization": f"Bearer {token}", "Mcp-Session-Id": "nope"}) == 404, "GET with unknown session -> 404")
 
         # --- legacy handshake
         status, body, headers = post(port, token, {"jsonrpc": "2.0", "id": 1, "method": "initialize",
@@ -108,6 +114,36 @@ def main():
                                {"Mcp-Session-Id": session, "MCP-Protocol-Version": "2025-06-18"})
         names = [t["name"] for t in body["result"]["tools"]]
         check(status == 200 and "set_steps" in names and "render" in names, f"legacy tools/list ({len(names)} tools)")
+
+        # --- legacy: subscribe to the project and get notifications on the event stream (GET /mcp)
+        check(body is not None, "legacy session ready")
+        status, body, _ = post(port, token, {"jsonrpc": "2.0", "id": 4, "method": "resources/subscribe", "params": {"uri": "syntra://project"}},
+                               {"Mcp-Session-Id": session, "MCP-Protocol-Version": "2025-06-18"})
+        check(status == 200 and "result" in body, "resources/subscribe")
+        events = queue.Queue()
+
+        def read_stream():
+            req = urllib.request.Request(f"http://127.0.0.1:{port}/mcp", headers={
+                "Authorization": f"Bearer {token}", "Accept": "text/event-stream", "Mcp-Session-Id": session})
+            try:
+                with urllib.request.urlopen(req, timeout=20) as r:
+                    for raw in r:
+                        line = raw.decode().strip()
+                        if line.startswith("data:"):
+                            events.put(json.loads(line[5:]))
+            except Exception as e:  # closed at the end of the test
+                events.put({"error": str(e)})
+
+        threading.Thread(target=read_stream, daemon=True).start()
+        time.sleep(0.3)
+        post(port, token, {"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "set_tempo", "arguments": {"bpm": 133}}},
+             {"Mcp-Session-Id": session, "MCP-Protocol-Version": "2025-06-18"})
+        try:
+            note = events.get(timeout=5)
+        except queue.Empty:
+            note = {}
+        check(note.get("method") == "notifications/resources/updated" and note.get("params", {}).get("uri") == "syntra://project",
+              f"project change is notified on the event stream ({note})")
 
         # --- modern protocol
         status, body, _ = modern(port, token, "server/discover")
@@ -182,6 +218,33 @@ def main():
         if len(replies) == 3:
             check("Kick" in replies[1]["result"]["content"][0]["text"], "bridge: legacy tool call works")
             check(replies[2]["result"].get("resultType") == "complete", "bridge: modern tool call works")
+
+        # bridge passes notifications on to stdout
+        bridge = subprocess.Popen([a.bridge, "--port", str(port), "--token", token], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        out = queue.Queue()
+        threading.Thread(target=lambda: [out.put(l) for l in bridge.stdout], daemon=True).start()
+        for l in [{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "b", "version": "1"}}},
+                  {"jsonrpc": "2.0", "method": "notifications/initialized"},
+                  {"jsonrpc": "2.0", "id": 2, "method": "resources/subscribe", "params": {"uri": "syntra://project"}}]:
+            bridge.stdin.write(json.dumps(l) + "\n")
+            bridge.stdin.flush()
+        time.sleep(1.0)
+        tool(port, token, "set_tempo", {"bpm": 120})
+        got = False
+        deadline = time.time() + 6
+        while time.time() < deadline and not got:
+            try:
+                got = "notifications/resources/updated" in out.get(timeout=0.5)
+            except queue.Empty:
+                pass
+        check(got, "bridge: project change notification arrives on stdout")
+        bridge.stdin.close()
+        try:
+            bridge.wait(timeout=10)
+            check(True, "bridge exits when stdin closes")
+        except subprocess.TimeoutExpired:
+            bridge.kill()
+            check(False, "bridge exits when stdin closes")
 
         proc = subprocess.run([a.bridge, "--port", str(free_port()), "--token", token],
                               input=json.dumps({"jsonrpc": "2.0", "id": 9, "method": "ping"}) + "\n", capture_output=True, text=True, timeout=30)

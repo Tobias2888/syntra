@@ -9,7 +9,11 @@
 #include "model/Model.h"
 
 #include <chrono>
+#include <condition_variable>
+#include <deque>
 #include <future>
+#include <map>
+#include <mutex>
 
 namespace syntra::mcp
 {
@@ -38,13 +42,16 @@ namespace
         return info;
     }
 
-    juce::var capabilities()
+    juce::var capabilities (bool sessions)
     {
         auto caps = obj();
         auto tools = obj();
         tools.getDynamicObject()->setProperty ("listChanged", false);
         caps.getDynamicObject()->setProperty ("tools", tools);
-        caps.getDynamicObject()->setProperty ("resources", obj());
+        auto resources = obj();
+        // legacy sessions can subscribe to syntra://project and get notifications/resources/updated on GET /mcp
+        resources.getDynamicObject()->setProperty ("subscribe", sessions);
+        caps.getDynamicObject()->setProperty ("resources", resources);
         return caps;
     }
 
@@ -186,6 +193,7 @@ HttpResponse Dispatcher::handle (const HttpRequest& request)
 
     int httpStatus = 200;
     juce::var error;
+    currentSession = modern ? juce::String() : request.sessionIdHeader;
     auto result = handleMethod (method, params, modern, httpStatus, response.sessionId, error);
 
     if (!error.isVoid())
@@ -218,7 +226,7 @@ juce::var Dispatcher::handleMethod (const juce::String& method, const juce::var&
         newSession = juce::Uuid().toDashedString();
         sessions.insert (newSession);
         r->setProperty ("protocolVersion", kLegacyVersions.contains (requested) ? requested : kLegacyVersions[0]);
-        r->setProperty ("capabilities", capabilities());
+        r->setProperty ("capabilities", capabilities (true));
         r->setProperty ("serverInfo", serverInfo());
         r->setProperty ("instructions", kInstructions);
         return result;
@@ -227,7 +235,7 @@ juce::var Dispatcher::handleMethod (const juce::String& method, const juce::var&
     if (method == "server/discover")
     {
         r->setProperty ("supportedVersions", juce::Array<juce::var>{kModernVersion});
-        r->setProperty ("capabilities", capabilities());
+        r->setProperty ("capabilities", capabilities (false));
         r->setProperty ("instructions", kInstructions);
         r->setProperty ("ttlMs", 3600000);
         r->setProperty ("cacheScope", "public");
@@ -278,6 +286,26 @@ juce::var Dispatcher::handleMethod (const juce::String& method, const juce::var&
         return result;
     }
 
+    if (method == "resources/subscribe" || method == "resources/unsubscribe")
+    {
+        if (currentSession.isEmpty())
+        {
+            error = makeError (-32601, "Subscriptions need a session (initialize, Mcp-Session-Id); stateless clients poll resources/read");
+            return {};
+        }
+        const auto uri = params["uri"].toString();
+        if (uri != "syntra://project")
+        {
+            error = makeError (-32602, "Only syntra://project can be subscribed to");
+            return {};
+        }
+        if (method == "resources/subscribe")
+            subscriptions[currentSession].insert (uri);
+        else
+            subscriptions[currentSession].erase (uri);
+        return result;
+    }
+
     if (method == "resources/read")
     {
         auto read = readResource (params, error);
@@ -291,6 +319,15 @@ juce::var Dispatcher::handleMethod (const juce::String& method, const juce::var&
 
     error = makeError (-32601, "Method not found: " + method);
     return {};
+}
+
+juce::StringArray Dispatcher::sessionsSubscribedTo (const juce::String& uri) const
+{
+    juce::StringArray result;
+    for (auto& [session, uris] : subscriptions)
+        if (uris.count (uri) > 0 && sessions.count (session) > 0)
+            result.add (session);
+    return result;
 }
 
 juce::var Dispatcher::callTool (const juce::var& params, juce::var& error)
@@ -457,7 +494,100 @@ struct Server::Impl
 {
     httplib::Server http;
     std::atomic<bool> shuttingDown{false};
+
+    // event streams (GET /mcp) per legacy session
+    struct Stream
+    {
+        std::deque<std::string> events;
+        bool closed = false;
+    };
+    std::mutex streamLock;
+    std::condition_variable streamWake;
+    std::multimap<juce::String, std::shared_ptr<Stream>> streams;
+
+    void push (const juce::String& session, const std::string& event)
+    {
+        {
+            const std::lock_guard<std::mutex> lock (streamLock);
+            auto range = streams.equal_range (session);
+            for (auto it = range.first; it != range.second; ++it)
+                if (it->second->events.size() < 256) // a client that stopped reading
+                    it->second->events.push_back (event);
+        }
+        streamWake.notify_all();
+    }
+
+    void closeAll()
+    {
+        {
+            const std::lock_guard<std::mutex> lock (streamLock);
+            for (auto& [session, stream] : streams)
+                stream->closed = true;
+        }
+        streamWake.notify_all();
+    }
+
+    /** Watches the host's project and tells subscribed sessions when it changed (message thread). */
+    struct ProjectWatcher final : juce::Timer, juce::ValueTree::Listener
+    {
+        ProjectWatcher (Impl& i, std::shared_ptr<Dispatcher> d) : impl (i), dispatcher (std::move (d)) { startTimer (100); }
+        ~ProjectWatcher() override { watched.removeListener (this); }
+
+        void timerCallback() override
+        {
+            auto* host = getHost();
+            if (host == nullptr)
+                return;
+            auto state = host->getProject().getState();
+            if (state != watched)
+            {
+                watched.removeListener (this);
+                watched = state;
+                watched.addListener (this);
+                dirty = dirty || lastSent > 0; // another project (opened, new tab): counts as a change
+            }
+            const auto now = juce::Time::getMillisecondCounter();
+            if (!dirty || now - lastSent < 500) // at most twice a second
+                return;
+            dirty = false;
+            lastSent = now;
+            auto params = new juce::DynamicObject();
+            params->setProperty ("uri", "syntra://project");
+            auto note = new juce::DynamicObject();
+            note->setProperty ("jsonrpc", "2.0");
+            note->setProperty ("method", "notifications/resources/updated");
+            note->setProperty ("params", juce::var (params));
+            const auto text = juce::JSON::toString (juce::var (note), true); // one line: SSE data
+            for (auto& session : dispatcher->sessionsSubscribedTo ("syntra://project"))
+                impl.push (session, "event: message\ndata: " + text.toStdString() + "\n\n");
+        }
+        void changed (const juce::ValueTree& t)
+        {
+            for (auto p = t; p.isValid(); p = p.getParent())
+                if (p.hasType (ids::UI_STATE))
+                    return; // window layout, zoom ...: not part of the project's content
+            dirty = true;
+            if (lastSent == 0)
+                lastSent = 1;
+        }
+        void valueTreePropertyChanged (juce::ValueTree& t, const juce::Identifier&) override { changed (t); }
+        void valueTreeChildAdded (juce::ValueTree& t, juce::ValueTree&) override { changed (t); }
+        void valueTreeChildRemoved (juce::ValueTree& t, juce::ValueTree&, int) override { changed (t); }
+        void valueTreeChildOrderChanged (juce::ValueTree& t, int, int) override { changed (t); }
+
+        Impl& impl;
+        std::shared_ptr<Dispatcher> dispatcher;
+        juce::ValueTree watched;
+        bool dirty = false;
+        juce::uint32 lastSent = 0;
+    };
+    std::unique_ptr<ProjectWatcher> watcher;
 };
+
+void Server::notify (const juce::String& sessionId, const juce::var& notification)
+{
+    impl->push (sessionId, "event: message\ndata: " + juce::JSON::toString (notification, true).toStdString() + "\n\n");
+}
 
 Server::Server() : impl (std::make_unique<Impl>()), dispatcher (std::make_shared<Dispatcher>()) {}
 
@@ -567,11 +697,67 @@ juce::String Server::start (int portToUse, const juce::String& bearerToken)
                              res.set_content (out.body.toStdString(), out.contentType.toStdString());
                      });
 
+    // Event stream for a legacy session: server-to-client notifications (resources/updated). Stateless clients
+    // (2026-07-28) have no session and get 405, as before.
     impl->http.Get ("/mcp",
-                    [] (const httplib::Request&, httplib::Response& res)
+                    [d, checkRequest, onMessageThread, implPtr] (const httplib::Request& req, httplib::Response& res)
                     {
-                        res.status = 405;
-                        res.set_header ("Allow", "POST, DELETE");
+                        if (!checkRequest (req, res))
+                            return;
+                        const juce::String session (req.get_header_value ("Mcp-Session-Id"));
+                        HttpResponse known;
+                        if (session.isEmpty() ||
+                            !onMessageThread (
+                                [d, session]
+                                {
+                                    HttpResponse r;
+                                    r.status = d->hasSession (session) ? 200 : 404;
+                                    return r;
+                                },
+                                known) ||
+                            known.status != 200)
+                        {
+                            res.status = session.isEmpty() ? 405 : 404;
+                            res.set_header ("Allow", "POST, DELETE");
+                            return;
+                        }
+
+                        auto stream = std::make_shared<Impl::Stream>();
+                        {
+                            const std::lock_guard<std::mutex> lock (implPtr->streamLock);
+                            implPtr->streams.insert ({session, stream});
+                        }
+                        res.set_header ("Cache-Control", "no-cache");
+                        res.set_chunked_content_provider (
+                            "text/event-stream",
+                            [implPtr, stream] (size_t, httplib::DataSink& sink)
+                            {
+                                std::deque<std::string> ready;
+                                {
+                                    std::unique_lock<std::mutex> lock (implPtr->streamLock);
+                                    implPtr->streamWake.wait_for (lock, std::chrono::seconds (15),
+                                                                  [&] { return !stream->events.empty() || stream->closed; });
+                                    if (stream->closed || implPtr->shuttingDown.load())
+                                        return false;
+                                    ready.swap (stream->events);
+                                }
+                                if (ready.empty())
+                                    ready.push_back (": keep-alive\n\n");
+                                for (auto& event : ready)
+                                    if (!sink.write (event.data(), event.size()))
+                                        return false;
+                                return true;
+                            },
+                            [implPtr, session, stream] (bool)
+                            {
+                                const std::lock_guard<std::mutex> lock (implPtr->streamLock);
+                                for (auto it = implPtr->streams.begin(); it != implPtr->streams.end(); ++it)
+                                    if (it->second == stream)
+                                    {
+                                        implPtr->streams.erase (it);
+                                        break;
+                                    }
+                            });
                     });
 
     impl->http.Delete ("/mcp",
@@ -601,6 +787,8 @@ juce::String Server::start (int portToUse, const juce::String& bearerToken)
     if (!impl->http.bind_to_port ("127.0.0.1", port))
         return "Could not listen on 127.0.0.1:" + juce::String (port) + " (is the port in use?)";
 
+    if (juce::MessageManager::existsAndIsCurrentThread())
+        impl->watcher = std::make_unique<Impl::ProjectWatcher> (*impl, dispatcher);
     running = true;
     thread = std::thread (
         [this]
@@ -616,7 +804,10 @@ void Server::stop()
     if (impl != nullptr)
     {
         impl->shuttingDown = true;
+        impl->closeAll();
         impl->http.stop();
+        if (juce::MessageManager::existsAndIsCurrentThread())
+            impl->watcher.reset();
     }
     if (thread.joinable())
         thread.join();

@@ -9,8 +9,12 @@
 
 #include "io/AppSettings.h"
 
+#include <atomic>
+#include <chrono>
 #include <iostream>
+#include <mutex>
 #include <string>
+#include <thread>
 
 namespace
 {
@@ -32,11 +36,91 @@ std::string headerValue (const juce::String& v)
     return v.toStdString();
 }
 
+std::mutex outputLock; // replies (main thread) and notifications (event thread) never interleave
+
 void writeLine (const std::string& s)
 {
+    const std::lock_guard<std::mutex> lock (outputLock);
     std::cout << s << "\n";
     std::cout.flush();
 }
+
+/** Reads the session's event stream (GET /mcp) and passes notifications on to stdout. Reconnects while the session is
+    the current one; ends when the session changes or the bridge exits. */
+class EventStream
+{
+public:
+    EventStream (int p, juce::String t) : port (p), token (std::move (t)) {}
+    ~EventStream() { stop(); }
+
+    void follow (const juce::String& sessionId)
+    {
+        if (sessionId == current)
+            return;
+        stop();
+        current = sessionId;
+        if (sessionId.isEmpty())
+            return;
+        running = true;
+        thread = std::thread ([this, sessionId] { run (sessionId); });
+    }
+
+    void stop()
+    {
+        running = false;
+        {
+            const std::lock_guard<std::mutex> lock (clientLock);
+            if (client != nullptr)
+                client->stop();
+        }
+        if (thread.joinable())
+            thread.join();
+        current = {};
+    }
+
+private:
+    void run (const juce::String sessionId)
+    {
+        while (running.load())
+        {
+            {
+                const std::lock_guard<std::mutex> lock (clientLock);
+                client = std::make_unique<httplib::Client> ("127.0.0.1", port);
+                client->set_read_timeout (60, 0); // the server sends a keep-alive every 15 s
+            }
+            httplib::Headers headers{{"Authorization", "Bearer " + token.toStdString()},
+                                     {"Accept", "text/event-stream"},
+                                     {"Mcp-Session-Id", sessionId.toStdString()}};
+            std::string pending;
+            auto res = client->Get ("/mcp", headers,
+                                    [&] (const char* data, size_t length)
+                                    {
+                                        pending.append (data, length);
+                                        for (size_t end; (end = pending.find ("\n\n")) != std::string::npos;)
+                                        {
+                                            const auto event = pending.substr (0, end);
+                                            pending.erase (0, end + 2);
+                                            for (const auto& l :
+                                                 juce::StringArray::fromLines (juce::String::fromUTF8 (event.data(), (int) event.size())))
+                                                if (l.startsWith ("data:"))
+                                                    writeLine (l.substring (5).trim().toStdString());
+                                        }
+                                        return running.load();
+                                    });
+            if (res && (res->status == 404 || res->status == 405))
+                return; // session gone or no event streams: nothing to follow
+            for (int i = 0; i < 20 && running.load(); ++i)
+                std::this_thread::sleep_for (std::chrono::milliseconds (100));
+        }
+    }
+
+    int port;
+    juce::String token, current;
+    std::atomic<bool> running{false};
+    std::mutex clientLock;
+    std::unique_ptr<httplib::Client> client;
+    std::thread thread;
+};
 
 void writeError (const juce::var& id, int code, const juce::String& message)
 {
@@ -81,6 +165,7 @@ int main (int argc, char* argv[])
     client.set_write_timeout (30, 0);
 
     juce::String sessionId, legacyVersion;
+    EventStream events (port, token);
     std::string line;
     while (std::getline (std::cin, line))
     {
@@ -150,6 +235,8 @@ int main (int argc, char* argv[])
 
         if (!res->body.empty())
             writeLine (res->body);
+        if (method == "notifications/initialized" || (sessionId.isEmpty() && modernVersion.isEmpty()))
+            events.follow (sessionId); // legacy session ready: start following its notifications
         else if (isRequest && res->status >= 400)
             writeError (msg["id"], -32603, "HTTP error " + juce::String (res->status));
     }
