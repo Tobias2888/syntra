@@ -119,6 +119,8 @@ def main():
         # --- make a beat and listen to it
         r = tool(port, token, "add_channel", {"name": "Kick", "processorType": "builtin:testtone"})
         check(not r["isError"], "add_channel")
+        pat = tool(port, token, "get_pattern", {})
+        check(not pat["isError"] and "Kick" in json.dumps(pat.get("structuredContent", {})), "add_channel puts the channel into the current pattern")
         r = tool(port, token, "set_steps", {"channel": "Kick", "steps": "x---x---x---x---", "key": "A3"})
         check(not r["isError"] and r["structuredContent"]["hits"] == 4, "set_steps")
         r = tool(port, token, "render", {"mode": "pattern", "tailSeconds": 0.5, "fileName": "e2e"})

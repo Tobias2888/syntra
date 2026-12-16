@@ -561,10 +561,13 @@ namespace
                  return ToolResult::text ("Current pattern: " + p.getName());
              });
 
-        add ("add_channel", "Add a channel (instrument) to the channel rack. See list_processors for processorType values.",
+        add ("add_channel",
+             "Add a channel (instrument) to the channel rack of a pattern (default: the current one; the rack shows the "
+             "channels of the open pattern). See list_processors for processorType values.",
              schemaObject ({{"name", schemaString ("Channel name, e.g. Kick")},
                             {"processorType", schemaString ("e.g. builtin:testtone (see list_processors)")},
-                            {"insert", schemaInteger ("Mixer insert to route to (default 0 = master)")}},
+                            {"insert", schemaInteger ("Mixer insert to route to (default 0 = master)")},
+                            {"pattern", schemaString ("Pattern name or id whose rack gets the channel (default: current)")}},
                            {"name", "processorType"}),
              true,
              [] (const juce::var& args)
@@ -575,6 +578,9 @@ namespace
                  auto ch = project().addChannel (text (args, "name"), type, um());
                  if (has (args, "insert"))
                      ch.setMixerInsert ((int) number (args, "insert", 0), um());
+                 // an (empty) note list puts the channel into that pattern's rack (issue #68)
+                 if (has (args, "pattern") || project().getCurrentPattern().isValid())
+                     findPattern (args).getNoteList (ch.getId(), true, um());
                  return ToolResult::json (channelToVar (ch));
              });
 
