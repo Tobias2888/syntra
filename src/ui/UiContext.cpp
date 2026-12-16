@@ -2,6 +2,7 @@
 
 #include "content/InstrumentDownload.h"
 #include "ui/AudioInputs.h"
+#include "ui/ChannelActions.h"
 #include "ui/InstrumentSounds.h"
 
 namespace syntra
@@ -67,7 +68,15 @@ int UiContext::getSelectedInsert() const
     return project.getInsert (index).isValid() ? index : 0;
 }
 
-void UiContext::selectPattern (const juce::String& id) { project.setCurrentPattern (id, nullptr); }
+void UiContext::selectPattern (const juce::String& id)
+{
+    project.setCurrentPattern (id, nullptr);
+    const std::vector<Channel> channels = getPatternChannels (project, project.getCurrentPattern());
+    if (!channels.empty() && std::find (channels.begin(), channels.end(), getSelectedChannel()) == channels.end())
+    {
+        selectChannel (channels.front().getId());
+    }
+}
 
 void UiContext::selectChannel (const juce::String& id) { project.setSelectedChannel (id); }
 

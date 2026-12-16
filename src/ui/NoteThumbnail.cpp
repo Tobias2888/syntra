@@ -12,7 +12,8 @@ void drawPatternNotes (juce::Graphics& g, const Pattern& pattern, juce::Rectangl
     int row = 0;
     int lowest = 127;
     int highest = 0;
-    const std::vector<NoteList> lists = pattern.getNoteLists();
+    std::vector<NoteList> lists = pattern.getNoteLists();
+    lists.erase (std::remove_if (lists.begin(), lists.end(), [] (const NoteList& list) { return list.getNotes().empty(); }), lists.end());
     const bool melodic = lists.size() == 1;
     for (const NoteList& list : lists)
     {

@@ -48,7 +48,7 @@ namespace
     constexpr int kDragScrollSpeed = 8;
 } // namespace
 
-class PatternPicker final : public juce::Component
+class PatternPicker final : public juce::Component, public juce::DragAndDropTarget, public juce::FileDragAndDropTarget
 {
 public:
     explicit PatternPicker (UiContext& c) : context (c)
@@ -99,8 +99,53 @@ public:
 
     void refresh()
     {
-        setSize (getWidth(), static_cast<int> (context.project.getPatterns().size()) * kPickerRowHeight);
+        const int rowsHeight = static_cast<int> (context.project.getPatterns().size()) * kPickerRowHeight;
+        setSize (getWidth(), juce::jmax (rowsHeight + kPickerRowHeight / 2, getParentHeight()));
         repaint();
+    }
+
+    bool isInterestedInDragSource (const SourceDetails& details) override
+    {
+        const std::optional<Asset> asset = Asset::fromDescription (details.description);
+        return asset.has_value() && asset->fitsPattern();
+    }
+
+    void itemDragMove (const SourceDetails& details) override
+    {
+        juce::Viewport* viewport = findParentComponentOfClass<juce::Viewport>();
+        if (viewport != nullptr)
+        {
+            const juce::Point<int> position = viewport->getLocalPoint (this, details.localPosition);
+            viewport->autoScroll (position.x, position.y, kPickerRowHeight / 2, kDragScrollSpeed);
+        }
+        dropRow = getDropRow (details.localPosition.y);
+        repaint();
+    }
+
+    void itemDragExit (const SourceDetails&) override
+    {
+        dropRow.reset();
+        repaint();
+    }
+
+    void itemDropped (const SourceDetails& details) override
+    {
+        const std::optional<Asset> asset = Asset::fromDescription (details.description);
+        itemDragExit (details);
+        if (asset.has_value())
+        {
+            addAssets ({*asset}, getDropRow (details.localPosition.y));
+        }
+    }
+
+    bool isInterestedInFileDrag (const juce::StringArray& files) override { return !findSoundFiles (files).empty(); }
+    void fileDragMove (const juce::StringArray&, int x, int y) override { itemDragMove ({juce::var(), this, {x, y}}); }
+    void fileDragExit (const juce::StringArray&) override { itemDragExit ({juce::var(), this, {}}); }
+
+    void filesDropped (const juce::StringArray& files, int, int y) override
+    {
+        fileDragExit (files);
+        addAssets (findSoundFiles (files), getDropRow (y));
     }
 
     void paint (juce::Graphics& g) override
@@ -128,6 +173,20 @@ public:
             y += kPickerRowHeight;
         }
 
+        if (dropRow.has_value())
+        {
+            const juce::Rectangle<int> row (0, *dropRow * kPickerRowHeight, getWidth(), kPickerRowHeight);
+            const juce::Rectangle<float> area = row.toFloat().reduced (4.0f, 2.0f);
+            g.setColour (findColour (themeAccent).withAlpha (0.2f));
+            g.fillRoundedRectangle (area, 4.0f);
+            g.setColour (findColour (themeAccent));
+            g.drawRoundedRectangle (area.reduced (0.5f), 4.0f, 1.5f);
+            if (y == row.getY())
+            {
+                g.setFont (juce::FontOptions (12.0f));
+                g.drawText (TRANS ("New pattern"), area, juce::Justification::centred);
+            }
+        }
         deletions.paint (g);
         if (insertion.has_value())
         {
@@ -211,6 +270,27 @@ public:
     }
 
 private:
+    int getDropRow (int y) const { return juce::jlimit (0, static_cast<int> (context.project.getPatterns().size()), y / kPickerRowHeight); }
+
+    void addAssets (const std::vector<Asset>& assets, int row)
+    {
+        juce::UndoManager* undo = context.beginEdit (TRANS ("Add channel"));
+        const std::vector<Pattern> patterns = context.project.getPatterns();
+        const bool onPattern = row < static_cast<int> (patterns.size());
+        Pattern pattern = onPattern ? patterns[static_cast<size_t> (row)] : Pattern();
+        for (const Asset& asset : assets)
+        {
+            if (pattern.isValid())
+            {
+                addAssetToPattern (context, asset, pattern, undo);
+            }
+            else
+            {
+                pattern = addAssetPattern (context, asset, undo);
+            }
+        }
+    }
+
     juce::Rectangle<int> getRowOf (const juce::String& id) const
     {
         int y = 0;
@@ -313,6 +393,7 @@ private:
     NameEditor nameEditor;
     PopupBox propertiesBox;
     std::optional<int> insertion;
+    std::optional<int> dropRow;
     juce::Image dragImage;
     int dragY = 0;
     DeletionEffect deletions{*this};
@@ -2397,6 +2478,7 @@ void PlaylistView::resized()
     tools.removeFromRight (1);
     stretchButton.setBounds (tools.removeFromRight (74));
     pickerViewport.setBounds (area.removeFromLeft (kPickerWidth));
+    picker->refresh();
     picker->setSize (pickerViewport.getMaximumVisibleWidth(), picker->getHeight());
     canvas->setBounds (area);
 }

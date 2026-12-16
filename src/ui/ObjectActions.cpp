@@ -1,5 +1,7 @@
 #include "ui/ObjectActions.h"
 
+#include "ui/ChannelActions.h"
+
 namespace syntra
 {
 namespace
@@ -67,6 +69,17 @@ namespace
         return static_cast<int> (std::count_if (clips.begin(), clips.end(), [&patternId] (const Clip& clip)
                                                 { return clip.getKind() == "pattern" && clip.getRefId() == patternId; }));
     }
+
+    void selectNeighbour (UiContext& context, const juce::String& channelId)
+    {
+        const Channel selected = context.getSelectedChannel();
+        const juce::String shown = findNeighbourId (getPatternChannels (context.project, context.getSelectedPattern()), channelId);
+        const juce::String next = shown.isNotEmpty() ? shown : findNeighbourId (context.project.getChannels(), channelId);
+        if (selected.isValid() && selected.getId() == channelId && next.isNotEmpty())
+        {
+            context.selectChannel (next);
+        }
+    }
 } // namespace
 
 juce::PopupMenu createColourMenu (const std::vector<juce::uint32>& colours, const std::function<void (juce::Colour)>& onChoose)
@@ -87,14 +100,22 @@ juce::PopupMenu createColourMenu (const std::vector<juce::uint32>& colours, cons
     return menu;
 }
 
+void removeChannelFromPattern (UiContext& context, const juce::String& channelId)
+{
+    const Pattern pattern = context.getSelectedPattern();
+    if (!isInOtherPattern (context.project, pattern, channelId))
+    {
+        deleteChannel (context, channelId);
+        return;
+    }
+
+    selectNeighbour (context, channelId);
+    removeFromPattern (pattern, channelId, context.beginEdit (TRANS ("Remove from this pattern")));
+}
+
 void deleteChannel (UiContext& context, const juce::String& channelId)
 {
-    const juce::String next = findNeighbourId (context.project.getChannels(), channelId);
-    const bool wasSelected = context.getSelectedChannel().isValid() && context.getSelectedChannel().getId() == channelId;
-    if (wasSelected && next.isNotEmpty())
-    {
-        context.selectChannel (next);
-    }
+    selectNeighbour (context, channelId);
     context.project.removeChannel (channelId, context.beginEdit (TRANS ("Delete channel")));
 }
 
@@ -129,6 +150,24 @@ void askToDeleteChannel (UiContext& context, const juce::String& channelId, std:
              {
                  juce::NullCheckedInvocation::invoke (beforeDelete);
                  deleteChannel (context, channelId);
+             });
+}
+
+void askToRemoveChannel (UiContext& context, const juce::String& channelId, std::function<void()> beforeRemove)
+{
+    if (!isInOtherPattern (context.project, context.getSelectedPattern(), channelId))
+    {
+        askToDeleteChannel (context, channelId, std::move (beforeRemove));
+        return;
+    }
+
+    const juce::String name = context.project.findChannel (channelId).getName();
+    confirm (context, TRANS ("Remove from this pattern"),
+             TRANS ("Are you sure you want to remove \"%1\" from this pattern? Other patterns keep it.").replace ("%1", name) + "\n",
+             [&context, channelId, beforeRemove = std::move (beforeRemove)]
+             {
+                 juce::NullCheckedInvocation::invoke (beforeRemove);
+                 removeChannelFromPattern (context, channelId);
              });
 }
 

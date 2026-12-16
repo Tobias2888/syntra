@@ -14,5 +14,7 @@ juce::PopupMenu createColourMenu (const std::vector<juce::uint32>& colours, cons
 void deleteChannel (UiContext& context, const juce::String& channelId);
 void deletePattern (UiContext& context, const juce::String& patternId);
 void askToDeleteChannel (UiContext& context, const juce::String& channelId, std::function<void()> beforeDelete = {});
+void removeChannelFromPattern (UiContext& context, const juce::String& channelId);
+void askToRemoveChannel (UiContext& context, const juce::String& channelId, std::function<void()> beforeRemove = {});
 void askToDeletePattern (UiContext& context, const juce::String& patternId, std::function<void()> beforeDelete = {});
 } // namespace syntra

@@ -634,6 +634,7 @@ void BrowserPanel::buildProject (const juce::String& filter)
             continue;
 
         BrowserItem* item = new BrowserItem (channel.getName(), channel.getColourValue());
+        item->asset = Asset{Asset::Kind::Channel, channel.getId(), channel.getName()};
         item->onSelect = [this, id = channel.getId()] { context.selectChannel (id); };
         item->onOpen = [this] { juce::NullCheckedInvocation::invoke (context.showPanel, PanelId::PianoRoll); };
         item->onDelete = [this, id = channel.getId()] { askToDeleteChannel (context, id); };

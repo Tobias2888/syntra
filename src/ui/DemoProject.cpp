@@ -102,6 +102,7 @@ std::unique_ptr<Project> createDemoProject (const juce::File& drumKit)
 
     Pattern chords = addPattern (*project, "Chords", 0xff4ecdc4);
     NoteList chordNotes = chords.getNoteList (channels[5].getId(), true, nullptr);
+    chords.getNoteList (channels[7].getId(), true, nullptr);
     addChord (chordNotes, 0, kBar, {57, 60, 64, 67});
     addChord (chordNotes, kBar, kBar, {53, 57, 60, 64});
     addChord (chordNotes, kBar * 2, kBar, {55, 60, 64, 67});

@@ -387,17 +387,24 @@ public:
 
     void rename() { name.showEditor(); }
 
-    void askToDelete()
+    void askToDelete (bool fromSong = false)
     {
         const juce::Component::SafePointer<ChannelRow> self (this);
-        askToDeleteChannel (context, channelId,
-                            [self]
-                            {
-                                if (self != nullptr)
-                                {
-                                    juce::NullCheckedInvocation::invoke (self->onDeleted);
-                                }
-                            });
+        const std::function<void()> flash = [self]
+        {
+            if (self != nullptr)
+            {
+                juce::NullCheckedInvocation::invoke (self->onDeleted);
+            }
+        };
+        if (fromSong)
+        {
+            askToDeleteChannel (context, channelId, flash);
+        }
+        else
+        {
+            askToRemoveChannel (context, channelId, flash);
+        }
     }
 
     void toggleStep (int step) { steps.toggleStep (step); }
@@ -658,21 +665,35 @@ private:
 
     void addChannelItems (juce::PopupMenu& menu)
     {
-        const std::vector<Channel> channels = context.project.getChannels();
+        const std::vector<Channel> channels = getPatternChannels (context.project, context.getSelectedPattern());
         addMenuItem (menu, TRANS ("Clone channel"),
                      [] (ChannelRow& row)
                      {
                          UiContext& target = row.context;
-                         const Channel clone = cloneChannel (target.project, row.getChannel(), target.beginEdit (TRANS ("Clone channel")));
+                         juce::UndoManager* undo = target.beginEdit (TRANS ("Clone channel"));
+                         const Channel clone = cloneChannel (target.project, row.getChannel(), undo);
+                         addToPattern (target.getSelectedPattern(), clone.getId(), undo);
                          target.selectChannel (clone.getId());
                      });
-        addMenuItem (
-            menu, TRANS ("Move up"), [] (ChannelRow& row)
-            { moveChannel (row.getChannel(), -1, row.context.beginEdit (TRANS ("Move channel"))); }, channels.front().getId() != channelId);
-        addMenuItem (
-            menu, TRANS ("Move down"), [] (ChannelRow& row)
-            { moveChannel (row.getChannel(), 1, row.context.beginEdit (TRANS ("Move channel"))); }, channels.back().getId() != channelId);
+        addMenuItem (menu, TRANS ("Move up"), [] (ChannelRow& row) { row.move (-1); }, channels.front().getId() != channelId);
+        addMenuItem (menu, TRANS ("Move down"), [] (ChannelRow& row) { row.move (1); }, channels.back().getId() != channelId);
+        if (isInOtherPattern (context.project, context.getSelectedPattern(), channelId))
+        {
+            addMenuItem (menu, TRANS ("Remove from this pattern") + " (" + TRANS ("Del") + ")",
+                         [] (ChannelRow& row) { row.askToDelete(); });
+            addMenuItem (menu, TRANS ("Delete from all patterns"), [] (ChannelRow& row) { row.askToDelete (true); });
+            return;
+        }
         addMenuItem (menu, TRANS ("Delete channel") + " (" + TRANS ("Del") + ")", [] (ChannelRow& row) { row.askToDelete(); });
+    }
+
+    void move (int offset)
+    {
+        const Pattern pattern = context.getSelectedPattern();
+        const std::vector<Channel> channels = getPatternChannels (context.project, pattern);
+        const int index = static_cast<int> (std::find (channels.begin(), channels.end(), getChannel()) - channels.begin());
+        placeChannel (context.project, pattern, getChannel(), offset > 0 ? index + offset + 1 : index + offset,
+                      context.beginEdit (TRANS ("Move channel")));
     }
 
     void showMenu()
@@ -1343,7 +1364,8 @@ bool ChannelRack::runCommand (EditCommand command)
             setSelection ({});
             return true;
         }
-        if (selection.empty() && command == EditCommand::Delete && !keys.onAddButton && getSelectedChannelRow() != nullptr)
+        if (selection.empty() && command == EditCommand::Delete && !keys.onAddButton && getSelectedChannelRow() != nullptr &&
+            getSelectedChannelRow()->getId() == context.getSelectedChannel().getId())
         {
             getSelectedChannelRow()->askToDelete();
             return true;
@@ -1393,7 +1415,8 @@ int ChannelRack::getSelectedRow() const
 
 void ChannelRack::stepChannel (int offset, bool move)
 {
-    const std::vector<Channel> channels = context.project.getChannels();
+    const Pattern pattern = context.getSelectedPattern();
+    const std::vector<Channel> channels = getPatternChannels (context.project, pattern);
     const Channel selected = context.getSelectedChannel();
     for (int i = 0; i < static_cast<int> (channels.size()); ++i)
     {
@@ -1403,7 +1426,7 @@ void ChannelRack::stepChannel (int offset, bool move)
         if (move)
         {
             context.selectChannel (selected.getId());
-            moveChannel (selected, offset, context.beginEdit (TRANS ("Move channel")));
+            placeChannel (context.project, pattern, selected, offset > 0 ? target + 1 : target, context.beginEdit (TRANS ("Move channel")));
         }
         else
         {
@@ -1457,7 +1480,7 @@ void ChannelRack::paintOverChildren (juce::Graphics& g)
 bool ChannelRack::isInterestedInDragSource (const SourceDetails& details)
 {
     const std::optional<Asset> asset = Asset::fromDescription (details.description);
-    return asset.has_value() && asset->isPlayable();
+    return asset.has_value() && asset->fitsPattern();
 }
 
 void ChannelRack::itemDragMove (const SourceDetails& details)
@@ -1487,15 +1510,21 @@ void ChannelRack::itemDropped (const SourceDetails& details)
 
 void ChannelRack::dropAsset (const Asset& asset, Drop target, juce::UndoManager* undo)
 {
-    if (target.replace)
+    if (target.replace && asset.isPlayable())
     {
         const juce::String id = rows[static_cast<size_t> (target.index)]->getId();
         replaceChannelAsset (context, context.project.findChannel (id), asset, undo);
         return;
     }
 
-    const int last = static_cast<int> (context.project.getChannels().size());
-    moveChannel (addAssetChannel (context, asset, undo), target.index - last, undo);
+    const Pattern pattern = context.getSelectedPattern();
+    const std::vector<Channel> before = getPatternChannels (context.project, pattern);
+    const bool atEnd = target.index >= static_cast<int> (before.size());
+    const Channel next = atEnd ? Channel() : before[static_cast<size_t> (target.index)];
+    const Channel channel = addAssetChannel (context, asset, undo);
+    const std::vector<Channel> after = getPatternChannels (context.project, pattern);
+    const std::vector<Channel>::const_iterator position = atEnd ? after.end() : std::find (after.begin(), after.end(), next);
+    placeChannel (context.project, pattern, channel, static_cast<int> (position - after.begin()), undo);
 }
 
 bool ChannelRack::isInterestedInFileDrag (const juce::StringArray& files) { return !findSoundFiles (files).empty(); }
@@ -1524,7 +1553,11 @@ void ChannelRack::filesDropped (const juce::StringArray& files, int x, int y)
 
 void ChannelRack::reorderChannel (ChannelRow& row, const juce::MouseEvent& event, bool finished)
 {
-    const int index = row.getY() / kRowHeight;
+    if (std::exchange (carrying, carrying && !finished))
+        return;
+    if (!finished && !getLocalBounds().contains (event.getEventRelativeTo (this).getPosition()) && carryChannel (row, event))
+        return;
+
     if (!reorder.has_value())
     {
         reorder = Reorder{row.createComponentSnapshot (row.getNameArea()), 0};
@@ -1540,10 +1573,29 @@ void ChannelRack::reorderChannel (ChannelRow& row, const juce::MouseEvent& event
     if (!finished)
         return;
 
-    const int offset = getMoveOffset (index, drop->index);
+    const int target = drop->index;
     reorder.reset();
     drop.reset();
-    moveChannel (context.project.findChannel (row.getId()), offset, context.beginEdit (TRANS ("Move channel")));
+    placeChannel (context.project, context.getSelectedPattern(), context.project.findChannel (row.getId()), target,
+                  context.beginEdit (TRANS ("Move channel")));
+}
+
+bool ChannelRack::carryChannel (ChannelRow& row, const juce::MouseEvent& event)
+{
+    juce::DragAndDropContainer* container = juce::DragAndDropContainer::findParentDragContainerFor (this);
+    if (container == nullptr || container->isDragAndDropActive())
+        return false;
+
+    const Channel channel = context.project.findChannel (row.getId());
+    const juce::Image image = row.createComponentSnapshot (row.getNameArea()).convertedToFormat (juce::Image::ARGB);
+    const juce::Point<int> offset = row.getNameArea().getPosition() - event.getMouseDownPosition();
+    carrying = true;
+    reorder.reset();
+    drop.reset();
+    repaint();
+    container->startDragging (Asset{Asset::Kind::Channel, channel.getId(), channel.getName()}.toDescription(), &row,
+                              juce::ScaledImage (image), true, &offset, &event.source);
+    return true;
 }
 
 int ChannelRack::getInsertionIndex (int y) const
@@ -1602,7 +1654,7 @@ void ChannelRack::valuesChanged()
 
 void ChannelRack::modelChanged()
 {
-    const std::vector<Channel> channels = context.project.getChannels();
+    const std::vector<Channel> channels = getPatternChannels (context.project, context.getSelectedPattern());
     const bool unchanged =
         std::equal (rows.begin(), rows.end(), channels.begin(), channels.end(),
                     [] (const std::unique_ptr<ChannelRow>& row, const Channel& channel) { return row->getId() == channel.getId(); });
@@ -1806,6 +1858,25 @@ void ChannelRack::timerCallback()
     }
 }
 
+void ChannelRack::addSongChannels (juce::PopupMenu& menu, const std::function<void (const Asset&)>& choose) const
+{
+    const Pattern pattern = context.getSelectedPattern();
+    juce::PopupMenu others;
+    for (const Channel& channel : context.project.getChannels())
+    {
+        if (!isInPattern (pattern, channel.getId()))
+        {
+            others.addItem (channel.getName(),
+                            [choose, asset = Asset{Asset::Kind::Channel, channel.getId(), channel.getName()}] { choose (asset); });
+        }
+    }
+    if (others.getNumItems() == 0)
+        return;
+
+    menu.addSubMenu (TRANS ("Already in this song"), others);
+    menu.addSeparator();
+}
+
 void ChannelRack::showAddMenu()
 {
     const juce::Component::SafePointer<ChannelRack> self (this);
@@ -1817,21 +1888,15 @@ void ChannelRack::showAddMenu()
             addAssetChannel (self->context, asset, self->context.beginEdit (TRANS ("Add channel")));
         }
     };
+    addSongChannels (menu, choose);
     addInstrumentMenus (menu, choose);
     for (const BuiltinInfo& info : getBuiltins())
     {
         if (info.kind != ProcessorKind::Instrument || isHiddenInstrument (info))
             continue;
 
-        menu.addItem (info.displayName,
-                      [self, name = info.displayName, type = makeBuiltinProcessorType (info.typeId)]
-                      {
-                          if (self == nullptr)
-                              return;
-
-                          UiContext& target = self->context;
-                          target.selectChannel (target.project.addChannel (name, type, target.beginEdit (TRANS ("Add channel"))).getId());
-                      });
+        menu.addItem (info.displayName, [choose, asset = Asset{Asset::Kind::Instrument, makeBuiltinProcessorType (info.typeId),
+                                                               info.displayName}] { choose (asset); });
     }
 
     addPluginMenu (menu, Asset::Kind::Instrument, choose);

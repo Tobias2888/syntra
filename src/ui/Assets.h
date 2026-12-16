@@ -13,7 +13,8 @@ struct Asset
         Instrument,
         Effect,
         Sound,
-        Pattern
+        Pattern,
+        Channel
     };
 
     Kind kind;
@@ -24,6 +25,7 @@ struct Asset
     static std::optional<Asset> fromDescription (const juce::var& description);
 
     bool isPlayable() const { return kind == Kind::Instrument || kind == Kind::Sound; }
+    bool fitsPattern() const { return isPlayable() || kind == Kind::Channel; }
 };
 
 juce::File getSoundsFolder();
@@ -35,6 +37,8 @@ void removeUserFolder (const juce::File& folder);
 
 juce::int64 getSoundLength (UiContext& context, const juce::File& file);
 Channel addAssetChannel (UiContext& context, const Asset& asset, juce::UndoManager* undo);
+Channel addAssetToPattern (UiContext& context, const Asset& asset, const Pattern& pattern, juce::UndoManager* undo);
+Pattern addAssetPattern (UiContext& context, const Asset& asset, juce::UndoManager* undo);
 void replaceChannelAsset (UiContext& context, Channel channel, const Asset& asset, juce::UndoManager* undo);
 Clip addAssetClip (UiContext& context, const Asset& asset, int track, juce::int64 start, juce::UndoManager* undo);
 int addAssetEffect (MixerInsert insert, int slot, const Asset& asset, juce::UndoManager* undo);

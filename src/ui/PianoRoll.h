@@ -25,6 +25,7 @@ public:
 
 private:
     void modelChanged() override;
+    std::vector<Channel> getListedChannels() const;
 
     juce::ComboBox channelBox;
     juce::ComboBox snapBox;

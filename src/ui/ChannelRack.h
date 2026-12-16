@@ -102,6 +102,7 @@ private:
     void scrollBarMoved (juce::ScrollBar* bar, double start) override;
     void timerCallback() override;
     void showAddMenu();
+    void addSongChannels (juce::PopupMenu& menu, const std::function<void (const Asset&)>& choose) const;
     void rebuildRows (const std::vector<Channel>& channels);
     void setStepScroll (float newScroll);
     void scrollSteps (float pixels);
@@ -114,6 +115,7 @@ private:
     Drop findDrop (const SourceDetails& details) const;
     int getInsertionIndex (int y) const;
     void reorderChannel (ChannelRow& row, const juce::MouseEvent& event, bool finished);
+    bool carryChannel (ChannelRow& row, const juce::MouseEvent& event);
     void stepChannel (int offset, bool move);
     void paintLoop (juce::Graphics& g) const;
     void selectCells (const juce::MouseEvent& event, bool started);
@@ -149,6 +151,7 @@ private:
     std::optional<Drop> drop;
     std::optional<Pull> pull;
     std::optional<Reorder> reorder;
+    bool carrying = false;
     std::set<Cell> selection;
     std::set<Cell> selectionBeforeDrag;
     std::set<Cell> lastSelection;

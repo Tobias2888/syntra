@@ -16,10 +16,11 @@ namespace syntra
 {
 namespace
 {
-    constexpr std::array<std::pair<const char*, Asset::Kind>, 4> kKindNames{{{"instrument", Asset::Kind::Instrument},
+    constexpr std::array<std::pair<const char*, Asset::Kind>, 5> kKindNames{{{"instrument", Asset::Kind::Instrument},
                                                                              {"effect", Asset::Kind::Effect},
                                                                              {"sound", Asset::Kind::Sound},
-                                                                             {"pattern", Asset::Kind::Pattern}}};
+                                                                             {"pattern", Asset::Kind::Pattern},
+                                                                             {"channel", Asset::Kind::Channel}}};
     constexpr std::array<juce::uint32, 8> kPatternColours{0xffe07a5f, 0xff81b29a, 0xfff2cc8f, 0xffb388eb,
                                                           0xff4ecdc4, 0xffff6b9d, 0xffc7d36f, 0xff5fa8d3};
 
@@ -65,14 +66,25 @@ namespace
         }
     }
 
-    Pattern createAssetPattern (UiContext& context, const Asset& asset, const Channel& channel, juce::UndoManager* undo)
+    Channel createAssetChannel (UiContext& context, const Asset& asset, juce::UndoManager* undo)
     {
-        const size_t count = context.project.getPatterns().size();
-        Pattern pattern = context.project.addPattern (asset.name, undo);
-        pattern.setColour (juce::Colour (kPatternColours[count % kPatternColours.size()]), undo);
-        pattern.getNoteList (channel.getId(), true, undo);
-        pattern.setLengthTicks (context.getBarTicks(), undo);
-        return pattern;
+        if (asset.kind == Asset::Kind::Channel)
+            return context.project.findChannel (asset.value);
+
+        Channel channel = context.project.addChannel (asset.name, getProcessorType (asset), undo);
+        channel.setProcessorState (getProcessorState (asset), undo);
+        offerSounds (context, asset);
+        return channel;
+    }
+
+    void openAsset (UiContext& context, const Asset& asset, const Channel& channel)
+    {
+        context.selectChannel (channel.getId());
+        if (asset.kind == Asset::Kind::Instrument)
+        {
+            juce::NullCheckedInvocation::invoke (context.showPanel, PanelId::Instrument);
+            juce::NullCheckedInvocation::invoke (context.openInstrument, channel.getId());
+        }
     }
 } // namespace
 
@@ -160,16 +172,41 @@ juce::int64 getSoundLength (UiContext& context, const juce::File& file)
 
 Channel addAssetChannel (UiContext& context, const Asset& asset, juce::UndoManager* undo)
 {
-    Channel channel = context.project.addChannel (asset.name, getProcessorType (asset), undo);
-    channel.setProcessorState (getProcessorState (asset), undo);
-    context.selectChannel (channel.getId());
-    if (asset.kind == Asset::Kind::Instrument)
+    const Channel channel = addAssetToPattern (context, asset, context.getSelectedPattern(), undo);
+    if (channel.isValid())
     {
-        juce::NullCheckedInvocation::invoke (context.showPanel, PanelId::Instrument);
-        juce::NullCheckedInvocation::invoke (context.openInstrument, channel.getId());
+        openAsset (context, asset, channel);
     }
-    offerSounds (context, asset);
     return channel;
+}
+
+Channel addAssetToPattern (UiContext& context, const Asset& asset, const Pattern& pattern, juce::UndoManager* undo)
+{
+    const Channel channel = createAssetChannel (context, asset, undo);
+    if (!channel.isValid())
+        return channel;
+
+    addToPattern (pattern, channel.getId(), undo);
+    if (pattern == context.getSelectedPattern())
+    {
+        context.selectChannel (channel.getId());
+    }
+    return channel;
+}
+
+Pattern addAssetPattern (UiContext& context, const Asset& asset, juce::UndoManager* undo)
+{
+    const Channel channel = createAssetChannel (context, asset, undo);
+    if (!channel.isValid())
+        return {};
+
+    const size_t count = context.project.getPatterns().size();
+    Pattern pattern = context.project.addPattern (asset.name, undo);
+    pattern.setColour (juce::Colour (kPatternColours[count % kPatternColours.size()]), undo);
+    pattern.setLengthTicks (context.getBarTicks(), undo);
+    addToPattern (pattern, channel.getId(), undo);
+    context.selectPattern (pattern.getId());
+    return pattern;
 }
 
 void replaceChannelAsset (UiContext& context, Channel channel, const Asset& asset, juce::UndoManager* undo)
@@ -218,9 +255,10 @@ Clip addAssetClip (UiContext& context, const Asset& asset, int track, juce::int6
     }
 
     Pattern pattern = asset.kind == Asset::Kind::Pattern ? context.project.findPattern (asset.value) : Pattern();
-    if (asset.kind == Asset::Kind::Instrument)
+    if (asset.kind == Asset::Kind::Instrument || asset.kind == Asset::Kind::Channel)
     {
-        pattern = createAssetPattern (context, asset, addAssetChannel (context, asset, undo), undo);
+        pattern = addAssetPattern (context, asset, undo);
+        openAsset (context, asset, context.getSelectedChannel());
     }
     if (!pattern.isValid())
         return {};

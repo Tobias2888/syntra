@@ -26,6 +26,12 @@ juce::int64 findRepeatLength (const std::vector<Note>& notes, juce::int64 snap, 
 Channel cloneChannel (Project& project, const Channel& channel, juce::UndoManager* undo);
 Pattern clonePattern (Project& project, const Pattern& pattern, juce::UndoManager* undo);
 void moveChannel (Channel channel, int offset, juce::UndoManager* undo);
+std::vector<Channel> getPatternChannels (const Project& project, const Pattern& pattern);
+bool isInPattern (const Pattern& pattern, const juce::String& channelId);
+bool isInOtherPattern (const Project& project, const Pattern& pattern, const juce::String& channelId);
+void addToPattern (Pattern pattern, const juce::String& channelId, juce::UndoManager* undo);
+void removeFromPattern (Pattern pattern, const juce::String& channelId, juce::UndoManager* undo);
+void placeChannel (const Project& project, const Pattern& pattern, const Channel& channel, int index, juce::UndoManager* undo);
 void movePattern (Pattern pattern, int offset, juce::UndoManager* undo);
 int getMoveOffset (int from, int insertionIndex);
 int findFreeInsert (const Project& project);

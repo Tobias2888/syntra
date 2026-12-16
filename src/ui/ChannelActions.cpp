@@ -262,6 +262,65 @@ Pattern clonePattern (Project& project, const Pattern& pattern, juce::UndoManage
 
 void moveChannel (Channel channel, int offset, juce::UndoManager* undo) { moveInParent (channel.getTree(), offset, undo); }
 
+bool isInPattern (const Pattern& pattern, const juce::String& channelId)
+{
+    const std::vector<NoteList> lists = pattern.getNoteLists();
+    return std::any_of (lists.begin(), lists.end(), [&channelId] (const NoteList& list) { return list.getChannelId() == channelId; });
+}
+
+bool isInOtherPattern (const Project& project, const Pattern& pattern, const juce::String& channelId)
+{
+    const std::vector<Pattern> patterns = project.getPatterns();
+    return std::any_of (patterns.begin(), patterns.end(),
+                        [&] (const Pattern& other) { return other != pattern && isInPattern (other, channelId); });
+}
+
+std::vector<Channel> getPatternChannels (const Project& project, const Pattern& pattern)
+{
+    std::vector<Channel> channels = project.getChannels();
+    juce::StringArray ids;
+    for (const NoteList& list : pattern.isValid() ? pattern.getNoteLists() : std::vector<NoteList>())
+    {
+        ids.add (list.getChannelId());
+    }
+
+    channels.erase (
+        std::remove_if (channels.begin(), channels.end(), [&ids] (const Channel& channel) { return !ids.contains (channel.getId()); }),
+        channels.end());
+    return channels;
+}
+
+void addToPattern (Pattern pattern, const juce::String& channelId, juce::UndoManager* undo)
+{
+    if (pattern.isValid() && channelId.isNotEmpty())
+    {
+        pattern.getNoteList (channelId, true, undo);
+    }
+}
+
+void removeFromPattern (Pattern pattern, const juce::String& channelId, juce::UndoManager* undo)
+{
+    NoteList list = pattern.isValid() ? pattern.getNoteList (channelId, false, undo) : NoteList();
+    if (list.isValid())
+    {
+        pattern.getTree().removeChild (list.getTree(), undo);
+    }
+}
+
+void placeChannel (const Project& project, const Pattern& pattern, const Channel& channel, int index, juce::UndoManager* undo)
+{
+    const std::vector<Channel> all = project.getChannels();
+    const std::vector<Channel> shown = getPatternChannels (project, pattern);
+    if (shown.empty() || !channel.isValid())
+        return;
+
+    const auto findIndex = [&all] (const Channel& wanted)
+    { return static_cast<int> (std::find (all.begin(), all.end(), wanted) - all.begin()); };
+    const bool atEnd = index >= static_cast<int> (shown.size());
+    const int target = atEnd ? findIndex (shown.back()) + 1 : findIndex (shown[static_cast<size_t> (juce::jmax (0, index))]);
+    moveChannel (channel, getMoveOffset (findIndex (channel), target), undo);
+}
+
 void movePattern (Pattern pattern, int offset, juce::UndoManager* undo) { moveInParent (pattern.getTree(), offset, undo); }
 
 int getMoveOffset (int from, int insertionIndex) { return insertionIndex > from ? insertionIndex - from - 1 : insertionIndex - from; }
