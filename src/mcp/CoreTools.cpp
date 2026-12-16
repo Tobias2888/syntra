@@ -878,15 +878,39 @@ namespace
                  return ToolResult::json (O().set ("bpm", project().getBpm()));
              });
 
-        add ("set_time_signature", "Set the time signature, e.g. 3/4.",
-             schemaObject ({{"numerator", schemaInteger ("Beats per bar")}, {"denominator", schemaInteger ("Note value: 2, 4, 8 or 16")}},
-                           {"numerator", "denominator"}),
+        add ("set_time_signature",
+             "Set the time signature, e.g. 3/4. Without bar it is the song's own (from bar 1); with bar it changes from that "
+             "bar on (bars counted from 1). remove=true deletes the change at that bar.",
+             schemaObject ({{"numerator", schemaInteger ("Beats per bar")},
+                            {"denominator", schemaInteger ("Note value: 2, 4, 8 or 16")},
+                            {"bar", schemaInteger ("First bar with this signature (1 = start of the song)")},
+                            {"remove", schemaBoolean ("Remove the change at bar")}},
+                           {}),
              true,
              [] (const juce::var& args)
              {
-                 project().setTimeSig ((int) number (args, "numerator", 4), (int) number (args, "denominator", 4), um());
-                 return ToolResult::text ("Time signature " + juce::String (project().getTimeSigNumerator()) + "/" +
-                                          juce::String (project().getTimeSigDenominator()));
+                 const int bar = (int) number (args, "bar", 1) - 1;
+                 if (bar < 0)
+                     fail ("bar starts at 1");
+                 if ((bool) args["remove"])
+                 {
+                     if (bar == 0)
+                         fail ("The time signature at bar 1 can be changed but not removed");
+                     project().removeTimeSigChange (bar, um());
+                 }
+                 else
+                 {
+                     if (!has (args, "numerator") || !has (args, "denominator"))
+                         fail ("numerator and denominator are required");
+                     project().setTimeSigAt (bar, (int) number (args, "numerator", 4), (int) number (args, "denominator", 4), um());
+                 }
+                 juce::Array<juce::var> sections;
+                 const TimeSignatureMap meter (project());
+                 for (auto& s : meter.getSections())
+                     sections.add (O().set ("bar", s.bar + 1)
+                                       .set ("signature", juce::String (s.numerator) + "/" + juce::String (s.denominator))
+                                       .set ("startBeat", ticksToBeats (s.startTick)));
+                 return ToolResult::json (O().set ("timeSignatures", sections));
              });
 
         add ("set_swing", "Global swing 0..1 (delays every second 16th note).",

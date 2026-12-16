@@ -97,10 +97,16 @@
   fine pitch, slides; PPQ 96), pattern clips. Round-trips through our importer and is read completely by PyFLP 2.2.1
   (channels, notes, 500 tracks, playlist clips; PyFLP re-saves it byte for byte). Never opened in FL Studio (no licence).
 
+## Time signature changes (PR a/time-signatures)
+- `TimeSignatureMap` (contract #72): song-mode metronome accents and the plugin play head (signature, last bar start)
+  follow changes; MIDI export writes them and import reads later time signature events; MusicXML export writes
+  `<time>` in the bar where it changes (checked in MuseScore), import reads them; MCP `set_time_signature` has `bar`
+  (from 1) and `remove`. Pattern mode keeps using the project's own signature.
+
 ## Next
 - First release: tag `v0.1.0` once Session B's M5/M6 parts are in (a manual run of the release workflow built all three
   packages successfully).
-- Later: automation in pattern mode, time-signature changes in the song, tuplets in MusicXML, bundling ffmpeg and content.
+- Later: automation in pattern mode, tuplets in MusicXML, bundling ffmpeg and content.
 
 ## Notes for Session B
 - `Project::getSelectedChannel/setSelectedChannel` (no undo): set it when the user selects a channel; MIDI keyboards play it.

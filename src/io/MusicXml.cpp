@@ -146,8 +146,17 @@ juce::Result exportMusicXml (const Project& project, const MusicXmlExportOptions
         }
 
     const int num = juce::jmax (1, project.getTimeSigNumerator()), den = juce::jmax (1, project.getTimeSigDenominator());
-    const juce::int64 measure = (juce::int64) kPpq * 4 * num / den;
-    const juce::int64 numMeasures = juce::jmax ((juce::int64) 1, (end + measure - 1) / measure);
+    // bars: song mode follows the time signature changes, a pattern uses the project's own signature
+    TimeSignatureMap meter;
+    if (options.song)
+        meter = TimeSignatureMap (project);
+    else
+    {
+        auto onlyBase = Project::createDefault();
+        onlyBase->setTimeSig (num, den, nullptr);
+        meter = TimeSignatureMap (*onlyBase);
+    }
+    const juce::int64 numMeasures = juce::jmax ((juce::int64) 1, (juce::int64) meter.barAt (juce::jmax ((juce::int64) 0, end - 1)) + 1);
 
     juce::XmlElement score ("score-partwise");
     score.setAttribute ("version", "4.0");
@@ -196,9 +205,17 @@ juce::Result exportMusicXml (const Project& project, const MusicXmlExportOptions
 
         for (juce::int64 m = 0; m < numMeasures; ++m)
         {
-            const juce::int64 mStart = m * measure, mEnd = mStart + measure;
+            const auto& section = meter.sectionForBar ((int) m);
+            const juce::int64 measure = section.barTicks();
+            const juce::int64 mStart = meter.tickOfBar ((int) m), mEnd = mStart + measure;
             auto* xmlMeasure = part->createNewChildElement ("measure");
             xmlMeasure->setAttribute ("number", (int) m + 1);
+            if (m > 0 && section.bar == (int) m) // a time signature change starts here
+            {
+                auto* time = xmlMeasure->createNewChildElement ("attributes")->createNewChildElement ("time");
+                time->createNewChildElement ("beats")->addTextElement (juce::String (section.numerator));
+                time->createNewChildElement ("beat-type")->addTextElement (juce::String (section.denominator));
+            }
             if (m == 0)
             {
                 auto* attributes = xmlMeasure->createNewChildElement ("attributes");
@@ -408,6 +425,7 @@ juce::Result importMusicXml (Project& project, const juce::File& file, const Mus
 
     double bpm = 0.0;
     int timeNum = 0, timeDen = 0;
+    std::map<int, std::pair<int, int>> timeChanges; // measure (0-based) -> (beats, beat-type)
     std::vector<ImportedPart> parts;
     int graceSkipped = 0;
 
@@ -422,9 +440,11 @@ juce::Result importMusicXml (Project& project, const juce::File& file, const Mus
         double measureStart = 0.0;      // ticks
         std::map<int, size_t> openTies; // key -> index of a note waiting for its tie stop
         bool firstAttributes = true;
+        int measureIndex = -1;
 
         for (auto* measure : part->getChildWithTagNameIterator ("measure"))
         {
+            ++measureIndex;
             double cursor = 0.0, longest = 0.0, lastStart = 0.0;
             auto toTicks = [&] (double d) { return d * kPpq / divisions; };
             for (auto* el : measure->getChildIterator())
@@ -446,6 +466,14 @@ juce::Result importMusicXml (Project& project, const juce::File& file, const Mus
                             timeDen = time->getChildElementAllSubText ("beat-type", "0").getIntValue();
                         }
                         firstAttributes = false;
+                    }
+                    else if (auto* time = el->getChildByName ("time"); time != nullptr && parts.empty())
+                    {
+                        // a time signature change (taken from the first part; all parts share the bars)
+                        const int beats = time->getChildElementAllSubText ("beats", "0").getIntValue();
+                        const int beatType = time->getChildElementAllSubText ("beat-type", "0").getIntValue();
+                        if (beats > 0 && beatType > 0 && measureIndex > 0)
+                            timeChanges[measureIndex] = {beats, beatType};
                     }
                 }
                 else if (tag == "direction" || tag == "sound")
@@ -541,6 +569,8 @@ juce::Result importMusicXml (Project& project, const juce::File& file, const Mus
             project.setBpm (bpm, um);
         if (timeNum > 0 && timeDen > 0)
             project.setTimeSig (timeNum, timeDen, um);
+        for (auto& [bar, sig] : timeChanges)
+            project.setTimeSigAt (bar, sig.first, sig.second, um);
     }
 
     if (auto* work = score->getChildByName ("work"))

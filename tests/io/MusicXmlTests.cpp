@@ -141,3 +141,74 @@ TEST_CASE ("MusicXML import handles voices, divisions, grace notes and .mxl", "[
     REQUIRE (bogus.replaceWithText ("<html/>"));
     CHECK (io::importMusicXml (*project, bogus, {}, nullptr).failed());
 }
+
+#include "io/MidiFile.h"
+
+TEST_CASE ("Time signature changes survive MIDI and MusicXML", "[io][musicxml][midi]")
+{
+    registerCoreBuiltins();
+    auto project = Project::createDefault();
+    project->setTimeSigAt (2, 3, 4, nullptr); // bars 3-4: 3/4
+    project->setTimeSigAt (4, 6, 8, nullptr); // from bar 5: 6/8
+    auto ch = project->addChannel ("Lead", "builtin:testtone", nullptr);
+    auto pattern = project->getCurrentPattern();
+    pattern.setLengthTicks (6 * 3840, nullptr);
+    const TimeSignatureMap meter (*project);
+    for (int bar = 0; bar < 6; ++bar) // one note at the start of every bar
+        pattern.getNoteList (ch.getId(), true, nullptr).addNote (meter.tickOfBar (bar), 480, 60 + bar, 0.8f, nullptr);
+    project->addClip ("pattern", pattern.getId(), 0, 0, meter.tickOfBar (6), nullptr);
+
+    auto expectSame = [&] (const Project& other)
+    {
+        auto changes = other.getTimeSigChanges();
+        REQUIRE (changes.size() == 2);
+        CHECK (changes[0].getBar() == 2);
+        CHECK (changes[0].getNumerator() == 3);
+        CHECK (changes[1].getBar() == 4);
+        CHECK (changes[1].getNumerator() == 6);
+        CHECK (changes[1].getDenominator() == 8);
+    };
+
+    SECTION ("MIDI")
+    {
+        juce::TemporaryFile file (".mid");
+        io::MidiExportOptions options;
+        options.song = true;
+        REQUIRE (io::exportMidiFile (*project, options, file.getFile()).wasOk());
+        auto imported = Project::createDefault();
+        REQUIRE (io::importMidiFile (*imported, file.getFile(), {}, nullptr).wasOk());
+        expectSame (*imported);
+    }
+    SECTION ("MusicXML")
+    {
+        juce::TemporaryFile file (".musicxml");
+        io::MusicXmlExportOptions options;
+        options.song = true;
+        REQUIRE (io::exportMusicXml (*project, options, file.getFile()).wasOk());
+        auto score = juce::parseXML (file.getFile());
+        REQUIRE (score != nullptr);
+        auto* part = score->getChildByName ("part");
+        REQUIRE (part != nullptr);
+        int measureNumber = 0;
+        for (auto* m : part->getChildWithTagNameIterator ("measure"))
+        {
+            ++measureNumber;
+            auto* attributes = m->getChildByName ("attributes");
+            const bool hasTime = attributes != nullptr && attributes->getChildByName ("time") != nullptr;
+            CHECK (hasTime == (measureNumber == 1 || measureNumber == 3 || measureNumber == 5));
+        }
+        CHECK (measureNumber == 6);
+        auto imported = Project::createDefault();
+        io::MusicXmlImportResult r;
+        REQUIRE (io::importMusicXml (*imported, file.getFile(), {}, nullptr, &r).wasOk());
+        expectSame (*imported);
+        // the notes are still at the start of each bar
+        std::vector<juce::int64> starts;
+        for (auto& n : imported->findPattern (r.patternId).getNoteList (r.channelIds[0], false, nullptr).getNotes())
+            starts.push_back (n.getStart());
+        std::sort (starts.begin(), starts.end());
+        REQUIRE (starts.size() == 6);
+        for (int bar = 0; bar < 6; ++bar)
+            CHECK (starts[(size_t) bar] == meter.tickOfBar (bar));
+    }
+}

@@ -477,6 +477,7 @@ std::unique_ptr<RenderSnapshot> Engine::buildSnapshot()
         snap->liveChannelHash = live.getId().hashCode64();
     snap->beatsPerBar = juce::jmax (1, view.getTimeSigNumerator());
     snap->beatTicks = (juce::int64) kPpq * 4 / juce::jmax (1, view.getTimeSigDenominator());
+    snap->meter = TimeSignatureMap (view);
 
     buildMixer (view, *snap);
 

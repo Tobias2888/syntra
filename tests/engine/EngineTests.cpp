@@ -946,3 +946,43 @@ TEST_CASE ("Soloed inserts are heard through their bus, send levels glide, monit
     project->getInsert (4).setMonitoringInput (false, nullptr);
     CHECK (inputPeak() == 0.0f);
 }
+
+TEST_CASE ("Metronome and play head follow time signature changes in the song", "[engine][metronome]")
+{
+    registerCoreBuiltins();
+    auto project = Project::createDefault();
+    project->setBpm (120.0, nullptr);         // a beat (quarter) every 0.5 s = 24000 samples
+    project->setTimeSigAt (1, 3, 4, nullptr); // bar 2 on: 3/4
+    project->addClip ("pattern", project->getCurrentPattern().getId(), 0, 0, 6 * 3840, nullptr); // a song longer than the render
+    Engine engine (project->getState(), project->getUndoManager(), offline());
+    engine.setPlayMode (PlayMode::Song);
+    renderPeak (engine, 64);
+    engine.setPositionTicks (0);
+    engine.setMetronome (true);
+    engine.play();
+    juce::AudioBuffer<float> out (2, 24000 * 12);
+    out.clear();
+    engine.renderOffline (out);
+
+    // accented clicks are 1500 Hz, others 1000 Hz: count zero crossings in the first 20 ms of a click
+    auto isAccent = [&] (int start)
+    {
+        int crossings = 0;
+        for (int i = start + 1; i < start + 960; ++i)
+            crossings += (out.getSample (0, i - 1) < 0.0f) != (out.getSample (0, i) < 0.0f) ? 1 : 0;
+        return crossings > 50; // 1500 Hz: ~60, 1000 Hz: ~40
+    };
+    CHECK (out.getMagnitude (0, 24000, 600) > 0.1f); // a click on beat 2
+    CHECK (isAccent (0));
+    CHECK_FALSE (isAccent (24000));
+    CHECK_FALSE (isAccent (72000));
+    CHECK (isAccent (96000)); // bar 2 (after four quarters)
+    CHECK_FALSE (isAccent (144000));
+    CHECK (isAccent (168000)); // bar 3: three quarters after bar 2
+    CHECK (isAccent (240000)); // bar 4
+
+    auto info = engine.getRenderer().getPlayHead().getPosition();
+    REQUIRE (info.hasValue());
+    REQUIRE (info->getTimeSignature().hasValue());
+    CHECK (info->getTimeSignature()->numerator == 3);
+}

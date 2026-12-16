@@ -144,6 +144,17 @@ struct RenderSnapshot
     bool resumesNotes = false;
     int beatsPerBar = 4;
     juce::int64 beatTicks = kPpq; // length of one beat (depends on the time signature denominator)
+    TimeSignatureMap meter;       // song mode: time signature changes (pattern mode uses beatsPerBar/beatTicks)
+    /** The time signature section at a tick: the song's in song mode, the project's own in pattern mode. */
+    TimeSignatureMap::Section sectionAt (double tick, bool song) const noexcept
+    {
+        if (song)
+            return meter.sectionAt ((juce::int64) std::floor (tick));
+        TimeSignatureMap::Section s;
+        s.numerator = beatsPerBar;
+        s.denominator = (int) (kPpq * 4 / juce::jmax ((juce::int64) 1, beatTicks));
+        return s;
+    }
 };
 
 /** Plugin delay compensation: reads the latencies already stored in the snapshot (channels, slots) and
