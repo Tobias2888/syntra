@@ -417,7 +417,7 @@ Time: ticks, 960 per quarter note (beat). MCP tools use beats unless they say ot
 - CHANNELS/CHANNEL: id, name, colour, processorType ("builtin:<typeId>" or "plugin:..."), mixerInsert (0 = master),
   volume (fader 0..1, 0.8 = 0 dB), pan (-1..1), pitch (semitones), mute, solo, processorState (base64)
 - PATTERNS/PATTERN: id, name, lengthTicks; NOTELIST per channel (channelId, keySig, clef) with NOTE children:
-  start, length (ticks), key (MIDI, 60 = C4), velocity (0..1), pan, finePitch (cents), release, slide
+  start, length (ticks), key (MIDI, 60 = C4), velocity (0..1), pan, finePitch (cents), release, slide, muted
 - PLAYLIST: TRACK (index, name, mute) and CLIP (kind pattern|audio|automation, refId, track, start, length, offset, muted)
 - AUTOMATIONS/AUTOMATION: target, POINT (tick, value 0..1, tension, shape)
 - MIXER/INSERT: index (0 = master), volume, pan, mute, solo; SLOT (index 0..9, processorType, bypass, mix); ROUTE (targetInsert, level)

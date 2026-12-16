@@ -207,6 +207,8 @@ namespace
                     nv.set ("release", round3 (n.getRelease()));
                 if (n.isSlide())
                     nv.set ("slide", true);
+                if (n.isMuted())
+                    nv.set ("muted", true);
                 noteVars.add (nv);
             }
             auto ch = project().findChannel (list.getChannelId());
@@ -653,7 +655,8 @@ namespace
                            {"pan", schemaNumber ("Per-note pan -1..1 (default 0)")},
                            {"finePitch", schemaNumber ("Per-note detune in cents -100..100 (default 0)")},
                            {"release", schemaNumber ("Release velocity 0..1 (default 0.5)")},
-                           {"slide", schemaBoolean ("Slide note: glides the notes sounding at its start to its key instead of playing")}},
+                           {"slide", schemaBoolean ("Slide note: glides the notes sounding at its start to its key instead of playing")},
+                           {"muted", schemaBoolean ("Muted note: stays in the pattern but does not play")}},
                           {"start", "key"});
 
         add ("add_notes", "Add notes to a channel in a pattern. Positions/lengths in beats. Extends the pattern if notes go past its end.",
@@ -687,6 +690,8 @@ namespace
                          note.setRelease ((float) (double) n["release"], um());
                      if (has (n, "slide"))
                          note.setSlide ((bool) n["slide"], um());
+                     if (has (n, "muted"))
+                         note.setMuted ((bool) n["muted"], um());
                      maxEnd = juce::jmax (maxEnd, start + length);
                  }
                  if (maxEnd > p.getLengthTicks())

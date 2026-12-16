@@ -82,6 +82,7 @@ SYNTRA_ID (velocity)  // 0..1
 SYNTRA_ID (finePitch) // cents -100..100
 SYNTRA_ID (release)   // release velocity 0..1
 SYNTRA_ID (slide)
+// NOTE also uses `muted` (declared with the clip ids): a muted note stays in the pattern but is not played
 
 // PLAYLIST / TRACK / CLIP
 SYNTRA_ID (numTracks)

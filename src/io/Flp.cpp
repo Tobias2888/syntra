@@ -706,6 +706,8 @@ juce::Result exportFlp (const Project& project, const juce::File& file, FlpExpor
                 continue;
             for (auto& n : list.getNotes())
             {
+                if (n.isMuted()) // FL has no muted notes in the file; leave them out
+                    continue;
                 notes.writeInt ((int) toFl (n.getStart()));
                 notes.writeShort ((short) (n.isSlide() ? 8 : 0));
                 notes.writeShort ((short) it->second);

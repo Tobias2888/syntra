@@ -73,6 +73,8 @@ public:
     float getRelease() const { return getFloat (ids::release, 0.5f); }
     bool isSlide() const { return getBool (ids::slide); }
     int getColourIndex() const { return getInt (ids::colour); }
+    /** Muted notes stay in the pattern but are not played or exported as sound/MIDI. */
+    bool isMuted() const { return getBool (ids::muted); }
 
     void setStart (juce::int64 v, juce::UndoManager* um) { set (ids::start, juce::jmax ((juce::int64) 0, v), um); }
     void setLength (juce::int64 v, juce::UndoManager* um) { set (ids::length, juce::jmax ((juce::int64) 1, v), um); }
@@ -83,6 +85,7 @@ public:
     void setRelease (float v, juce::UndoManager* um) { set (ids::release, juce::jlimit (0.0f, 1.0f, v), um); }
     void setSlide (bool v, juce::UndoManager* um) { set (ids::slide, v, um); }
     void setColourIndex (int v, juce::UndoManager* um) { set (ids::colour, juce::jlimit (0, 15, v), um); }
+    void setMuted (bool v, juce::UndoManager* um) { set (ids::muted, v, um); }
 };
 
 class NoteList : public TreeWrapper
