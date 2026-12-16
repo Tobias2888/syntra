@@ -63,14 +63,19 @@ double LfoSettings::getValue (double position, double numBars) const
     return juce::jlimit (0.01, 1.0, value + range * 0.5 * getWave (shape, cycles + phase + 1.0e-9));
 }
 
-VelocityLfo::VelocityLfo (UiContext& c, const std::vector<Note>& notes, LfoSettings& newSettings)
-    : context (c), settings (newSettings), endButton (TRANS ("End")), resetButton (TRANS ("Reset")), acceptButton (TRANS ("Accept"))
+VelocityLfo::VelocityLfo (UiContext& c, const std::vector<Note>& notes, LfoSettings& newSettings, NoteLane noteLane)
+    : context (c)
+    , settings (newSettings)
+    , lane (noteLane)
+    , endButton (TRANS ("End"))
+    , resetButton (TRANS ("Reset"))
+    , acceptButton (TRANS ("Accept"))
 {
     for (const Note& note : notes)
     {
         firstTick = targets.empty() ? note.getStart() : juce::jmin (firstTick, note.getStart());
         lastTick = juce::jmax (lastTick, note.getStart());
-        targets.push_back ({note, note.getVelocity()});
+        targets.push_back ({note, getLaneValue (note, lane)});
     }
 
     const juce::Range<double> full (0.0, 1.0);
@@ -179,7 +184,7 @@ void VelocityLfo::setVelocities (juce::UndoManager* undo)
         if (target.note.getTree().getParent().isValid())
         {
             const double position = static_cast<double> (target.note.getStart() - firstTick) / length;
-            target.note.setVelocity (static_cast<float> (settings.getValue (position, bars)), undo);
+            setLaneValue (target.note, lane, static_cast<float> (settings.getValue (position, bars)), undo);
         }
     }
 }
@@ -188,7 +193,7 @@ void VelocityLfo::restore()
 {
     for (Target& target : targets)
     {
-        target.note.setVelocity (target.velocity, nullptr);
+        setLaneValue (target.note, lane, target.velocity, nullptr);
     }
 }
 
@@ -207,7 +212,8 @@ void VelocityLfo::accept()
         return;
 
     restore();
-    setVelocities (context.beginEdit (TRANS ("Velocity wave")));
+    setVelocities (
+        context.beginEdit (lane == NoteLane::Velocity ? TRANS ("Velocity wave") : getNoteLaneNames()[static_cast<int> (lane)] + " (LFO)"));
 }
 
 void VelocityLfo::cancel()
@@ -230,7 +236,8 @@ void VelocityLfo::paint (juce::Graphics& g)
     juce::Rectangle<int> area = getLocalBounds().reduced (kMargin);
     g.setColour (findColour (themeText));
     g.setFont (juce::FontOptions (14.0f, juce::Font::bold));
-    g.drawText (TRANS ("Velocity wave") + " (LFO)", area.removeFromTop (kTitleHeight), juce::Justification::topLeft);
+    const juce::String name = lane == NoteLane::Velocity ? TRANS ("Velocity wave") : getNoteLaneNames()[static_cast<int> (lane)];
+    g.drawText (name + " (LFO)", area.removeFromTop (kTitleHeight), juce::Justification::topLeft);
     g.setFont (juce::FontOptions (13.0f));
     g.drawText (TRANS ("Start"), knobs[0]->getX() - 10, area.getY(), kKnobSize + 20, kColumnHeight, juce::Justification::centred);
 

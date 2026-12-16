@@ -3379,3 +3379,78 @@ TEST_CASE ("The chord stamp places and moves whole chords", "[ui][pianoroll]")
     click (roll, position);
     CHECK (countNotes (lead, pad) == 1);
 }
+
+TEST_CASE ("The piano roll edits pan, release, fine pitch and colours of notes", "[ui][pianoroll]")
+{
+    UiFixture ui;
+    const Channel pad = ui.project->getChannels().back();
+    const Pattern lead = ui.project->getPatterns().back();
+    ui.context.selectPattern (lead.getId());
+    ui.context.selectChannel (pad.getId());
+    PianoRoll roll (ui.context);
+    roll.setSize (900, 460);
+    roll.setVisible (true);
+    const juce::Point<int> position (150, 200);
+    click (roll, position);
+    Pattern pattern = lead;
+    NoteList list = pattern.getNoteList (pad.getId(), false, nullptr);
+    REQUIRE (list.getNotes().size() == 1);
+    const Note note = list.getNotes().front();
+    juce::Component* canvas = roll.getComponentAt (position);
+
+    SECTION ("the lane shows the chosen setting")
+    {
+        roll.setLane (NoteLane::Pan);
+        for (int column = 100; column < 200; column += 2)
+        {
+            click (roll, {column, 381});
+            if (!juce::approximatelyEqual (note.getPan(), 0.0f))
+                break;
+        }
+        CHECK (note.getPan() > 0.8f);
+        CHECK (note.getVelocity() == 0.78f);
+        CHECK (ui.project->getUndoManager().undo());
+        CHECK (note.getPan() == 0.0f);
+    }
+    SECTION ("a double click opens the note's settings")
+    {
+        const juce::Point<float> local = canvas->getLocalPoint (&roll, position).toFloat();
+        canvas->mouseDoubleClick (makeEvent (*canvas, local, local, kLeft));
+        CHECK (roll.getToolWindow() == nullptr);
+        Note (note).setColourIndex (0, nullptr);
+        juce::Thread::sleep (1100);
+        canvas->mouseDoubleClick (makeEvent (*canvas, local, local, kLeft));
+        NoteToolWindow* window = roll.getToolWindow();
+        REQUIRE (window != nullptr);
+        CHECK (window->getValue (0) == static_cast<double> (note.getKey()));
+        const int key = note.getKey();
+        window->setValue (3, 1.0);
+        window->setValue (5, 3.0);
+        CHECK (note.getRelease() == 1.0f);
+        window->accept();
+        CHECK (note.getKey() == key);
+        CHECK (note.getColourIndex() == 3);
+        CHECK (note.getVelocity() == 0.78f);
+        CHECK (ui.project->getUndoManager().undo());
+        CHECK (note.getRelease() == 0.5f);
+        CHECK (note.getColourIndex() == 0);
+    }
+    SECTION ("colours for new notes, colouring and selecting by colour")
+    {
+        CHECK (roll.runTool (100 + 4));
+        click (roll, position.translated (84, 0));
+        REQUIRE (list.getNotes().size() == 2);
+        CHECK (list.getNotes().back().getColourIndex() == 4);
+        roll.runCommand (EditCommand::SelectAll);
+        CHECK (roll.runTool (200 + 2));
+        for (const Note& each : list.getNotes())
+        {
+            CHECK (each.getColourIndex() == 2);
+        }
+        CHECK (ui.project->getUndoManager().undo());
+        CHECK (roll.runTool (300 + 4));
+        CHECK (roll.runCommand (EditCommand::Delete));
+        CHECK (list.getNotes().size() == 1);
+        CHECK (list.getNotes().front().getColourIndex() == 0);
+    }
+}

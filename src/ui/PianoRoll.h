@@ -3,6 +3,7 @@
 #include "ui/Controls.h"
 #include "ui/EditTools.h"
 #include "ui/Icons.h"
+#include "ui/NoteLane.h"
 
 #include <set>
 
@@ -28,6 +29,7 @@ public:
     NoteToolWindow* getToolWindow() const;
     /** Chooses the chord stamp (-1 = none, otherwise a notetools::Chord). */
     void setChord (int chord);
+    void setLane (NoteLane lane);
     void toggleSlideMode();
     void toggleMeetingPiano();
     void followPlayback();

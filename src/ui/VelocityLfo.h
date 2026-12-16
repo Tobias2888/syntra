@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ui/Controls.h"
+#include "ui/NoteLane.h"
 
 namespace syntra
 {
@@ -33,7 +34,7 @@ struct LfoSettings
 class VelocityLfo final : public juce::Component
 {
 public:
-    VelocityLfo (UiContext& context, const std::vector<Note>& notes, LfoSettings& settings);
+    VelocityLfo (UiContext& context, const std::vector<Note>& notes, LfoSettings& settings, NoteLane lane = NoteLane::Velocity);
     ~VelocityLfo() override;
 
     std::function<void()> onClose;
@@ -65,6 +66,7 @@ private:
 
     UiContext& context;
     LfoSettings& settings;
+    NoteLane lane;
     std::vector<Target> targets;
     juce::int64 firstTick = 0;
     juce::int64 lastTick = 0;

@@ -134,6 +134,7 @@ add_library(syntra-ui STATIC
     ui/NameText.cpp
     ui/NotePitches.cpp
     ui/NoteStage.cpp
+    ui/NoteLane.cpp
     ui/NoteThumbnail.cpp
     ui/NoteEdits.cpp
     ui/NoteToolWindow.cpp

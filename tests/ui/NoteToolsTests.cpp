@@ -1,5 +1,6 @@
 #include "engine/EngineFacade.h"
 #include "ui/DemoProject.h"
+#include "ui/NoteLane.h"
 #include "ui/NoteToolWindow.h"
 #include "ui/NoteTools.h"
 #include "ui/SyntraLookAndFeel.h"
@@ -278,4 +279,25 @@ TEST_CASE ("Arpeggiate turns chords into runs", "[ui][notetools]")
         options.step = kPpq / 4;
         CHECK (keysOf (arpeggiate (f.list, f.list.getNotes(), options, &f.undo)) == std::vector<int>{67, 64, 60, 67});
     }
+}
+
+TEST_CASE ("Note lanes map settings to 0..1", "[ui][notetools]")
+{
+    NoteFixture f;
+    const Note note = f.add (0, kStep);
+    CHECK (getLaneValue (note, NoteLane::Pan) == 0.5f);
+    CHECK (getLaneValue (note, NoteLane::FinePitch) == 0.5f);
+    setLaneValue (note, NoteLane::Pan, 0.0f, nullptr);
+    CHECK (note.getPan() == -1.0f);
+    setLaneValue (note, NoteLane::FinePitch, 0.75f, nullptr);
+    CHECK (note.getFinePitch() == 50.0f);
+    setLaneValue (note, NoteLane::Velocity, 0.0f, nullptr);
+    CHECK (note.getVelocity() == 0.01f);
+    setLaneValue (note, NoteLane::Release, 0.25f, nullptr);
+    CHECK (note.getRelease() == 0.25f);
+    CHECK (formatLaneValue (NoteLane::FinePitch, 0.75f).startsWith ("+50"));
+    CHECK (hasCentre (NoteLane::Pan));
+    CHECK_FALSE (hasCentre (NoteLane::Release));
+    CHECK (getNoteColour (0, juce::Colours::red) == juce::Colours::red);
+    CHECK (getNoteColour (3, juce::Colours::red) != getNoteColour (4, juce::Colours::red));
 }
