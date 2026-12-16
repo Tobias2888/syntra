@@ -112,7 +112,7 @@ SoundFont::SoundFont (const juce::File& f) : file (f)
 
     stream.setPosition (presetData);
     juce::MemoryBlock block;
-    stream.readIntoMemoryBlock (block, static_cast<ssize_t> (presetDataEnd - presetData));
+    stream.readIntoMemoryBlock (block, static_cast<std::ptrdiff_t> (presetDataEnd - presetData));
     juce::MemoryInputStream memory (block, false);
     readPresetData (memory, memory.getTotalLength());
 }
