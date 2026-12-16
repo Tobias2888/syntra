@@ -73,6 +73,21 @@ jobs:
         shell: bash
         run: python scripts/stage_sounds.py sounds
 
+      - name: Cache ffmpeg
+        if: runner.os != 'Linux'
+        uses: actions/cache@v4
+        with:
+          path: content/cache/ffmpeg
+          key: ffmpeg-${{ runner.os }}-${{ hashFiles('scripts/fetch_ffmpeg.py') }}
+
+      - name: Fetch ffmpeg (Windows, macOS)
+        if: runner.os != 'Linux'
+        shell: bash
+        run: |
+          python scripts/fetch_ffmpeg.py ${{ runner.os == 'Windows' && 'windows' || 'macos' }} ffmpeg
+          ./ffmpeg/ffmpeg -hide_banner -version | head -1
+          ./ffmpeg/ffmpeg -hide_banner -encoders | grep -E "libmp3lame| aac "
+
       - name: Build
         run: |
           cmake --preset ci
@@ -92,11 +107,11 @@ jobs:
         run: |
           if (-not (Get-Command iscc -ErrorAction SilentlyContinue) -and -not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
           New-Item -ItemType Directory -Force -Path dist | Out-Null
-          scripts\package_windows.ps1 -Build build\ci -Out dist -Version $env:VERSION -Sounds sounds
+          scripts\package_windows.ps1 -Build build\ci -Out dist -Version $env:VERSION -Sounds sounds -Ffmpeg ffmpeg
 
       - name: Package (macOS)
         if: runner.os == 'macOS'
-        run: scripts/package_macos.sh build/ci dist "$VERSION" sounds
+        run: scripts/package_macos.sh build/ci dist "$VERSION" sounds ffmpeg
 
       - uses: actions/upload-artifact@v4
         with:
