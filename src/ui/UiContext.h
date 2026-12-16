@@ -192,6 +192,8 @@ public:
     virtual bool enterPressed();
     virtual bool escapePressed();
     virtual void hideKeyCursor() {}
+    /** Keys of the panel itself, asked before the global shortcuts while the panel is active. */
+    virtual bool shortcutPressed (const juce::KeyPress&) { return false; }
 
 protected:
     virtual void modelChanged() = 0;

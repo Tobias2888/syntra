@@ -11,6 +11,7 @@
 #include "ui/DockLayout.h"
 #include "ui/InstrumentPanel.h"
 #include "ui/MainComponent.h"
+#include "ui/NoteToolWindow.h"
 #include "ui/ObjectActions.h"
 #include "ui/PanGesture.h"
 #include "ui/PatternProperties.h"
@@ -2670,4 +2671,44 @@ TEST_CASE ("Beside a black key the piano roll plays the white keys", "[ui][piano
         numBlack += juce::MidiMessage::isMidiNoteBlack (left) ? 1 : 0;
     }
     CHECK (numBlack > 50);
+}
+
+TEST_CASE ("The piano roll's tools change the selected notes or all notes", "[ui][pianoroll]")
+{
+    UiFixture ui;
+    const Channel pad = ui.project->getChannels().back();
+    const Pattern lead = ui.project->getPatterns().back();
+    ui.context.selectPattern (lead.getId());
+    ui.context.selectChannel (pad.getId());
+    PianoRoll roll (ui.context);
+    roll.setSize (640, 460);
+    Pattern pattern = lead;
+    NoteList list = pattern.getNoteList (pad.getId(), true, nullptr);
+    const Note note = list.addNote (kPpq / 4 + 50, kPpq / 2, 60, 0.5f, nullptr);
+    roll.runCommand (EditCommand::SelectAll);
+    const juce::ModifierKeys command (juce::ModifierKeys::commandModifier);
+    const juce::ModifierKeys alt (juce::ModifierKeys::altModifier);
+
+    CHECK (roll.shortcutPressed (juce::KeyPress ('q', command, 0)));
+    CHECK (note.getStart() == kPpq / 4);
+    CHECK (ui.project->getUndoManager().undo());
+    CHECK (note.getStart() == kPpq / 4 + 50);
+
+    CHECK (roll.shortcutPressed (juce::KeyPress ('u', command, 0)));
+    CHECK (list.getNotes().size() == 2);
+    CHECK (ui.project->getUndoManager().undo());
+    CHECK (list.getNotes().size() == 1);
+
+    CHECK_FALSE (roll.shortcutPressed (juce::KeyPress ('l', command, 0)));
+    CHECK_FALSE (roll.runTool (8));
+
+    CHECK (roll.shortcutPressed (juce::KeyPress ('q', alt, 0)));
+    NoteToolWindow* window = roll.getToolWindow();
+    REQUIRE (window != nullptr);
+    window->setValue (1, 0.5);
+    CHECK (note.getStart() == kPpq / 4 + 25);
+    window->accept();
+    CHECK (note.getStart() == kPpq / 4 + 25);
+    CHECK (ui.project->getUndoManager().undo());
+    CHECK (note.getStart() == kPpq / 4 + 50);
 }

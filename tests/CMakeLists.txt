@@ -31,6 +31,7 @@ add_executable(syntra-tests
     ui/LocalisationTests.cpp
     ui/LookAndFeelTests.cpp
     ui/MetronomeTests.cpp
+    ui/NoteToolsTests.cpp
     ui/PanelTests.cpp
     ui/PluginTests.cpp
     ui/RoutingTests.cpp

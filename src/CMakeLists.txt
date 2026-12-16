@@ -105,6 +105,8 @@ add_library(syntra-ui STATIC
     ui/Metronome.cpp
     ui/MixerView.cpp
     ui/NoteThumbnail.cpp
+    ui/NoteToolWindow.cpp
+    ui/NoteTools.cpp
     ui/ObjectActions.cpp
     ui/EffectDisplays.cpp
     ui/EffectSpecs.cpp
