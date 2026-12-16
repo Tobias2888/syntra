@@ -263,6 +263,45 @@ public:
     }
 };
 
+/** A time signature change at the start of a bar (0-based; bar 0 uses the project's timeSigNum/timeSigDen). */
+class TimeSigChange : public TreeWrapper
+{
+public:
+    using TreeWrapper::TreeWrapper;
+    int getBar() const { return getInt (ids::bar); }
+    int getNumerator() const { return getInt (ids::num, 4); }
+    int getDenominator() const { return getInt (ids::den, 4); }
+};
+
+/** Bars <-> ticks for a project's time signatures (the project's own from bar 0, then the TIME_SIG changes).
+    A plain value: build it when needed (message thread), copy it to wherever it is used. */
+class TimeSignatureMap
+{
+public:
+    struct Section
+    {
+        int bar = 0; // first bar of the section
+        juce::int64 startTick = 0;
+        int numerator = 4, denominator = 4;
+        juce::int64 barTicks() const noexcept { return (juce::int64) kPpq * 4 * numerator / juce::jmax (1, denominator); }
+        juce::int64 beatTicks() const noexcept { return (juce::int64) kPpq * 4 / juce::jmax (1, denominator); }
+    };
+
+    TimeSignatureMap() = default;
+    explicit TimeSignatureMap (const class Project&);
+    /** Sections sorted by bar; the first starts at bar 0. */
+    const std::vector<Section>& getSections() const noexcept { return sections; }
+
+    const Section& sectionAt (juce::int64 tick) const noexcept;
+    const Section& sectionForBar (int bar) const noexcept;
+    juce::int64 tickOfBar (int bar) const noexcept; // start of a (0-based) bar
+    int barAt (juce::int64 tick) const noexcept;    // 0-based bar containing tick
+    juce::int64 barStartAt (juce::int64 tick) const noexcept;
+
+private:
+    std::vector<Section> sections{Section{}};
+};
+
 class Route : public TreeWrapper
 {
 public:
@@ -349,6 +388,11 @@ public:
     int getTimeSigNumerator() const;
     int getTimeSigDenominator() const;
     void setTimeSig (int num, int den, juce::UndoManager*);
+    /** Time signature changes from a later bar on (bar >= 1, 0-based). Sorted by bar. */
+    std::vector<TimeSigChange> getTimeSigChanges() const;
+    /** Sets the time signature from `bar` on (0-based); bar 0 sets the project's own. Replaces a change at that bar. */
+    void setTimeSigAt (int bar, int num, int den, juce::UndoManager*);
+    void removeTimeSigChange (int bar, juce::UndoManager*);
     float getMasterVolume() const;
     void setMasterVolume (float, juce::UndoManager*);
     float getSwing() const;
