@@ -23,6 +23,7 @@ namespace
         juce::int64 ticks;
         const char* type;
         bool dotted;
+        bool triplet = false; // 3 in the time of 2
     };
 
     // longest first; dotted values right after their plain value would win too often, so sort by length
@@ -56,6 +57,42 @@ namespace
                 ticks -= v.ticks;
             }
         return parts; // a remainder below a 64th is dropped (grid is at least that)
+    }
+
+    /** Splits a duration inside a triplet beat into triplet values (quarter, eighth and 16th triplets). */
+    std::vector<NoteValue> splitTripletDuration (juce::int64 ticks)
+    {
+        static const NoteValue values[] = {
+            {kPpq * 2 / 3, "quarter", false, true}, {kPpq / 3, "eighth", false, true}, {kPpq / 6, "16th", false, true}};
+        std::vector<NoteValue> parts;
+        for (auto& v : values)
+            while (ticks >= v.ticks)
+            {
+                parts.push_back (v);
+                ticks -= v.ticks;
+            }
+        return parts;
+    }
+
+    /** Writes type, dot and (for triplets) the time modification of a note or rest. */
+    void addValue (juce::XmlElement& note, const NoteValue& value)
+    {
+        note.createNewChildElement ("type")->addTextElement (value.type);
+        if (value.dotted)
+            note.createNewChildElement ("dot");
+        if (value.triplet)
+        {
+            auto* mod = note.createNewChildElement ("time-modification");
+            mod->createNewChildElement ("actual-notes")->addTextElement ("3");
+            mod->createNewChildElement ("normal-notes")->addTextElement ("2");
+        }
+    }
+
+    juce::XmlElement& notationsOf (juce::XmlElement& note)
+    {
+        if (auto* n = note.getChildByName ("notations"))
+            return *n;
+        return *note.createNewChildElement ("notations");
     }
 
     void addPitch (juce::XmlElement& note, int key, bool flats)
@@ -132,19 +169,6 @@ juce::Result exportMusicXml (const Project& project, const MusicXmlExportOptions
         seq = compilePattern (pattern, map, 0.0f);
     }
 
-    const juce::int64 grid = juce::jlimit<juce::int64> (kPpq / 16, kPpq, options.grid);
-    auto quantize = [grid] (juce::int64 t) { return (t + grid / 2) / grid * grid; };
-    std::vector<std::vector<PlainNote>> notes (channels.size());
-    juce::int64 end = seq.length;
-    for (auto& e : seq.events)
-        if (e.isNoteOn() && e.channel >= 0 && e.channel < (int) channels.size())
-        {
-            const auto s = quantize (e.tick);
-            const auto f = juce::jmax (s + grid, quantize (e.tick + e.length));
-            notes[(size_t) e.channel].push_back ({s, f, e.key, e.velocity / 127.0f});
-            end = juce::jmax (end, f);
-        }
-
     const int num = juce::jmax (1, project.getTimeSigNumerator()), den = juce::jmax (1, project.getTimeSigDenominator());
     // bars: song mode follows the time signature changes, a pattern uses the project's own signature
     TimeSignatureMap meter;
@@ -156,6 +180,69 @@ juce::Result exportMusicXml (const Project& project, const MusicXmlExportOptions
         onlyBase->setTimeSig (num, den, nullptr);
         meter = TimeSignatureMap (*onlyBase);
     }
+
+    // Triplets: in bars made of quarter beats, each beat decides whether its notes sit closer to the straight grid or
+    // to a triplet grid (eighth or 16th triplets); triplet beats are written with 3:2 note values.
+    const juce::int64 grid = juce::jlimit<juce::int64> (kPpq / 16, kPpq, options.grid);
+    auto beatStartOf = [&meter] (juce::int64 t) -> juce::int64
+    {
+        const auto& section = meter.sectionAt (t);
+        if (section.barTicks() % kPpq != 0)
+            return -1; // e.g. 6/8: no triplet detection
+        const auto barStart = meter.barStartAt (t);
+        return barStart + (t - barStart) / kPpq * kPpq;
+    };
+    auto distance = [] (juce::int64 offset, juce::int64 unit)
+    {
+        const auto r = offset % unit;
+        return juce::jmin (r, unit - r);
+    };
+
+    std::vector<std::vector<PlainNote>> notes (channels.size());
+    std::vector<std::map<juce::int64, juce::int64>> tripletBeats (channels.size()); // beat start -> triplet unit
+    juce::int64 end = seq.length;
+    {
+        std::vector<std::map<juce::int64, std::vector<juce::int64>>> points (channels.size()); // beat -> offsets inside it
+        for (auto& e : seq.events)
+            if (e.isNoteOn() && e.channel >= 0 && e.channel < (int) channels.size())
+                for (auto t : {e.tick, e.tick + e.length})
+                    if (const auto beat = beatStartOf (t); beat >= 0 && t > beat)
+                        points[(size_t) e.channel][beat].push_back (t - beat);
+        for (size_t c = 0; c < channels.size(); ++c)
+            for (auto& [beat, offsets] : points[c])
+            {
+                juce::int64 straight = 0, eighths = 0, sixteenths = 0;
+                for (auto o : offsets)
+                {
+                    straight += distance (o, grid);
+                    eighths += distance (o, kPpq / 3);
+                    sixteenths += distance (o, kPpq / 6);
+                }
+                const auto tolerance = (juce::int64) offsets.size() * kPpq / 24; // a little human timing
+                if (eighths < straight && eighths <= tolerance)
+                    tripletBeats[c][beat] = kPpq / 3;
+                else if (sixteenths < straight && sixteenths <= tolerance)
+                    tripletBeats[c][beat] = kPpq / 6;
+            }
+    }
+
+    for (auto& e : seq.events)
+        if (e.isNoteOn() && e.channel >= 0 && e.channel < (int) channels.size())
+        {
+            const auto& triplets = tripletBeats[(size_t) e.channel];
+            auto quantize = [&] (juce::int64 t)
+            {
+                const auto beat = beatStartOf (t);
+                const auto it = beat >= 0 ? triplets.find (beat) : triplets.end();
+                const auto unit = it != triplets.end() ? it->second : grid;
+                const auto base = it != triplets.end() ? beat : (juce::int64) 0;
+                return base + (t - base + unit / 2) / unit * unit;
+            };
+            const auto s = quantize (e.tick);
+            const auto f = juce::jmax (s + kPpq / 6, quantize (e.tick + e.length));
+            notes[(size_t) e.channel].push_back ({s, f, e.key, e.velocity / 127.0f});
+            end = juce::jmax (end, f);
+        }
     const juce::int64 numMeasures = juce::jmax ((juce::int64) 1, (juce::int64) meter.barAt (juce::jmax ((juce::int64) 0, end - 1)) + 1);
 
     juce::XmlElement score ("score-partwise");
@@ -245,6 +332,18 @@ juce::Result exportMusicXml (const Project& project, const MusicXmlExportOptions
                 if (n.end > mStart && n.end < mEnd)
                     bounds.insert (n.end);
             }
+            const auto& partTriplets = tripletBeats[c];
+            for (auto& [beat, unit] : partTriplets) // a triplet beat is written on its own
+                if (beat >= mStart && beat < mEnd)
+                {
+                    bounds.insert (beat);
+                    bounds.insert (juce::jmin (mEnd, beat + kPpq));
+                }
+            auto tripletBeatOf = [&] (juce::int64 segStart) -> juce::int64
+            {
+                const auto beat = beatStartOf (segStart);
+                return beat >= 0 && partTriplets.count (beat) > 0 ? beat : -1;
+            };
 
             const std::vector<juce::int64> b (bounds.begin(), bounds.end());
             bool measureEmpty = true;
@@ -274,19 +373,29 @@ juce::Result exportMusicXml (const Project& project, const MusicXmlExportOptions
                             velocity = juce::jmax (velocity, n.velocity);
                     }
 
-                const auto pieces = splitDuration (segEnd - segStart);
+                const auto tripletBeat = tripletBeatOf (segStart);
+                const auto pieces = tripletBeat >= 0 ? splitTripletDuration (segEnd - segStart) : splitDuration (segEnd - segStart);
                 for (size_t p = 0; p < pieces.size(); ++p)
                 {
                     const auto& value = pieces[p];
+                    // the triplet bracket opens on the beat's first note or rest and closes on its last
+                    const bool bracketStart = tripletBeat >= 0 && segStart == tripletBeat && p == 0;
+                    const bool bracketStop = tripletBeat >= 0 && segEnd == tripletBeat + kPpq && p + 1 == pieces.size();
+                    auto addBracket = [&] (juce::XmlElement& element)
+                    {
+                        if (bracketStart)
+                            notationsOf (element).createNewChildElement ("tuplet")->setAttribute ("type", "start");
+                        if (bracketStop)
+                            notationsOf (element).createNewChildElement ("tuplet")->setAttribute ("type", "stop");
+                    };
                     if (chord.empty())
                     {
                         auto* rest = xmlMeasure->createNewChildElement ("note");
                         rest->createNewChildElement ("rest");
                         rest->createNewChildElement ("duration")->addTextElement (juce::String (value.ticks));
                         rest->createNewChildElement ("voice")->addTextElement ("1");
-                        rest->createNewChildElement ("type")->addTextElement (value.type);
-                        if (value.dotted)
-                            rest->createNewChildElement ("dot");
+                        addValue (*rest, value);
+                        addBracket (*rest);
                         continue;
                     }
                     bool first = true;
@@ -299,7 +408,6 @@ juce::Result exportMusicXml (const Project& project, const MusicXmlExportOptions
                             note->setAttribute ("dynamics", juce::roundToInt (velocity * 127.0f / 90.0f * 100.0f));
                         if (!first)
                             note->createNewChildElement ("chord");
-                        first = false;
                         addPitch (*note, key, flats);
                         note->createNewChildElement ("duration")->addTextElement (juce::String (value.ticks));
                         if (tieStop)
@@ -307,17 +415,14 @@ juce::Result exportMusicXml (const Project& project, const MusicXmlExportOptions
                         if (tieStart)
                             note->createNewChildElement ("tie")->setAttribute ("type", "start");
                         note->createNewChildElement ("voice")->addTextElement ("1");
-                        note->createNewChildElement ("type")->addTextElement (value.type);
-                        if (value.dotted)
-                            note->createNewChildElement ("dot");
-                        if (tieStop || tieStart)
-                        {
-                            auto* notations = note->createNewChildElement ("notations");
-                            if (tieStop)
-                                notations->createNewChildElement ("tied")->setAttribute ("type", "stop");
-                            if (tieStart)
-                                notations->createNewChildElement ("tied")->setAttribute ("type", "start");
-                        }
+                        addValue (*note, value);
+                        if (tieStop)
+                            notationsOf (*note).createNewChildElement ("tied")->setAttribute ("type", "stop");
+                        if (tieStart)
+                            notationsOf (*note).createNewChildElement ("tied")->setAttribute ("type", "start");
+                        if (first)
+                            addBracket (*note); // on the first note of a chord only
+                        first = false;
                     }
                 }
             }

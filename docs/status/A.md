@@ -72,7 +72,7 @@
 
 ## M5 part 2 (PR a/m5-musicxml)
 - `src/io/MusicXml.*`: MusicXML 4.0 partwise export (one part per channel, chords, ties across barlines and chord
-  changes, rests, key/clef from the NOTELIST, tempo, time signature, quantized to 1/32, no tuplets yet) and import
+  changes, rests, key/clef from the NOTELIST, tempo, time signature, quantized to 1/32; triplets per beat: eighth/16th triplets with 3:2 and brackets, checked in MuseScore) and import
   (.musicxml/.xml/.mxl; divisions, backup/forward/voices, chords, ties, unpitched percussion, tempo, key/clef into the
   NOTELIST; grace notes skipped with a warning). CLI `export-musicxml`/`import-musicxml`, MCP `export_musicxml`/`import_musicxml`.
 
@@ -106,7 +106,7 @@
 ## Next
 - First release: tag `v0.1.0` once Session B's M5/M6 parts are in (a manual run of the release workflow built all three
   packages successfully).
-- Later: automation in pattern mode, tuplets in MusicXML, bundling ffmpeg and content.
+- Later: automation in pattern mode, bundling ffmpeg and content.
 
 ## Notes for Session B
 - `Project::getSelectedChannel/setSelectedChannel` (no undo): set it when the user selects a channel; MIDI keyboards play it.
