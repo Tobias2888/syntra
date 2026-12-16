@@ -115,11 +115,6 @@
 - Fix found by it: CLAP parameter changes reached the plugin only with the next audio block, so a state saved while
   nothing played missed them; `getStateInformation` now calls `params.flush()` when the plugin is idle.
 
-## MCP notifications (PR a/mcp-notifications)
-- Legacy sessions can `resources/subscribe` to `syntra://project`; `GET /mcp` with the session opens an SSE stream that
-  gets `notifications/resources/updated` when the project changes (at most twice a second, UI_STATE ignored, also on a
-  new/opened project). `syntra-mcp` follows the stream and writes notifications to stdout. GET needs the token now.
-
 ## Next
 - First release: tag `v0.1.0` once Session B's M5/M6 parts are in (a manual run of the release workflow built all three
   packages successfully).
