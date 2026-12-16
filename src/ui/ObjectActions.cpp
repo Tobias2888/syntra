@@ -19,22 +19,28 @@ namespace
 
     void confirm (UiContext& context, const juce::String& title, const juce::String& message, std::function<void()> onConfirmed)
     {
+        if (!context.asksBeforeDeleting)
+        {
+            onConfirmed();
+            return;
+        }
         if (context.showMessage == nullptr)
             return;
 
-        context.showMessage (juce::MessageBoxOptions()
-                                 .withIconType (juce::MessageBoxIconType::WarningIcon)
-                                 .withTitle (title)
-                                 .withMessage (message)
-                                 .withButton (juce::MessageBoxButtonOptions (TRANS ("Cancel"), 0))
-                                 .withButton (juce::MessageBoxButtonOptions (TRANS ("Delete"), kDeleteConfirmed)),
-                             [onConfirmed = std::move (onConfirmed)] (int result)
-                             {
-                                 if (result == kDeleteConfirmed)
-                                 {
-                                     onConfirmed();
-                                 }
-                             });
+        context.showMessage (
+            juce::MessageBoxOptions()
+                .withIconType (juce::MessageBoxIconType::WarningIcon)
+                .withTitle (title)
+                .withMessage (message)
+                .withButton (juce::MessageBoxButtonOptions (TRANS ("Cancel"), 0).withRole (juce::MessageBoxButtonRole::cancel))
+                .withButton (juce::MessageBoxButtonOptions (TRANS ("Delete"), kDeleteConfirmed).withPreferredAction()),
+            [onConfirmed = std::move (onConfirmed)] (int result)
+            {
+                if (result == kDeleteConfirmed)
+                {
+                    onConfirmed();
+                }
+            });
     }
 
     juce::String createQuestion (const juce::String& name, const juce::String& details)

@@ -32,6 +32,7 @@ private:
     class TabBar;
 
     void modelChanged() override;
+    bool showsNotes() const override { return false; }
     void rebuild();
     void leaveSearch();
     void showDeleteMenu (const juce::String& text, const std::function<void()>& action);
@@ -40,6 +41,7 @@ private:
     using juce::Component::keyPressed;
     void changeListenerCallback (juce::ChangeBroadcaster* source) override;
     void buildAssets (const juce::String& filter);
+    void buildInstruments (juce::TreeViewItem& category, const juce::String& filter);
     void buildPlugins (juce::TreeViewItem& category, Asset::Kind kind, const juce::String& filter);
     void buildProject (const juce::String& filter);
     void chooseFolder();
@@ -55,6 +57,7 @@ private:
     std::array<std::unique_ptr<juce::XmlElement>, 2> openness;
     std::unique_ptr<juce::FileChooser> chooser;
     juce::String shownProject;
+    juce::TreeViewItem* downloadItem = nullptr;
     bool shownFiltered = false;
 };
 } // namespace syntra

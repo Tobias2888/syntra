@@ -27,6 +27,7 @@ public:
 
 private:
     void modelChanged() override;
+    bool showsNotes() const override { return false; }
     void valuesChanged() override;
     void automationMoved() override;
     bool showsValue (const juce::ValueTree& tree, const juce::Identifier& property) const override;

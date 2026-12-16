@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ui/EditThrottle.h"
 #include "ui/EndlessDrag.h"
 #include "ui/Theme.h"
 #include "ui/UiContext.h"
@@ -57,7 +58,10 @@ private:
     double initialValue;
     juce::Point<float> lastPosition;
     juce::Point<float> scaledPosition;
+    static constexpr int kMoveIntervalMs = 10;
+
     EndlessDrag endlessDrag;
+    EditThrottle moves{kMoveIntervalMs};
     double exactProportion = 0.0;
     bool cursorHidden = false;
     juce::ModifierKeys dragModifiers;

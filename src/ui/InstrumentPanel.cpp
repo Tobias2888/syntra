@@ -1,8 +1,10 @@
 #include "ui/InstrumentPanel.h"
 
 #include "instruments/DrumSynth.h"
+#include "instruments/SampledInstrument.h"
 #include "instruments/Sampler.h"
 #include "instruments/Synth.h"
+#include "ui/InstrumentSounds.h"
 #include "ui/PluginLibrary.h"
 #include "ui/ProcessorEdit.h"
 
@@ -110,6 +112,22 @@ namespace
         return sections;
     }
 
+    const std::vector<SectionSpec>& getSampledSections()
+    {
+        static const std::vector<SectionSpec> sections{
+            {"Sound",
+             {{"gain", "Gain", "Overall loudness of this instrument"},
+              {"pitch", "Pitch", "Moves the pitch in semitones, 12 is one octave"},
+              {"tone", "Tone", "Turn it down for a darker, softer sound"},
+              {"reverb", "Reverb", "How much the instrument sounds like it is played in a room"}}},
+            {"Playing",
+             {{"attack", "Fade in", "Lets notes start softly instead of right away"},
+              {"release", "Ring out", "How long notes ring after you let go, compared to the real instrument"},
+              {"vibrato", "Vibrato", "Lets the pitch of held notes wobble gently"},
+              {"velocity", "Velocity", "How much the note velocity changes the volume"}}}};
+        return sections;
+    }
+
     const std::vector<SectionSpec>& getSamplerSections()
     {
         static const std::vector<SectionSpec> sections{{"Sound",
@@ -130,12 +148,35 @@ namespace
         return sections;
     }
 
+    void fillPresetBox (juce::ComboBox& box, const PresetInstrument& presets)
+    {
+        const juce::StringArray names = presets.listPresets();
+        juce::PopupMenu group;
+        for (int i = 0; i < names.size(); ++i)
+        {
+            const juce::String name = presets.getPresetGroup (i);
+            if (name.isEmpty())
+            {
+                box.addItem (names[i], i + 1);
+                continue;
+            }
+
+            group.addItem (i + 1, names[i]);
+            if (i + 1 == names.size() || presets.getPresetGroup (i + 1) != name)
+            {
+                box.getRootMenu()->addSubMenu (name, std::exchange (group, {}));
+            }
+        }
+    }
+
     std::vector<SectionSpec> getSections (const juce::String& type)
     {
         if (type == Synth::kTypeId)
             return getSynthSections();
         if (type == Sampler::kTypeId)
             return getSamplerSections();
+        if (type == SampledInstrument::kTypeId)
+            return getSampledSections();
 
         return type == DrumSynth::kTypeId ? getDrumSections() : std::vector<SectionSpec>();
     }
@@ -148,6 +189,7 @@ InstrumentPanel::InstrumentPanel (UiContext& c)
     , nextPreset (Icon::Next, TRANS ("Next preset"))
     , keyboard (keyboardState, juce::MidiKeyboardComponent::horizontalKeyboard)
 {
+    setOpaque (true);
     viewport.setViewedComponent (&controls, false);
     viewport.setScrollBarsShown (true, false);
     viewport.setWantsKeyboardFocus (false);
@@ -158,7 +200,16 @@ InstrumentPanel::InstrumentPanel (UiContext& c)
     nextPreset.onClick = [this] { stepPreset (1); };
     openButton.setButtonText (TRANS ("Open the plugin window"));
     openButton.setWantsKeyboardFocus (false);
-    openButton.onClick = [this] { juce::NullCheckedInvocation::invoke (context.openInstrument, channelId); };
+    openButton.onClick = [this]
+    {
+        if (needsSounds)
+        {
+            downloadSounds();
+            return;
+        }
+
+        juce::NullCheckedInvocation::invoke (context.openInstrument, channelId);
+    };
     addChildComponent (openButton);
     keyboard.setWantsKeyboardFocus (false);
     keyboard.clearKeyMappings();
@@ -242,12 +293,12 @@ void InstrumentPanel::timerCallback()
 void InstrumentPanel::rebuild()
 {
     controls.clear();
-    openButton.setVisible (showsPlugin());
+    showMissingSounds();
     const PresetInstrument* presets = dynamic_cast<const PresetInstrument*> (getProcessor());
     presetBox.clear (juce::dontSendNotification);
     if (presets != nullptr)
     {
-        presetBox.addItemList (presets->listPresets(), 1);
+        fillPresetBox (presetBox, *presets);
     }
     for (juce::Component* child : std::initializer_list<juce::Component*>{&presetBox, &previousPreset, &nextPreset})
     {
@@ -275,12 +326,26 @@ void InstrumentPanel::refresh()
     if (processor == nullptr)
         return;
 
+    showMissingSounds();
     controls.refresh();
 
     const PresetInstrument* presets = dynamic_cast<const PresetInstrument*> (processor);
     if (presets != nullptr)
     {
         presetBox.setSelectedItemIndex (presets->listPresets().indexOf (presets->getPresetName()), juce::dontSendNotification);
+    }
+}
+
+void InstrumentPanel::showMissingSounds()
+{
+    const SampledInstrument* instrument = dynamic_cast<const SampledInstrument*> (getProcessor());
+    const bool wasNeeded = std::exchange (needsSounds, instrument != nullptr && !instrument->isLoaded());
+    openButton.setVisible (showsPlugin() || needsSounds);
+    openButton.setButtonText (needsSounds ? getSoundsStatus() : TRANS ("Open the plugin window"));
+    viewport.setVisible (!needsSounds);
+    if (wasNeeded != needsSounds)
+    {
+        repaint();
     }
 }
 
@@ -326,11 +391,13 @@ bool InstrumentPanel::showsPlugin() const { return isPluginType (typeId); }
 
 void InstrumentPanel::paintPlugin (juce::Graphics& g, const Channel& channel)
 {
-    const bool isMissing = context.engine.getChannelProcessor (channel.getId()) == nullptr;
+    const bool isMissing = needsSounds || context.engine.getChannelProcessor (channel.getId()) == nullptr;
+    const juce::String missingText = needsSounds ? TRANS ("This instrument still needs its recorded sounds.")
+                                                 : TRANS ("Plugin not found. Its settings stay in the song.");
     const juce::Rectangle<int> area = openButton.getBounds().translated (0, -kPluginTextHeight - 8).withHeight (kPluginTextHeight);
     g.setColour (findColour (isMissing ? themeWarning : themeTextDim));
     g.setFont (juce::FontOptions (13.0f));
-    g.drawFittedText (isMissing ? TRANS ("Plugin not found. Its settings stay in the song.") : TRANS ("This plugin has its own window."),
+    g.drawFittedText (isMissing ? missingText : TRANS ("This plugin has its own window."),
                       area.withSizeKeepingCentre (getWidth() - 20, kPluginTextHeight), juce::Justification::centredBottom, 2);
 }
 
@@ -410,7 +477,7 @@ void InstrumentPanel::paint (juce::Graphics& g)
         return;
     }
 
-    if (showsPlugin())
+    if (showsPlugin() || needsSounds)
     {
         paintPlugin (g, channel);
     }

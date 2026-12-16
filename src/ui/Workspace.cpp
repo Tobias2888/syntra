@@ -1,14 +1,15 @@
 #include "ui/Workspace.h"
 
-#include "ui/KeyboardCursor.h"
-
 #include "ui/Cursors.h"
+#include "ui/EditThrottle.h"
+#include "ui/KeyboardCursor.h"
 #include "ui/Theme.h"
 
 namespace syntra
 {
 namespace
 {
+    constexpr int kSplitterIntervalMs = 16;
     constexpr int kTitleHeight = 26;
     constexpr int kBorder = 5;
     constexpr int kMinimumWidth = 300;
@@ -114,15 +115,24 @@ public:
     void mouseDrag (const juce::MouseEvent& event) override
     {
         const juce::Point<int> offset = event.getScreenPosition() - event.getMouseDownScreenPosition();
-        DockLayout::moveSplitter (start, start.sideBySide ? offset.x : offset.y);
-        onMoved (false);
+        moves.run (
+            [this, distance = start.sideBySide ? offset.x : offset.y]
+            {
+                DockLayout::moveSplitter (start, distance);
+                onMoved (false);
+            });
     }
 
-    void mouseUp (const juce::MouseEvent&) override { onMoved (true); }
+    void mouseUp (const juce::MouseEvent&) override
+    {
+        moves.finish();
+        onMoved (true);
+    }
 
 private:
     DockLayout::Splitter splitter{};
     DockLayout::Splitter start{};
+    EditThrottle moves{kSplitterIntervalMs};
 };
 
 class Workspace::DropIndicator final : public juce::Component
@@ -172,6 +182,9 @@ PanelWindow::PanelWindow (PanelId panelId, const juce::String& title, Icon iconT
 
 void PanelWindow::setFloating (bool shouldFloat)
 {
+    if (floating == shouldFloat && border.isVisible() == shouldFloat)
+        return;
+
     floating = shouldFloat;
     border.setVisible (floating);
     resized();
@@ -198,6 +211,9 @@ void PanelWindow::setChoice (PanelChoice newChoice)
 
 void PanelWindow::setTabs (std::vector<Tab> newTabs)
 {
+    if (tabs == newTabs)
+        return;
+
     tabs = std::move (newTabs);
     repaint();
 }
@@ -442,6 +458,7 @@ void PanelWindow::mouseDoubleClick (const juce::MouseEvent& event)
 
 Workspace::Workspace (UiContext& c) : context (c), dropIndicator (std::make_unique<DropIndicator>())
 {
+    setOpaque (true);
     addChildComponent (*dropIndicator);
     setWantsKeyboardFocus (true);
 }

@@ -4,6 +4,7 @@
 #include "ui/AutomationTargets.h"
 #include "ui/ChannelActions.h"
 #include "ui/DeletionEffect.h"
+#include "ui/InstrumentSounds.h"
 #include "ui/ObjectActions.h"
 #include "ui/PluginLibrary.h"
 
@@ -794,6 +795,7 @@ ChannelRack::ChannelRack (UiContext& c)
     , lengthHandle (std::make_unique<LengthHandle>())
     , deletions (std::make_unique<DeletionEffect> (*this))
 {
+    setOpaque (true);
     addButton.setWantsKeyboardFocus (false);
     addButton.onClick = [this] { showAddMenu(); };
     addChildComponent (patternName);
@@ -1808,9 +1810,17 @@ void ChannelRack::showAddMenu()
 {
     const juce::Component::SafePointer<ChannelRack> self (this);
     juce::PopupMenu menu;
+    const std::function<void (const Asset&)> choose = [self] (const Asset& asset)
+    {
+        if (self != nullptr)
+        {
+            addAssetChannel (self->context, asset, self->context.beginEdit (TRANS ("Add channel")));
+        }
+    };
+    addInstrumentMenus (menu, choose);
     for (const BuiltinInfo& info : getBuiltins())
     {
-        if (info.kind != ProcessorKind::Instrument || isTestInstrument (info))
+        if (info.kind != ProcessorKind::Instrument || isHiddenInstrument (info))
             continue;
 
         menu.addItem (info.displayName,
@@ -1824,14 +1834,7 @@ void ChannelRack::showAddMenu()
                       });
     }
 
-    addPluginMenu (menu, Asset::Kind::Instrument,
-                   [self] (const Asset& asset)
-                   {
-                       if (self != nullptr)
-                       {
-                           addAssetChannel (self->context, asset, self->context.beginEdit (TRANS ("Add channel")));
-                       }
-                   });
+    addPluginMenu (menu, Asset::Kind::Instrument, choose);
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (addButton));
 }
 } // namespace syntra

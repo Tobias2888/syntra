@@ -637,8 +637,8 @@ TEST_CASE ("The tempo can be dragged, scrolled and typed", "[ui][controls]")
     tempo.mouseDrag (makeEvent (tempo, start.translated (0.0f, 500.0f), start, kLeft));
     CHECK (std::abs (tempo.getValue() - 10.0) < 0.01);
     tempo.mouseDrag (makeEvent (tempo, start.translated (0.0f, 480.0f), start, kLeft));
-    CHECK (std::abs (tempo.getValue() - 12.0) < 0.01);
     tempo.mouseUp (makeEvent (tempo, start.translated (0.0f, 480.0f), start, kLeft));
+    CHECK (std::abs (tempo.getValue() - 12.0) < 0.01);
 
     const juce::ModifierKeys none;
     juce::MouseWheelDetails wheel{0.0f, 0.2f, false, false, false};
@@ -1044,6 +1044,37 @@ TEST_CASE ("The pattern can be shortened in the piano roll", "[ui][pianoroll]")
     CHECK (drums.getLengthTicks() == bar);
 }
 
+TEST_CASE ("A key dragged into the grid places its note", "[ui][pianoroll]")
+{
+    UiFixture ui;
+    Pattern drums = ui.project->getPatterns().front();
+    const Channel channel = ui.project->getChannels().back();
+    ui.context.selectPattern (drums.getId());
+    ui.context.selectChannel (channel.getId());
+    PianoRoll roll (ui.context);
+    roll.setSize (900, 460);
+    const auto getNotes = [&drums, &channel]
+    {
+        const NoteList list = drums.getNoteList (channel.getId(), false, nullptr);
+        return list.isValid() ? list.getNotes() : std::vector<Note>();
+    };
+    REQUIRE (getNotes().empty());
+
+    drag (roll, {10, 160}, {30, 160});
+    CHECK (getNotes().empty());
+    drag (roll, {10, 160}, {62 + 45, 190});
+    REQUIRE (getNotes().size() == 1);
+    CHECK (getNotes().front().getStart() == kPpq);
+    const int key = getNotes().front().getKey();
+
+    drag (roll, {10, 160}, {62 + 85, 120});
+    REQUIRE (getNotes().size() == 2);
+    CHECK (getNotes().back().getStart() == kPpq * 2);
+    CHECK (getNotes().back().getKey() == key);
+    CHECK (ui.project->getUndoManager().undo());
+    CHECK (getNotes().size() == 1);
+}
+
 TEST_CASE ("Moving a note out and back in one go keeps the pattern length", "[ui][pianoroll]")
 {
     UiFixture ui;
@@ -1062,8 +1093,8 @@ TEST_CASE ("Moving a note out and back in one go keeps the pattern length", "[ui
     canvas->mouseDrag (makeEvent (*canvas, start.translated (300.0f, 0.0f), start, kLeft));
     CHECK (drums.getLengthTicks() > bar);
     canvas->mouseDrag (makeEvent (*canvas, start.translated (20.0f, 0.0f), start, kLeft));
-    CHECK (drums.getLengthTicks() == bar);
     canvas->mouseUp (makeEvent (*canvas, start.translated (20.0f, 0.0f), start, kLeft));
+    CHECK (drums.getLengthTicks() == bar);
 }
 
 TEST_CASE ("Preferences are stored and broken values are ignored", "[ui][settings]")
@@ -1079,12 +1110,14 @@ TEST_CASE ("Preferences are stored and broken values are ignored", "[ui][setting
     changed.language = LanguageChoice::German;
     changed.followMode = FollowMode::Start;
     changed.playsSelectedPanel = false;
+    changed.asksBeforeDeleting = true;
     changed.scalePercent = 125;
     changed.store (file);
     const Preferences loaded = Preferences::load (file);
     CHECK (loaded.getLanguage() == Language::German);
     CHECK (loaded.followMode == FollowMode::Start);
     CHECK_FALSE (loaded.playsSelectedPanel);
+    CHECK (loaded.asksBeforeDeleting);
     CHECK (loaded.scalePercent == 125);
 
     file.setValue ("interfaceScale", 9000);

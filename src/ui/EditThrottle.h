@@ -10,6 +10,7 @@ namespace syntra
 class EditThrottle final : private juce::Timer
 {
 public:
+    explicit EditThrottle (int interval = 33) : intervalMs (interval) {}
     ~EditThrottle() override { stopTimer(); }
 
     void run (std::function<void()> edit)
@@ -18,7 +19,7 @@ public:
         if (!isTimerRunning())
         {
             flush();
-            startTimer (kIntervalMs);
+            startTimer (intervalMs);
         }
     }
 
@@ -49,7 +50,7 @@ private:
         }
     }
 
-    static constexpr int kIntervalMs = 33;
+    int intervalMs;
 
     std::function<void()> waiting;
 };

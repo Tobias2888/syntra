@@ -254,7 +254,7 @@ SettingsView::SettingsView (juce::AudioDeviceManager& manager, const Preferences
              std::make_unique<juce::AudioDeviceSelectorComponent> (deviceManager, 0, kMaxInputs, 0, 2, true, false, true, false));
     addPage (TRANS ("Plugins"), createPluginPage());
     addPage (TRANS ("Graphics"), createGraphicsPage());
-    setSize (kNavigationWidth + 560, 640);
+    setSize (kNavigationWidth + 560, 730);
     showPage (Page::General);
 }
 
@@ -309,6 +309,8 @@ std::unique_ptr<juce::Component> SettingsView::createGeneralPage()
     bindSwitch (page->addSwitch (TRANS ("Hide the windows of other songs"),
                                  TRANS ("Undocked windows only show up while the tab of their song is selected.")),
                 preferences.hidesInactiveWindows);
+    bindSwitch (page->addSwitch (TRANS ("Ask before deleting channels and patterns"), TRANS ("Ctrl+Z brings them back either way.")),
+                preferences.asksBeforeDeleting);
 
     juce::ComboBox& space = page->addChoice (TRANS ("Space bar"), TRANS ("Stop jumps back to the start, pause stays where it is."));
     space.addItem (TRANS ("Space stops, Ctrl+Space pauses"), 1);
@@ -445,6 +447,7 @@ void SettingsView::resetPage (Page page)
         preferences.followMode = defaults.followMode;
         preferences.playsSelectedPanel = defaults.playsSelectedPanel;
         preferences.hidesInactiveWindows = defaults.hidesInactiveWindows;
+        preferences.asksBeforeDeleting = defaults.asksBeforeDeleting;
         preferences.scrolling = defaults.scrolling;
         preferences.spacePauses = defaults.spacePauses;
         preferences.projectFolder = defaults.projectFolder;

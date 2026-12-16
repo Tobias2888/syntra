@@ -23,6 +23,7 @@ struct Preferences
     FollowMode followMode = FollowMode::Centre;
     bool playsSelectedPanel = true;
     bool hidesInactiveWindows = true;
+    bool asksBeforeDeleting = false;
     ScrollOptions scrolling;
     int scalePercent = 100;
     bool spacePauses = false;

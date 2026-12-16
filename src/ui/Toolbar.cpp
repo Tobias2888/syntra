@@ -77,6 +77,7 @@ Toolbar::Toolbar (UiContext& c)
     , masterVolume (c, TRANS ("Master volume"), {0.0, 1.0}, 0.8)
     , masterMeter (c, 0)
 {
+    setOpaque (true);
     playButton.setActiveColour (findColour (themeMeter));
     playButton.onClick = [this] { context.togglePause(); };
     stopButton.onClick = [this] { context.rewind(); };

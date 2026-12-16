@@ -105,6 +105,7 @@ public:
         , arm (TRANS ("Arm for recording"), themeWarning)
         , sendLevel (c, TRANS ("Send level"), {0.0, 1.0}, kUnitySendLevel)
     {
+        setBufferedToImage (true);
         pan.textFromValueFunction = formatPan;
         pan.onEdit = [this] (float value, juce::UndoManager* undo) { getInsert().setPan (value, undo); };
         fader.textFromValueFunction = formatFader;
@@ -713,6 +714,7 @@ private:
 
 MixerView::MixerView (UiContext& c) : ModelView (c), slots (std::make_unique<SlotRack> (c))
 {
+    setOpaque (true);
     viewport.setViewedComponent (&stripContainer, false);
     viewport.setScrollBarsShown (false, true);
     viewport.setWantsKeyboardFocus (false);

@@ -1,3 +1,4 @@
+#include "content/InstrumentDownload.h"
 #include "content/StarterKit.h"
 #include "engine/Engine.h"
 #include "engine/ProcessorRegistry.h"
@@ -267,6 +268,7 @@ public:
         if (settings != nullptr)
         {
             PluginLibrary::getInstance().shutDown();
+            InstrumentDownload::getInstance().stop();
             PluginManager::getInstance().saveTo (*settings);
         }
         mcpServer.stop();

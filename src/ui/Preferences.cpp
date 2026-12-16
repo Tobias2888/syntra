@@ -7,6 +7,7 @@ namespace
     constexpr const char* kLanguageKey = "language";
     constexpr const char* kFollowModeKey = "followMode";
     constexpr const char* kPlaysSelectedPanelKey = "playsSelectedPanel";
+    constexpr const char* kAsksBeforeDeletingKey = "asksBeforeDeleting";
     constexpr const char* kHidesWindowsKey = "hideInactiveWindows";
     constexpr const char* kScrollValuesKey = "scrollChangesValues";
     constexpr const char* kScrollNumbersKey = "scrollNumbers";
@@ -42,6 +43,7 @@ Preferences Preferences::load (const juce::PropertiesFile& file)
     result.followMode = static_cast<FollowMode> (juce::jlimit (0, static_cast<int> (FollowMode::Start), followMode));
     result.playsSelectedPanel = file.getBoolValue (kPlaysSelectedPanelKey, result.playsSelectedPanel);
     result.hidesInactiveWindows = file.getBoolValue (kHidesWindowsKey, result.hidesInactiveWindows);
+    result.asksBeforeDeleting = file.getBoolValue (kAsksBeforeDeletingKey, result.asksBeforeDeleting);
     ScrollOptions& scrolling = result.scrolling;
     scrolling.enabled = file.getBoolValue (kScrollValuesKey, scrolling.enabled);
     scrolling.numbers = file.getBoolValue (kScrollNumbersKey, scrolling.numbers);
@@ -84,6 +86,7 @@ void Preferences::store (juce::PropertiesFile& file) const
     file.setValue (kFollowModeKey, static_cast<int> (followMode));
     file.setValue (kPlaysSelectedPanelKey, playsSelectedPanel);
     file.setValue (kHidesWindowsKey, hidesInactiveWindows);
+    file.setValue (kAsksBeforeDeletingKey, asksBeforeDeleting);
     file.setValue (kScrollValuesKey, scrolling.enabled);
     file.setValue (kScrollNumbersKey, scrolling.numbers);
     file.setValue (kScrollKnobsKey, scrolling.knobs);

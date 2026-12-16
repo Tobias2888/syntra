@@ -21,6 +21,8 @@ public:
     {
         PanelId id;
         juce::String title;
+
+        bool operator== (const Tab&) const = default;
     };
 
     PanelWindow (PanelId id, const juce::String& title, Icon icon, juce::Component& content);

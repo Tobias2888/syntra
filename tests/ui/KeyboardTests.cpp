@@ -311,6 +311,7 @@ TEST_CASE ("The main window sends Tab, Enter and Escape to the panels", "[ui][ke
 TEST_CASE ("Deleting a channel or pattern asks first", "[ui][delete]")
 {
     KeyboardFixture ui;
+    ui.context.asksBeforeDeleting = true;
     juce::String message;
     int answer = 0;
     ui.context.showMessage = [&] (const juce::MessageBoxOptions& options, std::function<void (int)> onResult)
@@ -365,6 +366,26 @@ TEST_CASE ("Deleting a channel or pattern asks first", "[ui][delete]")
         REQUIRE (ui.project->getPatterns().size() == 1);
         CHECK (ui.context.getSelectedPattern().getId() == ui.project->getPatterns().front().getId());
     }
+}
+
+TEST_CASE ("Deleting a channel or pattern does not ask by default and can be undone", "[ui][delete]")
+{
+    KeyboardFixture ui;
+    int questions = 0;
+    ui.context.showMessage = [&questions] (const juce::MessageBoxOptions&, std::function<void (int)>) { ++questions; };
+    const size_t channels = ui.project->getChannels().size();
+    const size_t patterns = ui.project->getPatterns().size();
+
+    askToDeleteChannel (ui.context, ui.project->getChannels().front().getId());
+    CHECK (ui.project->getChannels().size() == channels - 1);
+    CHECK (ui.project->getUndoManager().undo());
+    CHECK (ui.project->getChannels().size() == channels);
+
+    askToDeletePattern (ui.context, ui.project->getPatterns().front().getId());
+    CHECK (ui.project->getPatterns().size() == patterns - 1);
+    CHECK (ui.project->getUndoManager().undo());
+    CHECK (ui.project->getPatterns().size() == patterns);
+    CHECK (questions == 0);
 }
 
 TEST_CASE ("A cloned pattern has the same notes and its own id", "[ui][delete]")

@@ -51,7 +51,11 @@ namespace
 class PatternPicker final : public juce::Component
 {
 public:
-    explicit PatternPicker (UiContext& c) : context (c) { addChildComponent (nameEditor); }
+    explicit PatternPicker (UiContext& c) : context (c)
+    {
+        setBufferedToImage (true);
+        addChildComponent (nameEditor);
+    }
 
     std::function<void()> onPress;
     std::function<bool (juce::Point<int>)> isOverTimeline;
@@ -333,6 +337,7 @@ public:
                   return getPlayheadPosition();
               })
     {
+        setOpaque (true);
         grid.pixelsPerTick = 0.0125;
         setWantsKeyboardFocus (true);
         grid.snapTicks = kPpq * 4;
@@ -2198,6 +2203,7 @@ PlaylistView::PlaylistView (UiContext& c)
     , stretchArrow (Icon::Expand, TRANS ("Choose how sounds and patterns are stretched"))
     , canvas (std::make_unique<PlaylistCanvas> (c))
 {
+    setOpaque (true);
     const juce::StringArray snapNames{TRANS ("Bar"), TRANS ("Beat"), "1/16"};
     snapBox.addItemList (snapNames, 1);
     snapBox.setSelectedId (1, juce::dontSendNotification);

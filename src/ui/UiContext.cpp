@@ -1,6 +1,8 @@
 #include "ui/UiContext.h"
 
+#include "content/InstrumentDownload.h"
 #include "ui/AudioInputs.h"
+#include "ui/InstrumentSounds.h"
 
 namespace syntra
 {
@@ -27,14 +29,24 @@ UiContext::UiContext (Project& p, EngineFacade& e) : project (p), engine (e), re
     }
 
     engine.getDeviceManager().addMidiInputDeviceCallback ({}, this);
+    InstrumentDownload::getInstance().addChangeListener (this);
     startTimerHz (kMeterRate);
 }
 
 UiContext::~UiContext()
 {
+    InstrumentDownload::getInstance().removeChangeListener (this);
     engine.getDeviceManager().removeMidiInputDeviceCallback ({}, this);
     stopSound();
     stopTimer();
+}
+
+void UiContext::changeListenerCallback (juce::ChangeBroadcaster*)
+{
+    if (InstrumentDownload::getInstance().getState() == InstrumentDownload::State::Finished)
+    {
+        reloadInstruments (*this);
+    }
 }
 
 juce::UndoManager* UiContext::beginEdit (const juce::String& name)
@@ -264,8 +276,36 @@ void UiContext::playSound (const juce::File& file)
     engine.previewFile (file);
 }
 
+void UiContext::playRendered (std::function<void (const juce::File&)> render)
+{
+    stopSound();
+    const int request = ++*soundRequest;
+    const std::weak_ptr<std::atomic<int>> newest = soundRequest;
+    renderThread->pool.addJob (
+        [this, request, newest, render = std::move (render)]() mutable
+        {
+            const std::shared_ptr<juce::TemporaryFile> file = std::make_shared<juce::TemporaryFile> (".wav");
+            const std::shared_ptr<std::atomic<int>> before = newest.lock();
+            if (before != nullptr && before->load() == request)
+            {
+                render (file->getFile());
+            }
+
+            juce::MessageManager::callAsync (
+                [this, request, newest, file, used = std::move (render)]
+                {
+                    const std::shared_ptr<std::atomic<int>> current = newest.lock();
+                    if (current != nullptr && current->load() == request && file->getFile().existsAsFile())
+                    {
+                        playSound (file->getFile());
+                    }
+                });
+        });
+}
+
 void UiContext::stopSound()
 {
+    ++*soundRequest;
     if (!soundStarted.has_value())
         return;
 
@@ -501,6 +541,9 @@ void ModelView::updateEverything()
 
 void ModelView::valueTreePropertyChanged (juce::ValueTree& tree, const juce::Identifier& property)
 {
+    if (tree.hasType (ids::NOTE) && !showsNotes())
+        return;
+
     const std::array<juce::Identifier, 6> adjustable{ids::swing, ids::masterVolume, ids::bpm, ids::volume, ids::pan, ids::processorState};
     const std::array<juce::Identifier, 6> clipValues{ids::start, ids::length, ids::track, ids::gainDb, ids::fadeIn, ids::fadeOut};
     const bool changesClip = tree.hasType (ids::CLIP) && std::find (clipValues.begin(), clipValues.end(), property) != clipValues.end();
@@ -515,9 +558,21 @@ void ModelView::valueTreePropertyChanged (juce::ValueTree& tree, const juce::Ide
     }
 }
 
-void ModelView::valueTreeChildAdded (juce::ValueTree&, juce::ValueTree&) { updateEverything(); }
+void ModelView::valueTreeChildAdded (juce::ValueTree&, juce::ValueTree& child)
+{
+    if (!child.hasType (ids::NOTE) || showsNotes())
+    {
+        updateEverything();
+    }
+}
 
-void ModelView::valueTreeChildRemoved (juce::ValueTree&, juce::ValueTree&, int) { updateEverything(); }
+void ModelView::valueTreeChildRemoved (juce::ValueTree&, juce::ValueTree& child, int)
+{
+    if (!child.hasType (ids::NOTE) || showsNotes())
+    {
+        updateEverything();
+    }
+}
 
 void ModelView::valueTreeChildOrderChanged (juce::ValueTree&, int, int) { updateEverything(); }
 } // namespace syntra

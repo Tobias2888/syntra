@@ -7,6 +7,7 @@ namespace syntra
 namespace
 {
     constexpr double kSampleRate = 44100.0;
+    constexpr float kOldPeak = 0.85f;
     constexpr float kTwoPi = juce::MathConstants<float>::twoPi;
 
     class Noise
@@ -47,6 +48,7 @@ namespace
     {
         const char* name;
         float seconds;
+        float peak;
         std::function<float (float)> render;
     };
 
@@ -61,30 +63,31 @@ namespace
     {
         const std::shared_ptr<Noise> noise = std::make_shared<Noise> (960);
         return {
-            {"Kick", 0.5f, [] (float t) { return std::tanh (1.6f * sweep (t, 46.0f, 190.0f, 34.0f) * std::exp (-6.5f * t)); }},
-            {"Snare", 0.35f,
+            {"Kick", 0.5f, 0.85f, [] (float t) { return std::tanh (1.6f * sweep (t, 46.0f, 190.0f, 34.0f) * std::exp (-6.5f * t)); }},
+            {"Snare", 0.35f, 0.85f,
              [noise] (float t)
              {
                  return 0.55f * sweep (t, 185.0f, 90.0f, 40.0f) * std::exp (-20.0f * t) +
                         0.6f * noise->band (4200.0f) * std::exp (-15.0f * t);
              }},
-            {"Clap", 0.35f,
+            {"Clap", 0.35f, 0.8f,
              [noise] (float t)
              {
                  const float burst = t < 0.03f ? std::exp (-180.0f * std::fmod (t, 0.01f)) : std::exp (-17.0f * (t - 0.03f));
                  return 1.1f * noise->band (1500.0f) * burst;
              }},
-            {"Closed Hat", 0.12f, [noise] (float t) { return 0.8f * noise->bright() * std::exp (-55.0f * t); }},
-            {"Open Hat", 0.6f, [noise] (float t) { return 0.7f * noise->bright() * std::exp (-8.0f * t); }},
-            {"Crash", 1.8f, [noise] (float t) { return (0.55f * noise->bright() + 0.25f * noise->band (6500.0f)) * std::exp (-2.6f * t); }},
-            {"Tom", 0.6f, [] (float t) { return sweep (t, 92.0f, 70.0f, 18.0f) * std::exp (-6.0f * t); }},
-            {"Rim", 0.1f,
+            {"Closed Hat", 0.12f, 0.5f, [noise] (float t) { return 0.8f * noise->bright() * std::exp (-55.0f * t); }},
+            {"Open Hat", 0.6f, 0.35f, [noise] (float t) { return 0.7f * noise->bright() * std::exp (-8.0f * t); }},
+            {"Crash", 1.8f, 0.4f,
+             [noise] (float t) { return (0.55f * noise->bright() + 0.25f * noise->band (6500.0f)) * std::exp (-2.6f * t); }},
+            {"Tom", 0.6f, 0.7f, [] (float t) { return sweep (t, 92.0f, 70.0f, 18.0f) * std::exp (-6.0f * t); }},
+            {"Rim", 0.1f, 0.6f,
              [] (float t) { return 0.6f * (std::sin (kTwoPi * 1720.0f * t) + std::sin (kTwoPi * 510.0f * t)) * std::exp (-75.0f * t); }},
-            {"Cowbell", 0.5f, [] (float t) { return 0.3f * (square (t, 540.0f) + square (t, 800.0f)) * std::exp (-9.0f * t); }},
+            {"Cowbell", 0.5f, 0.3f, [] (float t) { return 0.3f * (square (t, 540.0f) + square (t, 800.0f)) * std::exp (-9.0f * t); }},
         };
     }
 
-    bool writeDrum (const Drum& drum, const juce::File& file)
+    juce::AudioBuffer<float> renderDrum (const Drum& drum)
     {
         const int numSamples = juce::roundToInt (static_cast<double> (drum.seconds) * kSampleRate);
         juce::AudioBuffer<float> audio (1, numSamples);
@@ -94,7 +97,13 @@ namespace
             const float fadeOut = juce::jmin (1.0f, static_cast<float> (numSamples - i) / 400.0f);
             audio.setSample (0, i, drum.render (time) * fadeOut);
         }
-        audio.applyGain (0.85f / juce::jmax (0.001f, audio.getMagnitude (0, numSamples)));
+        return audio;
+    }
+
+    juce::MemoryBlock encodeDrum (juce::AudioBuffer<float> audio, float peak)
+    {
+        const int numSamples = audio.getNumSamples();
+        audio.applyGain (peak / juce::jmax (0.001f, audio.getMagnitude (0, numSamples)));
 
         juce::MemoryBlock data;
         std::unique_ptr<juce::OutputStream> stream = std::make_unique<juce::MemoryOutputStream> (data, false);
@@ -102,10 +111,21 @@ namespace
             juce::AudioFormatWriterOptions().withSampleRate (kSampleRate).withNumChannels (1).withBitsPerSample (24);
         std::unique_ptr<juce::AudioFormatWriter> writer = juce::WavAudioFormat().createWriterFor (stream, options);
         if (writer == nullptr || !writer->writeFromAudioSampleBuffer (audio, 0, numSamples))
-            return false;
+            return {};
 
         writer.reset();
-        return file.replaceWithData (data.getData(), data.getSize());
+        return data;
+    }
+
+    bool writeDrum (const Drum& drum, const juce::File& file)
+    {
+        const juce::AudioBuffer<float> audio = renderDrum (drum);
+        juce::MemoryBlock existing;
+        if (file.loadFileAsData (existing) && existing != encodeDrum (audio, kOldPeak))
+            return true;
+
+        const juce::MemoryBlock data = encodeDrum (audio, drum.peak);
+        return !data.isEmpty() && (existing == data || file.replaceWithData (data.getData(), data.getSize()));
     }
 } // namespace
 
@@ -118,7 +138,7 @@ bool createStarterKit (const juce::File& folder)
     for (const Drum& drum : createDrums())
     {
         const juce::File file = folder.getChildFile (juce::String (drum.name) + ".wav");
-        complete = (file.existsAsFile() || writeDrum (drum, file)) && complete;
+        complete = writeDrum (drum, file) && complete;
     }
 
     return complete;

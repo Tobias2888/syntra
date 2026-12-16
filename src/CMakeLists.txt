@@ -43,8 +43,12 @@ add_library(syntra-instruments STATIC
     instruments/DrumSynth.cpp
     instruments/InstrumentParameters.cpp
     instruments/Instruments.cpp
+    instruments/SampledInstrument.cpp
     instruments/Sampler.cpp
+    instruments/SoundFont.cpp
+    instruments/SoundLibrary.cpp
     instruments/Synth.cpp)
+target_compile_options(syntra-instruments PRIVATE "$<$<AND:$<CONFIG:Debug>,$<NOT:$<CXX_COMPILER_ID:MSVC>>>:-O2>")
 target_include_directories(syntra-instruments PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(syntra-instruments PUBLIC syntra-core PRIVATE syntra-warnings)
 
@@ -58,7 +62,14 @@ juce_add_binary_data(syntra-resources
         ../resources/i18n/de.txt
         ../resources/themes/dark.json)
 
+juce_add_binary_data(syntra-content
+    HEADER_NAME "SyntraContent.h"
+    NAMESPACE syntraContent
+    SOURCES
+        ../content/manifest.json)
+
 add_library(syntra-ui STATIC
+    content/InstrumentDownload.cpp
     content/StarterKit.cpp
     ui/AboutView.cpp
     ui/Assets.cpp
@@ -86,6 +97,7 @@ add_library(syntra-ui STATIC
     ui/HorizontalScroll.cpp
     ui/Icons.cpp
     ui/InstrumentPanel.cpp
+    ui/InstrumentSounds.cpp
     ui/Localisation.cpp
     ui/KeyboardCursor.cpp
     ui/MainComponent.cpp
@@ -125,7 +137,7 @@ add_library(syntra-ui STATIC
     ui/UiContext.cpp
     ui/Workspace.cpp)
 target_include_directories(syntra-ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(syntra-ui PUBLIC syntra-core syntra-instruments PRIVATE syntra-resources syntra-warnings)
+target_link_libraries(syntra-ui PUBLIC syntra-core syntra-instruments PRIVATE syntra-resources syntra-content syntra-warnings)
 if(UNIX AND NOT APPLE)
     find_package(X11 REQUIRED COMPONENTS Xi Xcursor)
     target_link_libraries(syntra-ui PRIVATE X11::X11 X11::Xi X11::Xcursor)

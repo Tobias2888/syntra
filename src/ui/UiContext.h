@@ -41,7 +41,7 @@ enum class EditCommand
     Delete
 };
 
-class UiContext final : private juce::Timer, private juce::MidiInputCallback, private juce::MouseListener
+class UiContext final : private juce::Timer, private juce::MidiInputCallback, private juce::MouseListener, private juce::ChangeListener
 {
 public:
     UiContext (Project& project, EngineFacade& engine);
@@ -77,6 +77,7 @@ public:
 
     void playSound (const juce::File& file);
     void stopSound();
+    void playRendered (std::function<void (const juce::File&)> render);
     bool isSoundStarted() const { return soundStarted.has_value(); }
 
     void togglePlay();
@@ -111,6 +112,7 @@ public:
     juce::ValueTree clipBlock;
     FollowMode followMode = FollowMode::Centre;
     bool playsSelectedPanel = true;
+    bool asksBeforeDeleting = false;
     ScrollOptions scrolling;
     bool matchesTempo = true;
     StretchOptions stretching;
@@ -134,8 +136,14 @@ private:
         std::function<void (bool)> setMuted;
     };
 
+    struct RenderThread
+    {
+        juce::ThreadPool pool{1};
+    };
+
     void toggleSolo (const juce::String& group, const std::vector<MuteItem>& items, const juce::String& target);
 
+    void changeListenerCallback (juce::ChangeBroadcaster* source) override;
     void markNote (const juce::String& channelId, int key, bool isDown);
     void start();
     void applySelectedMode();
@@ -148,6 +156,8 @@ private:
     void mouseDown (const juce::MouseEvent& event) override;
 
     std::optional<juce::Time> soundStarted;
+    std::shared_ptr<std::atomic<int>> soundRequest = std::make_shared<std::atomic<int>> (0);
+    juce::SharedResourcePointer<RenderThread> renderThread;
     std::optional<PlayMode> selectedMode;
     std::optional<PlayMode> requestedMode;
     juce::Range<juce::int64> sentLoop;
@@ -183,6 +193,7 @@ protected:
     virtual void valuesChanged() {}
     void automationMoved() override {}
     virtual bool showsValue (const juce::ValueTree&, const juce::Identifier&) const { return false; }
+    virtual bool showsNotes() const { return true; }
 
     UiContext& context;
 

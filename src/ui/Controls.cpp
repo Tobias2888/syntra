@@ -34,6 +34,7 @@ ParameterSlider::ParameterSlider (UiContext& c, const juce::String& name, Slider
     setScrollWheelEnabled (false);
     setVelocityModeParameters (1.0, 1, 0.0, false);
     setWantsKeyboardFocus (false);
+    setBufferedToImage (true);
     setMouseCursor (style == LinearVertical ? getOpenHandCursor() : juce::MouseCursor (juce::MouseCursor::UpDownResizeCursor));
 }
 
@@ -95,7 +96,7 @@ void ParameterSlider::mouseDrag (const juce::MouseEvent& event)
     if (getSliderStyle() == LinearVertical && dragging)
     {
         scaledPosition += getScaledDrag (event, lastPosition);
-        Slider::mouseDrag (event.withNewPosition (scaledPosition));
+        moves.run ([this, moved = event.withNewPosition (scaledPosition)] { Slider::mouseDrag (moved); });
         return;
     }
     if (dragging)
@@ -123,7 +124,8 @@ void ParameterSlider::dragEndlessly (const juce::MouseEvent& event)
     const float distance = getSliderStyle() == RotaryHorizontalVerticalDrag ? delta.x - delta.y : -delta.y;
     exactProportion = juce::jlimit (0.0, 1.0, exactProportion + static_cast<double> (distance) / getMouseDragSensitivity());
     const double value = proportionOfLengthToValue (exactProportion);
-    setValue (event.mods.isCommandDown() ? getSnappedValue (value) : value, juce::sendNotificationSync);
+    moves.run ([this, target = event.mods.isCommandDown() ? getSnappedValue (value) : value]
+               { setValue (target, juce::sendNotificationSync); });
 }
 
 void ParameterSlider::mouseUp (const juce::MouseEvent& event)
@@ -131,6 +133,7 @@ void ParameterSlider::mouseUp (const juce::MouseEvent& event)
     if (!dragging)
         return;
 
+    moves.finish();
     if (std::exchange (cursorHidden, false))
     {
         juce::MouseInputSource source = event.source;

@@ -34,6 +34,7 @@ public:
 
 private:
     void modelChanged() override;
+    bool showsNotes() const override { return false; }
     void timerCallback() override;
     void handleNoteOn (juce::MidiKeyboardState* source, int channel, int key, float velocity) override;
     void handleNoteOff (juce::MidiKeyboardState* source, int channel, int key, float velocity) override;
@@ -51,6 +52,7 @@ private:
     void layoutSections();
     std::vector<KeyTarget> getKeyTargets();
     bool showsPlugin() const;
+    void showMissingSounds();
     void paintPlugin (juce::Graphics& g, const Channel& channel);
 
     juce::String channelId;
@@ -67,6 +69,7 @@ private:
     juce::String playingChannel;
     std::set<int> playingKeys;
     bool mirroring = false;
+    bool needsSounds = false;
     KeyboardCursor cursor{*this, [this] { return getKeyTargets(); }};
 };
 } // namespace syntra

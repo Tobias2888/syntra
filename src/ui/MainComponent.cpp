@@ -86,6 +86,7 @@ MainComponent::MainComponent (Project& project, EngineFacade& engine)
     , effectWindows (context, *this)
     , tooltips (this, 600)
 {
+    setOpaque (true);
     workspace.addPanel (PanelId::Browser, TRANS ("Browser"), Icon::Browser, std::make_unique<BrowserPanel> (context));
     workspace.addPanel (PanelId::ChannelRack, TRANS ("Channel rack"), Icon::ChannelRack, std::make_unique<ChannelRack> (context));
     workspace.addPanel (PanelId::PianoRoll, TRANS ("Piano roll"), Icon::PianoRoll, std::make_unique<PianoRoll> (context));
@@ -597,6 +598,7 @@ void MainComponent::setPreferences (const Preferences& newPreferences)
     context.stretching = preferences.stretching;
     context.velocityHeight = preferences.velocityHeight;
     context.knowsMonitoring = preferences.knowsMonitoring;
+    context.asksBeforeDeleting = preferences.asksBeforeDeleting;
     context.optionsChanged = [this]
     {
         Preferences changed = preferences;

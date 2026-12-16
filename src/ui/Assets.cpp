@@ -4,9 +4,11 @@
 
 #include "engine/BuiltinProcessor.h"
 #include "engine/TestToneInstrument.h"
+#include "instruments/SampledInstrument.h"
 #include "instruments/Sampler.h"
 #include "ui/ChannelActions.h"
 #include "ui/ClipActions.h"
+#include "ui/InstrumentSounds.h"
 
 #include <juce_audio_formats/juce_audio_formats.h>
 
@@ -40,12 +42,27 @@ namespace
 
     juce::String getProcessorType (const Asset& asset)
     {
+        if (InstrumentSound::fromValue (asset.value).has_value())
+            return makeBuiltinProcessorType (SampledInstrument::kTypeId);
+
         return asset.kind == Asset::Kind::Sound ? makeBuiltinProcessorType (Sampler::kTypeId) : asset.value;
     }
 
     juce::String getProcessorState (const Asset& asset)
     {
+        const std::optional<InstrumentSound> sound = InstrumentSound::fromValue (asset.value);
+        if (sound.has_value())
+            return SampledInstrument::createState (sound->bank, sound->program);
+
         return asset.kind == Asset::Kind::Sound ? Sampler::createState (juce::File (asset.value)) : juce::String();
+    }
+
+    void offerSounds (UiContext& context, const Asset& asset)
+    {
+        if (InstrumentSound::fromValue (asset.value).has_value())
+        {
+            askToDownloadSounds (context);
+        }
     }
 
     Pattern createAssetPattern (UiContext& context, const Asset& asset, const Channel& channel, juce::UndoManager* undo)
@@ -151,6 +168,7 @@ Channel addAssetChannel (UiContext& context, const Asset& asset, juce::UndoManag
         juce::NullCheckedInvocation::invoke (context.showPanel, PanelId::Instrument);
         juce::NullCheckedInvocation::invoke (context.openInstrument, channel.getId());
     }
+    offerSounds (context, asset);
     return channel;
 }
 
@@ -160,6 +178,7 @@ void replaceChannelAsset (UiContext& context, Channel channel, const Asset& asse
     const juce::String state = getProcessorState (asset);
     channel.setName (asset.name, undo);
     context.selectChannel (channel.getId());
+    offerSounds (context, asset);
     juce::AudioProcessor* processor = sameType ? context.engine.getChannelProcessor (channel.getId()) : nullptr;
     if (processor != nullptr)
     {
@@ -229,5 +248,8 @@ int addAssetEffect (MixerInsert insert, int slot, const Asset& asset, juce::Undo
     return slot;
 }
 
-bool isTestInstrument (const BuiltinInfo& info) { return info.typeId == TestToneInstrument::kTypeId; }
+bool isHiddenInstrument (const BuiltinInfo& info)
+{
+    return info.typeId == TestToneInstrument::kTypeId || info.typeId == SampledInstrument::kTypeId;
+}
 } // namespace syntra

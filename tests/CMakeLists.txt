@@ -15,12 +15,15 @@ add_executable(syntra-tests
     io/ExportTests.cpp
     io/MusicXmlTests.cpp
     io/FlpTests.cpp
+    content/InstrumentDownloadTests.cpp
+    instruments/SampledInstrumentTests.cpp
     instruments/SamplerTests.cpp
     instruments/DrumSynthTests.cpp
     instruments/SynthTests.cpp
     ui/AudioInputTests.cpp
     ui/AutomationTests.cpp
     ui/EffectTests.cpp
+    ui/InstrumentSoundTests.cpp
     ui/KeyboardTests.cpp
     ui/LocalisationTests.cpp
     ui/LookAndFeelTests.cpp

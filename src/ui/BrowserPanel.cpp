@@ -1,7 +1,10 @@
 #include "ui/BrowserPanel.h"
 
+#include "content/InstrumentDownload.h"
 #include "engine/ProcessorRegistry.h"
 #include "hosting/PluginManager.h"
+#include "instruments/SoundLibrary.h"
+#include "ui/InstrumentSounds.h"
 #include "ui/ObjectActions.h"
 #include "ui/PluginLibrary.h"
 #include "ui/Theme.h"
@@ -29,6 +32,12 @@ namespace
         std::function<void()> onMenu;
         std::function<void()> onDelete;
         std::optional<Asset> asset;
+
+        void setText (const juce::String& newText)
+        {
+            text = newText;
+            repaintItem();
+        }
 
         bool mightContainSubItems() override { return getNumSubItems() > 0; }
         int getItemHeight() const override { return kItemHeight; }
@@ -172,6 +181,7 @@ private:
 BrowserPanel::BrowserPanel (UiContext& c)
     : ModelView (c), tabBar (std::make_unique<TabBar> (*this)), addFolderButton (Icon::Plus, TRANS ("Add a folder with your own sounds"))
 {
+    setOpaque (true);
     search.setTextToShowWhenEmpty (TRANS ("Search"), findColour (themeTextDim));
     search.setFont (juce::FontOptions (13.0f));
     search.setIndents (8, 5);
@@ -206,12 +216,14 @@ BrowserPanel::BrowserPanel (UiContext& c)
     }
 
     PluginManager::getInstance().getKnownPluginList().addChangeListener (this);
+    InstrumentDownload::getInstance().addChangeListener (this);
     shownProject = describeProject();
     rebuild();
 }
 
 BrowserPanel::~BrowserPanel()
 {
+    InstrumentDownload::getInstance().removeChangeListener (this);
     PluginManager::getInstance().getKnownPluginList().removeChangeListener (this);
     search.removeKeyListener (this);
     tree.setRootItem (nullptr);
@@ -403,6 +415,7 @@ void BrowserPanel::rebuild()
     }
 
     tree.setRootItem (nullptr);
+    downloadItem = nullptr;
     root = std::make_unique<BrowserItem> ("root", juce::Colours::transparentBlack);
     if (tab == Tab::Assets)
     {
@@ -425,11 +438,49 @@ void BrowserPanel::rebuild()
     }
 }
 
-void BrowserPanel::changeListenerCallback (juce::ChangeBroadcaster*)
+void BrowserPanel::changeListenerCallback (juce::ChangeBroadcaster* source)
 {
+    BrowserItem* status = dynamic_cast<BrowserItem*> (downloadItem);
+    if (source == &InstrumentDownload::getInstance() && status != nullptr && !SoundLibrary::getInstance().isInstalled())
+    {
+        status->setText (getSoundsStatus());
+        return;
+    }
     if (tab == Tab::Assets)
     {
         rebuild();
+    }
+}
+
+void BrowserPanel::buildInstruments (juce::TreeViewItem& category, const juce::String& filter)
+{
+    if (!SoundLibrary::getInstance().isInstalled())
+    {
+        BrowserItem* item = new BrowserItem (getSoundsStatus(), findColour (themeAccent));
+        item->onSelect = [] { downloadSounds(); };
+        item->onOpen = item->onSelect;
+        category.addSubItem (item);
+        downloadItem = item;
+    }
+
+    juce::TreeViewItem* parent = &category;
+    juce::String shownGroup;
+    for (const InstrumentAsset& instrument : getInstrumentAssets())
+    {
+        if (!matches (instrument.searchText, filter))
+            continue;
+        if (filter.isEmpty() && instrument.group != shownGroup)
+        {
+            shownGroup = instrument.group;
+            parent = new BrowserItem (shownGroup, kInstrumentColour);
+            category.addSubItem (parent);
+        }
+
+        BrowserItem* item = new BrowserItem (instrument.asset.name, kInstrumentColour);
+        item->asset = instrument.asset;
+        item->onSelect = [this, asset = instrument.asset] { playInstrument (context, asset); };
+        item->onOpen = [this, asset = instrument.asset] { addToRack (context, asset); };
+        parent->addSubItem (item);
     }
 }
 
@@ -482,9 +533,10 @@ void BrowserPanel::buildAssets (const juce::String& filter)
 {
     BrowserItem* instruments = addCategory (*root, TRANS ("Instruments"), kInstrumentColour);
     BrowserItem* effects = addCategory (*root, TRANS ("Effects"), kEffectColour);
+    buildInstruments (*instruments, filter);
     for (const BuiltinInfo& info : getBuiltins())
     {
-        if (info.kind == ProcessorKind::MidiFx || isTestInstrument (info) || !matches (info.displayName, filter))
+        if (info.kind == ProcessorKind::MidiFx || isHiddenInstrument (info) || !matches (info.displayName, filter))
             continue;
 
         const bool isInstrument = info.kind == ProcessorKind::Instrument;

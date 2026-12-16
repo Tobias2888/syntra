@@ -3,6 +3,7 @@
 #include "ui/ChannelActions.h"
 #include "ui/Cursors.h"
 #include "ui/DeletionEffect.h"
+#include "ui/EditThrottle.h"
 #include "ui/KeyboardCursor.h"
 #include "ui/LoopBar.h"
 #include "ui/PanGesture.h"
@@ -23,6 +24,7 @@ namespace
     constexpr int kPullRepeatMs = 40;
     constexpr int kToolbarHeight = 36;
     constexpr int kRulerHeight = 22;
+    constexpr int kNoteMoveIntervalMs = 16;
     constexpr int kKeyboardWidth = 62;
     constexpr float kBlackKeyWidth = 0.62f * static_cast<float> (kKeyboardWidth);
     constexpr int kVelocityHeight = 72;
@@ -58,6 +60,7 @@ public:
                   return getPlayheadPosition();
               })
     {
+        setOpaque (true);
         grid.pixelsPerTick = 0.044;
         setWantsKeyboardFocus (true);
         for (juce::ScrollBar* bar : {&horizontal, &vertical})
@@ -272,7 +275,7 @@ public:
         case Drag::None:
             return;
         case Drag::Keys:
-            startPreview (getKeyboardKeyAt (event.position), true);
+            playOrCarryKey (event);
             return;
         case Drag::Loop:
             loopBar.drag (event, getRulerArea());
@@ -302,7 +305,7 @@ public:
         case Drag::Resize:
             if (event.mouseWasDraggedSinceMouseDown())
             {
-                moveNotes (event.position, event.mods.isAltDown());
+                noteMoves.run ([this, position = event.position, free = event.mods.isAltDown()] { moveNotes (position, free); });
             }
             return;
         }
@@ -323,6 +326,8 @@ public:
         {
             juce::NullCheckedInvocation::invoke (context.optionsChanged);
         }
+        noteMoves.finish();
+        placeCarriedNote();
         tipText.clear();
         stopPreview();
         drag = Drag::None;
@@ -610,6 +615,57 @@ private:
         }
         extendPattern (pattern, note.getStart() + note.getLength());
         return note;
+    }
+
+    void playOrCarryKey (const juce::MouseEvent& event)
+    {
+        const bool wasCarrying = carried.has_value();
+        carried.reset();
+        if (event.position.x < static_cast<float> (kKeyboardWidth))
+        {
+            startPreview (getKeyboardKeyAt (event.position), true);
+        }
+        else if (event.mods.isLeftButtonDown() && previewKey >= 0)
+        {
+            const float right = static_cast<float> (getNoteArea().getRight() - 1);
+            const juce::int64 tick = grid.xToTick (juce::jmin (right, event.position.x) - static_cast<float> (kKeyboardWidth));
+            carried = KeyCursor{event.mods.isAltDown() ? tick : grid.snapDown (tick), previewKey};
+            tipText = formatExactPosition (carried->tick, grid.barTicks, grid.beatTicks) + "   " + getKeyName (carried->key);
+            tipPosition = event.position;
+        }
+        if (wasCarrying != carried.has_value())
+        {
+            tipText = carried.has_value() ? tipText : juce::String();
+            setMouseCursor (carried.has_value() ? getClosedHandCursor() : juce::MouseCursor (juce::MouseCursor::NormalCursor));
+        }
+        repaint();
+    }
+
+    void placeCarriedNote()
+    {
+        const std::optional<KeyCursor> target = std::exchange (carried, std::nullopt);
+        Pattern pattern = context.getSelectedPattern();
+        const Channel channel = context.getSelectedChannel();
+        if (!target.has_value() || !pattern.isValid() || !channel.isValid())
+            return;
+
+        context.beginEdit (TRANS ("Add note"));
+        selection.assign (1, addNote (pattern, channel, target->tick, target->key));
+    }
+
+    void paintCarriedNote (juce::Graphics& g, juce::Colour colour) const
+    {
+        if (!carried.has_value())
+            return;
+
+        const juce::Rectangle<float> bounds (static_cast<float> (kKeyboardWidth) + grid.tickToX (carried->tick), keyToY (carried->key),
+                                             juce::jmax (3.0f, grid.lengthToWidth (lastLength)), keyHeight);
+        g.setColour (colour.withAlpha (0.16f));
+        g.fillRect (getNoteArea().toFloat().withY (bounds.getY()).withHeight (keyHeight));
+        g.setColour (colour.withAlpha (0.75f));
+        g.fillRoundedRectangle (bounds.reduced (0.5f), 3.0f);
+        g.setColour (findColour (themeText));
+        g.drawRoundedRectangle (bounds.reduced (0.5f), 3.0f, 1.2f);
     }
 
     struct Original
@@ -1321,6 +1377,7 @@ private:
         }
         deletions.paint (g);
         paintKeyPosition (g);
+        paintCarriedNote (g, channel.getColourValue());
 
         const int end = area.getX() + juce::roundToInt (grid.tickToX (pattern.getLengthTicks()));
         g.setColour (findColour (themeBackground).withAlpha (0.55f));
@@ -1511,6 +1568,8 @@ private:
     std::optional<juce::int64> pasteTick;
     bool endHovered = false;
     int previewKey = -1;
+    std::optional<KeyCursor> carried;
+    EditThrottle noteMoves{kNoteMoveIntervalMs};
     Note grabbed;
     bool clickedInSelection = false;
     juce::String tipText;
@@ -1527,6 +1586,7 @@ PianoRoll::PianoRoll (UiContext& c)
     , slideButton (Icon::Slide, TRANS ("Slide notes: draw one over a note and the sound glides to its pitch") + " (Alt+S)")
     , canvas (std::make_unique<PianoRollCanvas> (c))
 {
+    setOpaque (true);
     const juce::StringArray snapNames{TRANS ("Bar"), TRANS ("Beat"), "1/8", "1/16", "1/32", "1/4 T"};
     snapBox.addItemList (snapNames, 1);
     snapBox.setSelectedId (4, juce::dontSendNotification);
