@@ -109,6 +109,12 @@
   `loadProject` unpacks them to `getCollectedSamplesFolder (file)` and looks for missing samples next to the project and
   in its `samples` folder. MCP `save_project collectSamples`, CLI `collect`.
 
+## Surge XT tests (PR a/clap-state-flush)
+- `tests/hosting/SurgeTests.cpp`: Surge XT as VST3 and CLAP plays a note and keeps a changed parameter through save/load;
+  Linux CI downloads the Surge plugins (URL and checksum from the manifest, cached).
+- Fix found by it: CLAP parameter changes reached the plugin only with the next audio block, so a state saved while
+  nothing played missed them; `getStateInformation` now calls `params.flush()` when the plugin is idle.
+
 ## Next
 - First release: tag `v0.1.0` once Session B's M5/M6 parts are in (a manual run of the release workflow built all three
   packages successfully).

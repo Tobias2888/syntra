@@ -34,7 +34,8 @@ add_executable(syntra-tests
     ui/RoutingTests.cpp
     ui/StartPageTests.cpp
     fx/EffectsTests.cpp
-    hosting/HostingTests.cpp)
+    hosting/HostingTests.cpp
+    hosting/SurgeTests.cpp)
 target_link_libraries(syntra-tests PRIVATE syntra-ui syntra-core Catch2::Catch2 syntra-warnings)
 target_compile_definitions(syntra-tests PRIVATE SYNTRA_SOURCE_DIR="${PROJECT_SOURCE_DIR}" SYNTRA_SCANNER_PATH="$<TARGET_FILE:syntra-scanner>")
 add_dependencies(syntra-tests syntra-scanner)

@@ -90,12 +90,34 @@ jobs:
           max-size: 2G
           save: ${{ env.SAVE_CACHE }}
 
+      - name: Cache test plugins (Linux)
+        if: runner.os == 'Linux'
+        uses: actions/cache@v4
+        with:
+          path: |
+            content/cache/dragonfly-reverb/*.tar.xz
+            content/cache/surge-xt/*.tar.gz
+          key: test-plugins-${{ hashFiles('content/manifest.json') }}
+
       - name: Download test plugins (Linux)
         if: runner.os == 'Linux'
         run: |
           python3 scripts/fetch_content.py fetch dragonfly-reverb
           mkdir -p content/cache/dragonfly-reverb/extracted
           tar -xf content/cache/dragonfly-reverb/*.tar.xz -C content/cache/dragonfly-reverb/extracted
+          # Surge XT: only the Linux plugins (not the 250 MB of factory content), URL and checksum from the manifest
+          python3 - <<'PY'
+          import hashlib, json, pathlib, urllib.request
+          entry = next(e for e in json.load(open("content/manifest.json"))["entries"] if e["id"] == "surge-xt")
+          d = next(d for d in entry["downloads"] if d["platform"] == "linux-x64")
+          target = pathlib.Path("content/cache/surge-xt") / d["url"].rsplit("/", 1)[1]
+          target.parent.mkdir(parents=True, exist_ok=True)
+          if not target.exists() or hashlib.sha256(target.read_bytes()).hexdigest() != d["sha256"]:
+              target.write_bytes(urllib.request.urlopen(d["url"], timeout=600).read())
+          assert hashlib.sha256(target.read_bytes()).hexdigest() == d["sha256"], "Surge XT checksum mismatch"
+          PY
+          mkdir -p content/cache/surge-xt/extracted
+          tar -xzf content/cache/surge-xt/surge-xt-linux-*-pluginsonly.tar.gz -C content/cache/surge-xt/extracted
 
       - name: Configure
         run: cmake --preset ci
