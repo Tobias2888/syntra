@@ -1,6 +1,7 @@
 # Builds SYNTRA-<version>-windows-x64-setup.exe and a .zip from a Release build (Session A).
 # Usage: scripts\package_windows.ps1 -Build build\ci -Out dist -Version 0.1.0   (needs Inno Setup's iscc)
-param([string]$Build, [string]$Out, [string]$Version)
+# -Sounds: output of scripts/stage_sounds.py; shipped in <app>\Instruments.
+param([string]$Build, [string]$Out, [string]$Version, [string]$Sounds = "")
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 $config = "Release"
@@ -13,6 +14,10 @@ foreach ($tool in "syntra-cli", "syntra-mcp", "syntra-scanner") {
 }
 Copy-Item "$root\LICENSE" "$stage\LICENSE.txt"
 if (Test-Path "$root\docs\licenses\THIRD_PARTY.md") { Copy-Item "$root\docs\licenses\THIRD_PARTY.md" $stage }
+if ($Sounds -ne "") {
+    New-Item -ItemType Directory -Force -Path "$stage\Instruments" | Out-Null
+    Copy-Item "$Sounds\*" "$stage\Instruments"
+}
 
 Compress-Archive -Path "$stage\*" -DestinationPath (Join-Path $Out "SYNTRA-$Version-windows-x64.zip") -Force
 

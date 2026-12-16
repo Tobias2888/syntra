@@ -1,16 +1,23 @@
 #!/usr/bin/env bash
-# Builds SYNTRA-<version>-macos.dmg (unsigned) from a Release build. Usage: scripts/package_macos.sh <build-dir> <out-dir> <version>
+# Builds SYNTRA-<version>-macos.dmg (unsigned) from a Release build.
+# Usage: scripts/package_macos.sh <build-dir> <out-dir> <version> [<sounds-dir>]
+# <sounds-dir>: output of scripts/stage_sounds.py; shipped in SYNTRA.app/Contents/Resources/Instruments.
 set -euo pipefail
 build=$(cd "$1" && pwd)
 mkdir -p "$2"
 out=$(cd "$2" && pwd)
 version=$3
+sounds=${4:-}
 root=$(cd "$(dirname "$0")/.." && pwd)
 config=Release
 
 stage="$out/dmg-stage"
 rm -rf "$stage" && mkdir -p "$stage/Command line tools"
 cp -R "$build/src/syntra_artefacts/$config/SYNTRA.app" "$stage/"
+if [ -n "$sounds" ]; then
+    mkdir -p "$stage/SYNTRA.app/Contents/Resources/Instruments"
+    cp "$sounds"/* "$stage/SYNTRA.app/Contents/Resources/Instruments/"
+fi
 for tool in syntra-cli syntra-mcp syntra-scanner; do
     cp "$build/src/$tool""_artefacts/$config/$tool" "$stage/Command line tools/"
 done

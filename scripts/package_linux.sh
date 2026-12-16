@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 # Builds SYNTRA-<version>-x86_64.AppImage and SYNTRA-<version>-linux-x86_64.tar.gz from a Release build.
-# Usage: scripts/package_linux.sh <build-dir> <out-dir> <version>
+# Usage: scripts/package_linux.sh <build-dir> <out-dir> <version> [<sounds-dir>]
+# <sounds-dir>: output of scripts/stage_sounds.py; shipped in usr/share/syntra/Instruments.
 # Needs linuxdeploy (downloaded into <out-dir>/tools if missing). Session A.
 set -euo pipefail
 
 build=$(realpath "$1")
 out=$(realpath -m "$2")
 version=$3
+sounds=${4:-}
 root=$(cd "$(dirname "$0")/.." && pwd)
 config=Release
 
@@ -29,6 +31,10 @@ install -m644 "$root/packaging/linux/syntra.svg" "$appdir/usr/share/icons/hicolo
 install -m644 "$root/packaging/linux/syntra-mime.xml" "$appdir/usr/share/mime/packages/syntra.xml"
 install -m644 "$root/LICENSE" "$appdir/usr/share/doc/syntra/LICENSE"
 [ -f "$root/docs/licenses/THIRD_PARTY.md" ] && install -m644 "$root/docs/licenses/THIRD_PARTY.md" "$appdir/usr/share/doc/syntra/"
+if [ -n "$sounds" ]; then
+    mkdir -p "$appdir/usr/share/syntra/Instruments"
+    install -m644 "$sounds"/* "$appdir/usr/share/syntra/Instruments/"
+fi
 
 # plain archive (for the Arch package and anyone who wants no AppImage)
 tarname="SYNTRA-$version-linux-x86_64"
