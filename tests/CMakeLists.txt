@@ -6,6 +6,7 @@ add_executable(syntra-tests
     engine/EngineTests.cpp
     engine/PdcTests.cpp
     engine/RecordingTests.cpp
+    engine/GoldenTests.cpp
     engine/StressTests.cpp
     engine/AudioClipTests.cpp
     engine/SequenceTests.cpp

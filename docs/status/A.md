@@ -115,6 +115,13 @@
 - Fix found by it: CLAP parameter changes reached the plugin only with the next audio block, so a state saved while
   nothing played missed them; `getStateInformation` now calls `params.flush()` when the plugin is idle.
 
+## Golden renders (PR a/golden-renders)
+- `demo/a-production.snt` (PLAN M3 check: sidechain-ducked bass, filter sweep automation, 124 -> 140 BPM) and
+  `demo/a-arrangement.snt` (patterns, swing, note expression, 3/4 section, mixer) use only Session A's processors.
+  `tests/engine/GoldenTests.cpp` renders them and compares with `demo/golden-a.json` (duration, peak, RMS, LUFS,
+  octave bands within tolerances); RTSan CI renders them too. Regenerate: `syntra-tests "[.generate-demos]"`,
+  update fingerprints: `SYNTRA_UPDATE_GOLDEN=1 syntra-tests "[golden]"`.
+
 ## Next
 - First release: tag `v0.1.0` once Session B's M5/M6 parts are in (a manual run of the release workflow built all three
   packages successfully).
