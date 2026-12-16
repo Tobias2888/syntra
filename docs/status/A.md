@@ -122,10 +122,16 @@
   octave bands within tolerances); RTSan CI renders them too. Regenerate: `syntra-tests "[.generate-demos]"`,
   update fingerprints: `SYNTRA_UPDATE_GOLDEN=1 syntra-tests "[golden]"`.
 
+## MCP notifications (PR #78)
+- Legacy sessions can `resources/subscribe` to `syntra://project`; `GET /mcp` with the session opens an SSE stream that
+  gets `notifications/resources/updated` when the project changes (at most twice a second, UI_STATE ignored, also on a
+  new/opened project). `syntra-mcp` follows the stream and writes notifications to stdout. GET needs the token now.
+
 ## Next
-- First release: tag `v0.1.0` once Session B's M5/M6 parts are in (a manual run of the release workflow built all three
-  packages successfully).
-- Later: automation in pattern mode, bundling ffmpeg and content.
+- Everything PLAN §7 lists for Session A is implemented. Open: issue #3 (bundling third-party plugins and other content
+  into the installers, with licence files), FLP export never opened in FL Studio (no licence available; checked with
+  PyFLP), automation inside a single pattern (not in the plan).
+- First release: push a tag `v0.1.0` (manual release runs built all three packages with sounds and ffmpeg).
 
 ## Notes for Session B
 - `Project::getSelectedChannel/setSelectedChannel` (no undo): set it when the user selects a channel; MIDI keyboards play it.
