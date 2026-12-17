@@ -1,5 +1,7 @@
 #include "io/Export.h"
 
+#include "io/ProgramFolder.h"
+
 #include <juce_audio_formats/juce_audio_formats.h>
 
 #include <random>
@@ -54,7 +56,7 @@ juce::File findFfmpeg()
         if (juce::File f (env); f.existsAsFile())
             return f;
 
-    const auto exeDir = juce::File::getSpecialLocation (juce::File::currentExecutableFile).getParentDirectory();
+    const auto exeDir = getProgramFolder();
     for (auto dir : {exeDir, exeDir.getChildFile ("ffmpeg"), exeDir.getParentDirectory().getChildFile ("Resources")})
         if (auto f = dir.getChildFile (name); f.existsAsFile())
             return f;

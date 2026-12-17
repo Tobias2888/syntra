@@ -20,6 +20,7 @@ add_executable(syntra-tests
     io/TupletTests.cpp
     io/FlpTests.cpp
     io/CollectTests.cpp
+    io/ProgramFolderTests.cpp
     content/InstrumentDownloadTests.cpp
     content/WindowsRuntimeTests.cpp
     instruments/SampledInstrumentTests.cpp
@@ -57,6 +58,12 @@ add_dependencies(syntra-tests syntra-scanner)
 
 include(${Catch2_SOURCE_DIR}/extras/Catch.cmake)
 catch_discover_tests(syntra-tests DISCOVERY_MODE PRE_TEST)
+
+# Installed and AppImage builds start with an argv[0] that does not lead to the program
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_test(NAME program_folder_wrong_argv0
+        COMMAND bash -c "cd / && exec -a SYNTRA '$<TARGET_FILE:syntra-tests>' '[program-folder]'")
+endif()
 
 # End-to-end MCP test (real HTTP server + stdio bridge)
 find_package(Python3 COMPONENTS Interpreter)

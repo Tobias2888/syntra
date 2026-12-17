@@ -2,6 +2,7 @@
 
 #include "hosting/ClapFormat.h"
 #include "io/AppSettings.h"
+#include "io/ProgramFolder.h"
 
 namespace syntra
 {
@@ -67,7 +68,7 @@ juce::File PluginManager::getScannerExecutable() const
 {
     if (scanner != juce::File())
         return scanner;
-    const auto dir = juce::File::getSpecialLocation (juce::File::currentExecutableFile).getParentDirectory();
+    const auto dir = getProgramFolder();
 #if JUCE_WINDOWS
     return dir.getChildFile ("syntra-scanner.exe");
 #else

@@ -1,5 +1,7 @@
 #include "instruments/SoundLibrary.h"
 
+#include "io/ProgramFolder.h"
+
 namespace syntra
 {
 const std::vector<SoundLibrary::Entry>& SoundLibrary::getEntries()
@@ -226,7 +228,7 @@ juce::File SoundLibrary::getFile() const
     if (customFile != juce::File())
         return customFile;
 
-    const juce::File program = juce::File::getSpecialLocation (juce::File::currentExecutableFile).getParentDirectory();
+    const juce::File program = getProgramFolder();
     for (const char* folder : {"Instruments", "../share/syntra/Instruments", "../Resources/Instruments"})
     {
         const juce::File bundled = program.getChildFile (folder).getChildFile (kFileName);
