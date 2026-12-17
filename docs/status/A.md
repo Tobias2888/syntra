@@ -127,6 +127,10 @@
   gets `notifications/resources/updated` when the project changes (at most twice a second, UI_STATE ignored, also on a
   new/opened project). `syntra-mcp` follows the stream and writes notifications to stdout. GET needs the token now.
 
+## GitHub workflows removed (PR a/remove-workflows)
+- `ci.yml` and `release.yml` are gone at the user's request; CI notes above are history. Build and test locally before
+  merging (CLAUDE.md), build release packages by hand (`docs/RELEASING.md`).
+
 ## Next
 - Everything PLAN §7 lists for Session A is implemented. Open: issue #3 (bundling third-party plugins and other content
   into the installers, with licence files), FLP export never opened in FL Studio (no licence available; checked with

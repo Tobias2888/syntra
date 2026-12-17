@@ -16,7 +16,7 @@ Requirements gathered:
 |---|---|
 | Stack | **C++20 + JUCE 9** (AGPLv3; pinned 9.0.7), CMake + Ninja, CPM.cmake for dependencies |
 | License | SYNTRA is **AGPLv3**, open source |
-| Platforms | Linux (primary dev, both laptops), Windows, macOS (CI-built) |
+| Platforms | Linux (primary dev, both laptops), Windows, macOS (no automatic builds) |
 | Workflow | **FL-style**: channel rack + patterns → patterns/audio/automation clips placed freely in a playlist; mixer inserts separate from channels |
 | Editors | Step sequencer, **piano roll**, **sheet-music mode** (full editor + PDF/MusicXML export) as an alternative view of the same notes |
 | Features in "v1 full" | Piano roll, automation clips, audio clips + recording, MIDI controllers + MIDI learn, browser panel, tempo/time-signature changes, full mixer routing (sends, sidechain), performance helpers (arp, chords, note repeat, swing) |
@@ -29,7 +29,7 @@ Requirements gathered:
 | AI access | **Built-in MCP server**: AI clients (Claude Code, Claude Desktop…) can inspect and edit the **running** app live: project, notes, mixer, transport, renders, screenshots |
 | Name / files | **SYNTRA**, project files **`.snt`**, C++ namespace `syntra` |
 | Performance | Low latency live play: target ≤ 10 ms round trip at 128 samples/48 kHz on Linux (PipeWire/JACK) |
-| Git | GitHub repo; sessions are **fully autonomous**: they branch, push, open PRs and squash-merge when CI is green |
+| Git | GitHub repo; sessions are **fully autonomous**: they branch, push, open PRs and squash-merge when the local build and tests pass (no CI) |
 
 ---
 
@@ -53,7 +53,7 @@ Requirements gathered:
 Core rules:
 1. **The model is the contract.** The UI edits only the `ValueTree` project model, through typed wrappers. The engine observes the model and compiles snapshots. The UI almost never calls the engine directly (only for transport, preview, meters and editor access via `EngineFacade`).
 2. **Everything that makes or processes sound is a `juce::AudioProcessor`**: built-in instruments, effects, MIDI FX and hosted plugins (including our CLAP wrapper). Built-in processors register with the `ProcessorRegistry`.
-3. **Real-time safety.** The audio thread does not allocate, lock, do I/O or log. Mark `processBlock` paths `[[clang::nonblocking]]` and run a **RealtimeSanitizer** (`-fsanitize=realtime`, clang ≥ 20) CI job.
+3. **Real-time safety.** The audio thread does not allocate, lock, do I/O or log. Mark `processBlock` paths `[[clang::nonblocking]]` and run a **RealtimeSanitizer** (`-fsanitize=realtime`, clang ≥ 20) build locally (`rtsan` preset).
 4. **AI is a third client of the model.** The embedded MCP server (§5.4) edits the same `ValueTree` through the same typed wrappers and `UndoManager` as the UI. Everything an AI does is visible live in the UI and can be undone.
 5. **Headless first.** `syntra-cli render project.snt out.wav` must work without a UI. All engine features are verified through it.
 
@@ -67,7 +67,6 @@ Time base: `int64 ticks`, **PPQ = 960**. Parameter values in the model are **nor
 syntra/
 ├─ CMakeLists.txt, CMakePresets.json        A
 ├─ cmake/ (CPM.cmake, Dependencies.cmake)   A
-├─ .github/workflows/ (ci.yml, rtsan.yml, release.yml)  A
 ├─ CLAUDE.md                                A creates; both may append to their own section
 ├─ docs/
 │  ├─ PLAN.md (this file)                   shared, change only via a `contract` PR
@@ -102,12 +101,12 @@ syntra/
 
 1. **Step 0 (Session A, first ~30 min):** `gh repo create syntra --private --source . --push` (it can be made public later; it is AGPL). Push `docs/PLAN.md`, `CLAUDE.md` and the empty layout immediately so B can `gh repo clone` it. Create labels `for-A`, `for-B`, `contract`, `blocked`.
 2. **Branches:** `a/<topic>` and `b/<topic>`, short-lived (≤ 1 day of work). Before every task: `git fetch && git rebase origin/main`.
-3. **Merging:** open a PR with `gh pr create`, then `gh pr merge --squash --auto`. It merges when CI (Linux/Windows/macOS build + tests) is green. Never push directly to `main` after Step 0. Never force-push `main`.
+3. **Merging:** open a PR with `gh pr create`, then `gh pr merge --squash --delete-branch` once the local build and tests pass (there is no CI). Never push directly to `main` after Step 0. Never force-push `main`.
 4. **Contract changes** (`src/model/**`, `src/engine/EngineFacade.h`, `src/engine/ProcessorRegistry.h`, `docs/CONTRACT.md`): use a small dedicated PR labelled `contract`. Make **additive** changes where possible. If a change breaks callers, the PR author fixes all call sites in both owners' code in the same PR. B may open contract PRs for model fields it needs (such as UI state), but A reviews the schema by commenting on the PR.
 5. **Asking the other session:** open a GitHub issue labelled `for-A` / `for-B` (with `blocked` if waiting). **At the start of every task, each session runs** `gh issue list --label for-<me>` and handles those issues first.
 6. **Status:** after each merged PR, update your own `docs/status/<X>.md` (done / in progress / next / known issues). Read the other file at the start of each task.
 7. **Never block on each other:** B develops against `FakeEngine` (implements `EngineFacade`, provided by A in M0). A tests with `TestToneInstrument` until B's instruments land.
-8. **Definition of Done (every PR):** builds on all 3 OS in CI, `ctest` passes, new code has tests (DSP: null and golden tests; model: round-trip; UI: screenshot smoke test), no RTSan violations, no new compiler warnings (`-Wall -Wextra`, `/W4`), clang-format applied, and the status file is updated.
+8. **Definition of Done (every PR):** builds locally, `ctest` passes, new code has tests (DSP: null and golden tests; model: round-trip; UI: screenshot smoke test), no RTSan violations, no new compiler warnings (`-Wall -Wextra`, `/W4`), clang-format applied, and the status file is updated.
 
 ---
 
@@ -259,7 +258,7 @@ Each milestone ends with an **integration check**. Whichever session finishes it
 ### M0: Bootstrap (A first; B starts content research right after Step 0)
 **A**
 - Step 0 repo setup (§4). Root CMake with targets `syntra` (GUI app), `syntra-core` (static lib: model, engine, hosting, fx, io), `syntra-ui` (static lib, B), `syntra-cli`, `syntra-tests`.
-- CI: GitHub Actions matrix (ubuntu-latest, windows-latest, macos-latest), Ninja + ccache, builds all targets, runs `ctest`. Add the RTSan job (Linux, clang ≥ 20).
+- CI: removed again on 2026-12-17 (the GitHub workflows are not wanted); build and test locally.
 - `.clang-format`, `CLAUDE.md` (build commands, ownership, protocol summary, RT rules).
 - Contract code: `src/model` (Ids, wrappers, XML round-trip, migrations skeleton), `EngineFacade.h`, `FakeEngine`, `ProcessorRegistry`, `BuiltinProcessor`, `TestToneInstrument`.
 - Minimal app: a window opens and the default audio device plays a test tone on a key press. `syntra-cli --version`.
@@ -297,7 +296,7 @@ Each milestone ends with an **integration check**. Whichever session finishes it
 **Check:** write a melody in sheet mode, see it in the piano roll, export MusicXML and open it in MuseScore, export a PDF, export M4A and MP3 stems.
 
 ### M6: Packaging and polish
-**A:** packaging: Linux **AppImage** + `PKGBUILD` for Arch, Windows **Inno Setup** installer, macOS **DMG** (unsigned; document the Gatekeeper workaround), all built in `release.yml` on tags. **.flp export (experimental, §11).** Profiling pass (CPU per processor shown in the mixer) and a stress test with 100 channels.
+**A:** packaging: Linux **AppImage** + `PKGBUILD` for Arch, Windows **Inno Setup** installer, macOS **DMG** (unsigned; document the Gatekeeper workaround), built by hand (`docs/RELEASING.md`). **.flp export (experimental, §11).** Profiling pass (CPU per processor shown in the mixer) and a stress test with 100 channels.
 **B:** theme file (`resources/themes/*.json`, colors/fonts, live switch), complete German translation, keyboard shortcuts (FL-like: Space play, F5 playlist, F6 channel rack, F7 piano roll, F9 mixer, Ctrl+S, Ctrl+Z…), first-run wizard (audio device, content download), demo project, tooltips/hint bar.
 **Check:** a fresh install from the AppImage on laptop B works fully offline (bundled core content) and the full demo song plays.
 
@@ -342,11 +341,11 @@ Credits and attributions (CC-BY, CC-BY-SA) are listed in the About dialog and in
 
 - **Unit tests (Catch2, `ctest`)**: model round-trip and migrations; compiler output for known projects; tempo-map math; DSP tests per processor (impulse/sine response, no NaN/denormals, parameter extremes, block-size independence: rendering with block sizes 1, 64 and 4096 must give results matching within 1e-6); MIDI/MusicXML/FLP parsers against fixtures in `tests/fixtures/`.
 - **Golden renders:** `demo/*.snt` rendered by `syntra-cli render`, compared to stored RMS/spectrum fingerprints (not exact bytes, to allow cross-platform float differences).
-- **RTSan CI job:** renders all demos with `-fsanitize=realtime`. Any allocation or lock on the audio thread fails the build.
+- **RTSan build (`rtsan` preset, run locally):** renders all demos with `-fsanitize=realtime`. Any allocation or lock on the audio thread fails the build.
 - **UI smoke tests:** `--screenshot` for each panel with a demo project. The session views the PNG after UI changes.
 - **Manual end-to-end** at each milestone check (§7): launch `./build/release/syntra`, play through PipeWire, use a MIDI keyboard if one is connected, and record the outcome in the status file.
-- **MCP integration tests:** `tests/mcp/test_mcp.py` (run in CI) starts `syntra-cli serve-mcp` and calls every tool through both the HTTP endpoint and the `syntra-mcp` stdio bridge. It checks the schemas, error handling for bad IDs, the undo transaction per call, rejection of a missing or wrong token, and that `render` + `analyze_audio` of a scripted beat is not silent.
-- **Plugin hosting tests:** CI downloads Surge XT (VST3 + CLAP) and Dragonfly (LV2) via `fetch_content.py`, loads them headlessly in `syntra-cli`, renders a note, and checks the output is not silent and that state round-trips.
+- **MCP integration tests:** `tests/mcp/test_mcp.py` starts `syntra-cli serve-mcp` and calls every tool through both the HTTP endpoint and the `syntra-mcp` stdio bridge. It checks the schemas, error handling for bad IDs, the undo transaction per call, rejection of a missing or wrong token, and that `render` + `analyze_audio` of a scripted beat is not silent.
+- **Plugin hosting tests:** download Surge XT (VST3 + CLAP) and Dragonfly (LV2) via `fetch_content.py`; the tests load them headlessly in `syntra-cli`, render a note, and check the output is not silent and that state round-trips.
 
 ---
 
@@ -355,7 +354,7 @@ Credits and attributions (CC-BY, CC-BY-SA) are listed in the About dialog and in
 - **.flp export:** FL's format is undocumented. Newer FL versions add events, but FL generally still opens files from older versions. So we write a **conservative subset** stamped with an older FL version: tempo, channels as Channel Sampler with sample paths, patterns with notes, playlist pattern clips, mixer volume/pan. SYNTRA synths, effects and third-party plugin states **cannot be carried over**. An FL update could make our files fail to open, so the feature is labelled "experimental" and is the last item in M6. Verifying it needs FL Studio, which you would check manually on Windows or macOS (or Wine). Import is the safer direction.
 - **CLAP hosting** is our own code, because JUCE does not host CLAP. Use the free-audio `clap-host` example and clap-helpers as references.
 - **MCP security:** the server can edit and save projects, so it listens on localhost only, needs the token, can't touch files outside the allowed folders, and can be switched off. It does not expose shell or plugin-installation tools.
-- **macOS builds** are CI-only (no Mac available). They are unsigned and not notarized at first.
+- **macOS builds** need a Mac (none available, and there is no CI). They are unsigned and not notarized at first.
 - **AGPLv3:** fine for open source. Anyone who receives a binary must be able to get the source. The GitHub repo satisfies this once it is public.
 - **Scope** is large. Milestones M1–M3 already give a usable beat-making DAW. Keep `main` always runnable.
 
@@ -364,9 +363,9 @@ Credits and attributions (CC-BY, CC-BY-SA) are listed in the About dialog and in
 ## 12. Kickoff prompts (paste into each Claude Code session)
 
 **Session A (this laptop):**
-> You are Session A ("Engine & Core") of SYNTRA. Read `docs/PLAN.md` and follow it exactly. Start with Step 0 and M0. You own `src/model, engine, hosting, fx, io, cli, mcp`, CMake and CI. Create the GitHub repo as `syntra`. Work fully autonomously: branch, PR, auto-merge when CI is green, update `docs/status/A.md`, and check `gh issue list --label for-A` before every task. Go milestone by milestone.
+> You are Session A ("Engine & Core") of SYNTRA. Read `docs/PLAN.md` and follow it exactly. Start with Step 0 and M0. You own `src/model, engine, hosting, fx, io, cli, mcp`, CMake and CI. Create the GitHub repo as `syntra`. Work fully autonomously: branch, PR, merge when the local tests pass, update `docs/status/A.md`, and check `gh issue list --label for-A` before every task. Go milestone by milestone.
 
 **Session B (second laptop):**
-> You are Session B ("UI, Instruments & Content") of SYNTRA. Run `gh repo clone <user>/syntra`, read `docs/PLAN.md` and follow it exactly. Start with M0 content research while Session A bootstraps the build. You own `src/ui, instruments, notation, content, app`, `resources/`, `content/manifest.json` and the content scripts. Work fully autonomously: branch, PR, auto-merge when CI is green, update `docs/status/B.md`, and check `gh issue list --label for-B` before every task. Develop against `FakeEngine` until A's engine lands.
+> You are Session B ("UI, Instruments & Content") of SYNTRA. Run `gh repo clone <user>/syntra`, read `docs/PLAN.md` and follow it exactly. Start with M0 content research while Session A bootstraps the build. You own `src/ui, instruments, notation, content, app`, `resources/`, `content/manifest.json` and the content scripts. Work fully autonomously: branch, PR, merge when the local tests pass, update `docs/status/B.md`, and check `gh issue list --label for-B` before every task. Develop against `FakeEngine` until A's engine lands.
 
 Prerequisites on both laptops: install the Arch packages from §6 and run `gh auth login` (once, by Tobias: `! gh auth login`).

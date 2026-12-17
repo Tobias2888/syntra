@@ -1,14 +1,25 @@
 # Releasing SYNTRA
 
 1. Set the version in `CMakeLists.txt` (`project(SYNTRA VERSION x.y.z ...)`) and merge that.
-2. Tag main and push the tag: `git tag vX.Y.Z && git push origin vX.Y.Z`.
-3. `.github/workflows/release.yml` builds and publishes a GitHub release with:
-   - `SYNTRA-X.Y.Z-x86_64.AppImage` (Linux, built on Ubuntu 22.04 so it runs on older distros too)
-   - `SYNTRA-X.Y.Z-linux-x86_64.tar.gz` and `PKGBUILD` (Arch: download the PKGBUILD, `makepkg -si`)
-   - `SYNTRA-X.Y.Z-windows-x64-setup.exe` (Inno Setup, English/German, `.snt` file association) and a `.zip`
-   - `SYNTRA-X.Y.Z-macos.dmg` (unsigned; the README inside explains how to open it past Gatekeeper)
-   - `SHA256SUMS.txt`
-4. A manual run (Actions → Release → Run workflow) builds the same packages as artifacts without publishing.
+2. Build the packages by hand, each on its own operating system (there are no GitHub workflows). Same steps everywhere:
+   ```bash
+   python scripts/stage_sounds.py sounds
+   python scripts/fetch_ffmpeg.py windows ffmpeg      # or macos; not needed on Linux
+   cmake --preset ci
+   cmake --build --preset ci --target syntra syntra-cli syntra-mcp syntra-scanner
+   ```
+   - Linux: `scripts/package_linux.sh build/ci dist X.Y.Z sounds` makes `SYNTRA-X.Y.Z-x86_64.AppImage` and
+     `SYNTRA-X.Y.Z-linux-x86_64.tar.gz`. The AppImage only runs on systems with the same or a newer glibc than the build
+     machine, so build on an old distro (Ubuntu 22.04 with g++-12) for a public release.
+     For Arch, fill in `@VERSION@` and `@SHA256@` (of the tar.gz) in `packaging/arch/PKGBUILD.in` and save it as `PKGBUILD`.
+   - Windows (MSVC prompt, Inno Setup 6 installed):
+     `scripts\package_windows.ps1 -Build build\ci -Out dist -Version X.Y.Z -Sounds sounds -Ffmpeg ffmpeg` makes
+     `SYNTRA-X.Y.Z-windows-x64-setup.exe` (English/German, `.snt` file association) and a `.zip`.
+   - macOS: `scripts/package_macos.sh build/ci dist X.Y.Z sounds ffmpeg` makes `SYNTRA-X.Y.Z-macos.dmg` (unsigned; the
+     README inside explains how to open it past Gatekeeper).
+3. Put the finished packages into one folder, run `sha256sum * > SHA256SUMS.txt` there.
+4. Tag main and push the tag (`git tag vX.Y.Z && git push origin vX.Y.Z`), then publish from that folder:
+   `gh release create vX.Y.Z --title "SYNTRA X.Y.Z" --generate-notes *`.
 
 Scripts: `scripts/package_linux.sh`, `scripts/package_windows.ps1`, `scripts/package_macos.sh`; files in `packaging/`.
 Every package contains the General MIDI SoundFont FluidR3_GM (MIT, ~148 MB) for the ready-made instruments, staged by

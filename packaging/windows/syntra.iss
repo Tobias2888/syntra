@@ -1,4 +1,4 @@
-; Inno Setup script for SYNTRA (Session A). Built by .github/workflows/release.yml:
+; Inno Setup script for SYNTRA (Session A). Run by scripts/package_windows.ps1:
 ;   iscc /DAppVersion=0.1.0 /DSourceDir=<staging folder> /DOutputDir=<out> packaging\windows\syntra.iss
 #ifndef AppVersion
   #define AppVersion "0.0.0"

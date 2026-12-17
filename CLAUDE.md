@@ -6,7 +6,9 @@ Read `docs/PLAN.md` first. It is the source of truth. Two sessions work in paral
 
 ## Protocol (short version of PLAN §4)
 - Start of every task: `git fetch && git rebase origin/main`, `gh issue list --label for-<A|B>`, read `docs/status/A.md` and `docs/status/B.md`.
-- Work on branches `a/<topic>` / `b/<topic>`. Open a PR and immediately run `gh pr merge <pr> --squash --auto --delete-branch`: GitHub merges it once all four required CI checks are green (`main` is protected). Never push to `main` directly. If a macOS job is cancelled for lack of runners, rerun it with `gh run rerun <run> --failed`.
+- Work on branches `a/<topic>` / `b/<topic>`. There is no CI (no GitHub workflows): before merging, build and run the full
+  `ctest` locally, and the `rtsan` preset's tests when audio-thread code changed. Then open a PR, say in its body what was
+  run, and merge it with `gh pr merge <pr> --squash --delete-branch`. Never push to `main` directly.
 - The repo is public: commit with your GitHub noreply email (`git config user.email <id>+<login>@users.noreply.github.com`).
 - Contract files (`src/model/**`, `src/engine/EngineFacade.h`, `src/engine/ProcessorRegistry.h`, `src/mcp/ToolRegistry.h`, `docs/CONTRACT.md`) change only in small PRs labelled `contract`.
 - Need something from the other session? Open an issue labelled `for-A` or `for-B` (add `blocked` if waiting).
@@ -14,7 +16,7 @@ Read `docs/PLAN.md` first. It is the source of truth. Two sessions work in paral
 - Only touch the other session's folders for trivial compile fixes, and say so in the PR body.
 
 ## Real-time rules (audio thread)
-No allocation, no locks, no file/network I/O, no logging inside `processBlock` or anything it calls. Mark such functions `[[clang::nonblocking]]` where possible; the RTSan CI job enforces it.
+No allocation, no locks, no file/network I/O, no logging inside `processBlock` or anything it calls. Mark such functions `[[clang::nonblocking]]` where possible; check with the `rtsan` preset.
 
 ## Conventions
 - C++20, namespace `syntra`, PPQ = 960 ticks, parameters normalized 0..1 in the model.
@@ -26,7 +28,7 @@ No allocation, no locks, no file/network I/O, no logging inside `processBlock` o
 Arch packages: see docs/PLAN.md §6. Dependencies (JUCE 9, Catch2, ...) are downloaded by CPM into `.cache/cpm` on first configure.
 
 ```bash
-cmake --preset debug          # or: release, ci (Release, no debug info, used by CI), rtsan (clang >= 20)
+cmake --preset debug          # or: release, ci (Release, no debug info, used for packages), rtsan (clang >= 20)
 cmake --build --preset debug
 ctest --preset debug          # all tests
 ./build/debug/src/syntra_artefacts/Debug/SYNTRA          # the app
