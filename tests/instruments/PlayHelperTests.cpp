@@ -17,6 +17,7 @@ namespace
 {
 constexpr double kRate = 48000.0;
 constexpr int kBeat = 24000;
+constexpr size_t kReservedBytes = 40960;
 
 struct PlayedNote
 {
@@ -57,6 +58,7 @@ struct HelperFixture
             head.info.setBpm (120.0);
             head.info.setPpqPosition (static_cast<double> (start) / kBeat);
             juce::MidiBuffer midi;
+            midi.ensureSize (kReservedBytes);
             for (const PlayedNote& note : input)
             {
                 if (note.end >= start && note.end < start + blockSize)
@@ -223,6 +225,7 @@ TEST_CASE ("No note hangs after a sudden stop", "[instruments][playhelper]")
     fixture.set ("pattern", 5);
     juce::AudioBuffer<float> audio (2, 512);
     juce::MidiBuffer midi;
+    midi.ensureSize (kReservedBytes);
     midi.addEvent (juce::MidiMessage::noteOn (1, 60, 1.0f), 0);
     fixture.helper.processBlock (audio, midi);
     midi.clear();

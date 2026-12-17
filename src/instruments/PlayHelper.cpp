@@ -78,7 +78,7 @@ PlayHelper::PlayHelper()
     , groove (paramRef ("groove"))
     , grooveAmount (paramRef ("groove_amount"))
 {
-    output.ensureSize (kMaxEvents * 16);
+    output.ensureSize (kMaxEvents * 40);
 }
 
 void PlayHelper::prepareToPlay (double newRate, int)

@@ -564,7 +564,7 @@ std::unique_ptr<RenderSnapshot> Engine::buildSnapshot()
         r.latency = juce::jmax (0, r.processor->getLatencySamples());
         r.scratch.setSize (juce::jmax (2, r.processor->getTotalNumInputChannels(), r.processor->getTotalNumOutputChannels()),
                            kInternalBlockSize);
-        r.midi.ensureSize (16384);
+        r.midi.ensureSize (ch.getMidiEffects().empty() ? 4096 : 40960);
         for (std::map<std::pair<juce::String, int>, PoolEntry>::iterator effect = midiEffectPool.lower_bound ({ch.getId(), 0});
              effect != midiEffectPool.end() && effect->first.first == ch.getId(); ++effect)
         {
