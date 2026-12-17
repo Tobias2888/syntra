@@ -4,7 +4,7 @@
 pkgname=syntra-bin
 pkgver=@VERSION@
 pkgrel=1
-pkgdesc="SYNTRA: pattern-based digital audio workstation with piano roll, sheet music, mixer and an MCP server"
+pkgdesc="SYNTRA: pattern-based digital audio workstation with piano roll, mixer and an MCP server"
 arch=('x86_64')
 url="https://github.com/Tobias2888/syntra"
 license=('AGPL-3.0-only')
