@@ -8,6 +8,7 @@
 #include "ui/ClipTools.h"
 #include "ui/Cursors.h"
 #include "ui/DeletionEffect.h"
+#include "ui/EdgeScroller.h"
 #include "ui/EditThrottle.h"
 #include "ui/KeyboardCursor.h"
 #include "ui/LiveTakes.h"
@@ -693,6 +694,7 @@ public:
     {
         juce::NullCheckedInvocation::invoke (onPress);
         drag = Drag::None;
+        dragStart = event.position;
         deselectTrack();
         dragged = {};
         if (event.mods.isMiddleButtonDown())
@@ -754,7 +756,9 @@ public:
 
     void mouseDrag (const juce::MouseEvent& event) override
     {
-        const juce::int64 tick = grid.xToTick (event.position.x - static_cast<float> (kTrackHeaderWidth));
+        const bool scrolls = scrollAtEdge (event);
+        const juce::Point<float> pointer = scrolls ? keepInView (event.position) : event.position;
+        const juce::int64 tick = grid.xToTick (pointer.x - static_cast<float> (kTrackHeaderWidth));
         const bool free = event.mods.isAltDown();
         if (drag == Drag::Loop)
         {
@@ -788,7 +792,7 @@ public:
         }
         if (drag == Drag::Marquee)
         {
-            updateMarquee (event);
+            updateMarquee (pointer);
             return;
         }
         if (drag == Drag::Slice)
@@ -807,7 +811,7 @@ public:
         }
         if (drag == Drag::Paint)
         {
-            paintClips (event.position);
+            paintClips (pointer);
             return;
         }
         if (drag == Drag::Curve)
@@ -818,7 +822,64 @@ public:
         if (!dragged.isValid() || !event.mouseWasDraggedSinceMouseDown())
             return;
 
-        edits.run ([this, tick, mods = event.mods, position = event.position] { dragClips (tick, mods, position); });
+        edits.run ([this, tick, mods = event.mods, position = pointer] { dragClips (tick, mods, position); });
+    }
+
+    void carryDragStart (double tickBefore, float scrollBefore)
+    {
+        dragStart.x -= static_cast<float> ((grid.scrollTick - tickBefore) * grid.pixelsPerTick);
+        dragStart.y -= scrollY - scrollBefore;
+    }
+
+    juce::Point<float> keepInView (juce::Point<float> position) const
+    {
+        const juce::Rectangle<float> area = getClipArea().toFloat();
+        const float left = grid.scrollTick > 0.0 ? area.getX() : juce::jmin (area.getX(), position.x);
+        return {juce::jlimit (left, area.getRight() - 1.0f, position.x), juce::jlimit (area.getY(), area.getBottom() - 1.0f, position.y)};
+    }
+
+    void scrollBy (juce::Point<float> step, bool staysInSong)
+    {
+        const double tickBefore = grid.scrollTick;
+        const float scrollBefore = scrollY;
+        const double lastTick = static_cast<double> (getContentEnd()) - static_cast<double> (getClipArea().getWidth()) / grid.pixelsPerTick;
+        const double tick = juce::jmax (0.0, tickBefore + static_cast<double> (step.x) / grid.pixelsPerTick);
+        grid.scrollTick = staysInSong ? juce::jmin (tick, juce::jmax (tickBefore, lastTick)) : tick;
+        scrollY += step.y;
+        updateScrollBars();
+        carryDragStart (tickBefore, scrollBefore);
+        repaint();
+    }
+
+    bool scrollAtEdge (const juce::MouseEvent& event)
+    {
+        const bool resizes = drag == Drag::Resize || drag == Drag::ResizeLeft;
+        if (!resizes && drag != Drag::Move && drag != Drag::Marquee && drag != Drag::Paint)
+            return false;
+
+        juce::Point<float> step;
+        if (event.mouseWasDraggedSinceMouseDown())
+        {
+            step = edgeScroller.getStep (getClipArea().toFloat(), event.mouseDownPosition, event.position);
+        }
+        step.y = resizes ? 0.0f : step.y;
+        beginDragAutoRepeat (step.isOrigin() ? 0 : EdgeScroller::kRepeatMs);
+        if (!step.isOrigin())
+        {
+            scrollBy (step, drag == Drag::Marquee);
+        }
+        return true;
+    }
+
+    void scrollWhileDropping (juce::Point<float> position)
+    {
+        const juce::Rectangle<float> area = getClipArea().toFloat();
+        const juce::Point<float> step = edgeScroller.getStep (area, area.getCentre(), position);
+        dropWasInside = dropWasInside || step.isOrigin();
+        if (dropWasInside && !step.isOrigin())
+        {
+            scrollBy (step, true);
+        }
     }
 
     void dragClips (juce::int64 tick, juce::ModifierKeys mods, juce::Point<float> position)
@@ -892,6 +953,7 @@ public:
 
     void itemDragMove (const SourceDetails& details) override
     {
+        scrollWhileDropping (details.localPosition.toFloat());
         const int track = getTrackAt (static_cast<float> (details.localPosition.y));
         dropArea = {};
         if (track >= 0 && getClipArea().contains (details.localPosition))
@@ -908,6 +970,7 @@ public:
 
     void itemDragExit (const SourceDetails&) override
     {
+        dropWasInside = false;
         dropArea = {};
         tipText.clear();
         repaint();
@@ -978,6 +1041,8 @@ public:
 
     void mouseWheelMove (const juce::MouseEvent& event, const juce::MouseWheelDetails& wheel) override
     {
+        const double tickBefore = grid.scrollTick;
+        const float scrollBefore = scrollY;
         if (event.mods.isCommandDown() || event.mods.isShiftDown() || !juce::approximatelyEqual (wheel.deltaX, 0.0f))
         {
             pauseFollowing();
@@ -994,6 +1059,10 @@ public:
         }
 
         updateScrollBars();
+        if (!event.mods.isCommandDown())
+        {
+            carryDragStart (tickBefore, scrollBefore);
+        }
         repaint();
     }
 
@@ -1913,9 +1982,9 @@ private:
         selection.push_back (clip);
     }
 
-    void updateMarquee (const juce::MouseEvent& event)
+    void updateMarquee (juce::Point<float> position)
     {
-        marquee = juce::Rectangle<float> (event.mouseDownPosition, event.position);
+        marquee = juce::Rectangle<float> (dragStart, position);
         selection.clear();
         for (const Clip& clip : context.project.getClips())
         {
@@ -2670,6 +2739,9 @@ private:
     NameEditor trackName;
     PopupBox propertiesBox;
     juce::int64 grabOffset = 0;
+    juce::Point<float> dragStart;
+    EdgeScroller edgeScroller;
+    bool dropWasInside = false;
     juce::String tipText;
     juce::Point<float> tipPosition;
     juce::Rectangle<float> dropArea;

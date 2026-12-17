@@ -3,6 +3,7 @@
 #include "ui/ChannelActions.h"
 #include "ui/Cursors.h"
 #include "ui/DeletionEffect.h"
+#include "ui/EdgeScroller.h"
 #include "ui/EditThrottle.h"
 #include "ui/KeyboardCursor.h"
 #include "ui/LoopBar.h"
@@ -429,6 +430,7 @@ public:
 
     void mouseDrag (const juce::MouseEvent& event) override
     {
+        scrollAtEdge (event);
         switch (drag)
         {
         case Drag::None:
@@ -461,13 +463,13 @@ public:
             eraseAt (event.position);
             return;
         case Drag::Marquee:
-            updateMarquee (event.position);
+            updateMarquee (keepInView (event.position));
             return;
         case Drag::Slice:
             aimSlice (event.position, event.mods);
             return;
         case Drag::Paint:
-            paintNotes (event.position);
+            paintNotes (keepInView (event.position));
             return;
         case Drag::Toggle:
             if (event.mouseWasDraggedSinceMouseDown() && findNoteAt (dragStart).isValid())
@@ -482,7 +484,7 @@ public:
         case Drag::ResizeStart:
             if (event.mouseWasDraggedSinceMouseDown())
             {
-                noteMoves.run ([this, position = event.position, snapping = getSnapping (event.mods)] { moveNotes (position, snapping); });
+                noteMoves.run ([this, position = keepInView (event.position), snapping = getSnapping (event.mods)] { moveNotes (position, snapping); });
             }
             return;
         }
@@ -521,6 +523,9 @@ public:
 
     void mouseWheelMove (const juce::MouseEvent& event, const juce::MouseWheelDetails& wheel) override
     {
+        const double tickBefore = grid.scrollTick;
+        const float scrollBefore = scrollY;
+        const bool zooms = event.mods.isCommandDown() || event.mods.isAltDown();
         if (event.mods.isCommandDown())
         {
             pauseFollowing();
@@ -546,6 +551,10 @@ public:
         }
 
         updateScrollBars();
+        if (!zooms)
+        {
+            carryDragStart (tickBefore, scrollBefore);
+        }
         repaint();
     }
 
@@ -1438,6 +1447,46 @@ private:
         }
     }
 
+    void carryDragStart (double tickBefore, float scrollBefore)
+    {
+        dragStart.x -= static_cast<float> ((grid.scrollTick - tickBefore) * grid.pixelsPerTick);
+        dragStart.y -= scrollY - scrollBefore;
+    }
+
+    juce::Point<float> keepInView (juce::Point<float> position) const
+    {
+        const juce::Rectangle<float> area = getNoteArea().toFloat();
+        const float left = grid.scrollTick > 0.0 ? area.getX() : juce::jmin (area.getX(), position.x);
+        return {juce::jlimit (left, area.getRight() - 1.0f, position.x), juce::jlimit (area.getY(), area.getBottom() - 1.0f, position.y)};
+    }
+
+    void scrollAtEdge (const juce::MouseEvent& event)
+    {
+        const bool resizes = drag == Drag::Resize || drag == Drag::ResizeStart;
+        if (!resizes && drag != Drag::Move && drag != Drag::Marquee && drag != Drag::Paint)
+            return;
+
+        juce::Point<float> step;
+        if (event.mouseWasDraggedSinceMouseDown())
+        {
+            step = edgeScroller.getStep (getNoteArea().toFloat(), event.mouseDownPosition, event.position);
+        }
+        step.y = resizes ? 0.0f : step.y;
+        beginDragAutoRepeat (step.isOrigin() ? 0 : EdgeScroller::kRepeatMs);
+        if (step.isOrigin())
+            return;
+
+        const double tickBefore = grid.scrollTick;
+        const float scrollBefore = scrollY;
+        const double lastTick = getContentEnd() - static_cast<double> (getNoteArea().getWidth()) / grid.pixelsPerTick;
+        const double tick = juce::jmax (0.0, tickBefore + static_cast<double> (step.x) / grid.pixelsPerTick);
+        grid.scrollTick = drag == Drag::Marquee ? juce::jmin (tick, juce::jmax (tickBefore, lastTick)) : tick;
+        scrollY += step.y;
+        updateScrollBars();
+        carryDragStart (tickBefore, scrollBefore);
+        repaint();
+    }
+
     void pullLength (const juce::MouseEvent& event)
     {
         const juce::Rectangle<float> area = getNoteArea().toFloat();
@@ -2268,6 +2317,7 @@ private:
 
     Drag drag = Drag::None;
     juce::Point<float> dragStart;
+    EdgeScroller edgeScroller;
     juce::Rectangle<float> marquee;
     std::optional<KeyCursor> keyCursor;
     std::vector<Note> selection;

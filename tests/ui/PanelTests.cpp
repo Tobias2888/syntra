@@ -487,6 +487,63 @@ TEST_CASE ("Both edges of notes can be pulled and selected notes come first", "[
     }
 }
 
+static void dragAndHold (juce::Component& root, juce::Point<int> from, juce::Point<int> to, int repeats)
+{
+    root.setVisible (true);
+    juce::Component* target = root.getComponentAt (from);
+    REQUIRE (target != nullptr);
+    const juce::Point<float> start = target->getLocalPoint (&root, from).toFloat();
+    const juce::Point<float> end = target->getLocalPoint (&root, to).toFloat();
+    target->mouseDown (makeEvent (*target, start, start, kLeft));
+    for (int i = 0; i < repeats; ++i)
+    {
+        target->mouseDrag (makeEvent (*target, end, start, kLeft));
+        juce::Thread::sleep (10);
+    }
+    target->mouseUp (makeEvent (*target, end, start, kLeft));
+}
+
+TEST_CASE ("Dragging notes past the edge scrolls the piano roll along", "[ui][pianoroll]")
+{
+    UiFixture ui;
+    const Channel pad = ui.project->addChannel ("Violin", "builtin:testtone", nullptr);
+    Pattern pattern = ui.project->addPattern ("Scroll", nullptr);
+    ui.project->setCurrentPattern (pattern.getId());
+    ui.context.selectChannel (pad.getId());
+    const Note note = pattern.getNoteList (pad.getId(), true, nullptr).addNote (0, kPpq, 60, 0.8f, nullptr);
+    PianoRoll roll (ui.context);
+    roll.setSize (640, 460);
+    const int height = 460 - 36 - 22 - 72 - 12;
+    const juce::Point<int> middle (62 + 20, 36 + 22 + height / 2);
+
+    SECTION ("Down by octaves")
+    {
+        dragAndHold (roll, middle, {middle.x, 36 + 22 + height + 40}, 60);
+        CHECK (note.getKey() <= 60 - 36);
+        CHECK (note.getStart() == 0);
+        CHECK (ui.project->getUndoManager().undo());
+        CHECK (note.getKey() == 60);
+    }
+    SECTION ("Up stops at the highest key")
+    {
+        dragAndHold (roll, middle, {middle.x, 10}, 150);
+        CHECK (note.getKey() == 127);
+    }
+    SECTION ("To the right")
+    {
+        dragAndHold (roll, middle, {639, middle.y}, 40);
+        CHECK (note.getStart() > static_cast<juce::int64> (640.0 / 0.044));
+        CHECK (note.getKey() == 60);
+    }
+    SECTION ("A normal drag does not scroll")
+    {
+        dragAndHold (roll, middle, middle.translated (0, 60), 20);
+        const int moved = 60 - note.getKey();
+        CHECK (moved >= 2);
+        CHECK (moved <= 8);
+    }
+}
+
 TEST_CASE ("Ctrl snaps dragged notes to the grid", "[ui][pianoroll]")
 {
     UiFixture ui;

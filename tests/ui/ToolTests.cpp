@@ -572,6 +572,44 @@ TEST_CASE ("Painting fills a track and muting works by dragging", "[ui][playlist
     CHECK (std::count_if (clips.begin(), clips.end(), [] (const Clip& clip) { return clip.isMuted(); }) == 2);
 }
 
+TEST_CASE ("Dragging clips past the edge scrolls the playlist along", "[ui][playlist]")
+{
+    ToolFixture ui;
+    const Clip clip = ui.addClip (0, 0, kBar);
+    const int lastTrack = ui.project->getTracks().back().getIndex();
+    PlaylistView playlist (ui.context);
+    playlist.setSize (800, 300);
+    playlist.setVisible (true);
+    const juce::Point<int> from = getPlaylistPoint (kBar / 2, 0);
+    juce::Component* target = playlist.getComponentAt (from);
+    REQUIRE (target != nullptr);
+    const juce::Point<float> start = target->getLocalPoint (&playlist, from).toFloat();
+    const auto hold = [&] (juce::Point<int> to, int repeats)
+    {
+        const juce::Point<float> end = target->getLocalPoint (&playlist, to).toFloat();
+        target->mouseDown (makeEvent (*target, start, start, kLeft));
+        for (int i = 0; i < repeats; ++i)
+        {
+            target->mouseDrag (makeEvent (*target, end, start, kLeft));
+            juce::Thread::sleep (10);
+        }
+        target->mouseUp (makeEvent (*target, end, start, kLeft));
+    };
+
+    SECTION ("To the right")
+    {
+        hold ({799, from.y}, 50);
+        CHECK (clip.getStart() > static_cast<juce::int64> (800.0 / 0.05));
+        CHECK (clip.getTrack() == 0);
+    }
+    SECTION ("Down to the last track")
+    {
+        hold ({from.x, 340}, 400);
+        CHECK (clip.getTrack() == lastTrack);
+        CHECK (clip.getStart() == 0);
+    }
+}
+
 TEST_CASE ("Clips that overlap or touch can be crossfaded", "[ui][playlist][tools]")
 {
     ToolFixture ui;
