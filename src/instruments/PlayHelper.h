@@ -15,7 +15,7 @@ public:
 
     void prepareToPlay (double sampleRate, int samplesPerBlock) override;
     void releaseResources() override {}
-    void processBlock (juce::AudioBuffer<float>& audio, juce::MidiBuffer& midi) override SYNTRA_NONBLOCKING;
+    void processBlock (juce::AudioBuffer<float>& audio, juce::MidiBuffer& midi) SYNTRA_NONBLOCKING override;
 
 private:
     struct Event
@@ -48,7 +48,7 @@ private:
     static constexpr int kNumKeys = 128;
 
     void readTransport() noexcept;
-    void reset() noexcept;
+    void clearNotes() noexcept;
     void silence (int sample) noexcept;
     void handleNote (const juce::MidiMessageMetadata& message, juce::int64 time) noexcept;
     void playChord (int channel, int key, int velocity, bool isOn, juce::int64 time) noexcept;

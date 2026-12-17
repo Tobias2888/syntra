@@ -84,10 +84,10 @@ PlayHelper::PlayHelper()
 void PlayHelper::prepareToPlay (double newRate, int)
 {
     sampleRate = newRate;
-    reset();
+    clearNotes();
 }
 
-void PlayHelper::reset() noexcept
+void PlayHelper::clearNotes() noexcept
 {
     numEvents = 0;
     numHeld = 0;
@@ -116,7 +116,7 @@ void PlayHelper::silence (int sample) noexcept
             }
         }
     }
-    reset();
+    clearNotes();
 }
 
 void PlayHelper::readTransport() noexcept
