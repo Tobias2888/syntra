@@ -65,7 +65,7 @@ TEST_CASE ("Grid lines start again at every bar", "[ui][signature]")
     grid.snapTicks = 960;
     grid.pixelsPerTick = 1.0 / 60.0;
     grid.scrollTick = 0;
-    juce::Image image (juce::Image::ARGB, 100, 4, true);
+    juce::Image image (juce::Image::ARGB, 100, 4, true, juce::SoftwareImageType());
     juce::Graphics g (image);
     grid.drawLines (g, image.getBounds(), canvas);
     juce::Array<int> lines;
