@@ -2,8 +2,7 @@
 
 An FL Studio–style digital audio workstation (channel rack, patterns, playlist, mixer, piano roll) for Linux, Windows and macOS, with a built-in MCP server so AI assistants can work with the running app.
 
-Status: early development. Sheet music and menu entries for exporting and importing are still missing: use `syntra-cli` or an
-AI assistant (below) for those files. See [docs/PLAN.md](docs/PLAN.md) for the full plan and [docs/status/](docs/status/) for progress.
+Status: early development. Songs can be exported as sheet music (PDF); there is no sheet music editor yet. See [docs/PLAN.md](docs/PLAN.md) for the full plan and [docs/status/](docs/status/) for progress.
 
 ## Download
 
