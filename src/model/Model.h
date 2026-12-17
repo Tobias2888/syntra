@@ -124,6 +124,16 @@ public:
     NoteList getNoteList (const juce::String& channelId, bool create, juce::UndoManager* um);
 };
 
+class MidiEffect : public TreeWrapper
+{
+public:
+    using TreeWrapper::TreeWrapper;
+
+    juce::String getProcessorType() const { return getString (ids::type); }
+    juce::String getProcessorState() const { return getString (ids::state); }
+    void setProcessorState (const juce::String& v, juce::UndoManager* um) { set (ids::state, v, um); }
+};
+
 class Channel : public TreeWrapper
 {
 public:
@@ -151,6 +161,10 @@ public:
     void setPitch (float v, juce::UndoManager* um) { set (ids::pitch, juce::jlimit (-48.0f, 48.0f, v), um); }
     void setMuted (bool v, juce::UndoManager* um) { set (ids::mute, v, um); }
     void setSolo (bool v, juce::UndoManager* um) { set (ids::solo, v, um); }
+
+    std::vector<MidiEffect> getMidiEffects() const;
+    MidiEffect addMidiEffect (const juce::String& processorType, juce::UndoManager* um);
+    void removeMidiEffect (int index, juce::UndoManager* um);
 };
 
 class Track : public TreeWrapper

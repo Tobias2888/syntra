@@ -67,6 +67,7 @@ struct RenderSnapshot
         PdcDelay pdc;                     // lines the channel up with the slowest path into its insert
         juce::AudioBuffer<float> scratch; // preallocated to maxBlockSize
         juce::MidiBuffer midi;            // preallocated
+        std::vector<std::shared_ptr<juce::AudioProcessor>> midiEffects;
     };
 
     struct SlotRender

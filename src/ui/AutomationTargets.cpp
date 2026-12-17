@@ -433,6 +433,12 @@ void showTargetMenu (UiContext& context, const juce::String& target, ParameterSl
 
     juce::PopupMenu menu;
     menu.addItem (createMenuItem (TRANS ("Reset"), TRANS ("Right click")).setAction (guard ([safe] { safe->reset(); })));
+    if (target.isEmpty())
+    {
+        menu.showMenuAsync (juce::PopupMenu::Options().withMousePosition());
+        return;
+    }
+
     menu.addSeparator();
     const Automation existing = findPlacedAutomation (context.project, target);
     if (existing.isValid())

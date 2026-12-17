@@ -28,8 +28,27 @@ namespace
         bool isInSlot() const { return place.insert >= 0; }
         Slot getSlot() const { return project.getInsert (place.insert).getSlot (place.slot); }
 
+        std::optional<MidiEffect> getMidiEffect() const
+        {
+            const Channel channel = project.findChannel (place.channelId);
+            const std::vector<MidiEffect> effects = channel.isValid() ? channel.getMidiEffects() : std::vector<MidiEffect>();
+            const bool isThere = juce::isPositiveAndBelow (place.midiEffect, static_cast<int> (effects.size()));
+            return isThere ? std::optional<MidiEffect> (effects[static_cast<size_t> (place.midiEffect)]) : std::nullopt;
+        }
+
+        juce::AudioProcessor* getProcessor() const
+        {
+            if (place.midiEffect >= 0)
+                return engine.getMidiEffectProcessor (place.channelId, place.midiEffect);
+
+            return isInSlot() ? engine.getSlotProcessor (place.insert, place.slot) : engine.getChannelProcessor (place.channelId);
+        }
+
         bool exists() const
         {
+            if (place.midiEffect >= 0)
+                return getMidiEffect().has_value();
+
             return isInSlot() ? project.getInsert (place.insert).isValid() && getSlot().isValid()
                               : project.findChannel (place.channelId).isValid();
         }
@@ -38,6 +57,8 @@ namespace
         {
             if (!exists())
                 return {};
+            if (place.midiEffect >= 0)
+                return getMidiEffect()->getProcessorState();
 
             return isInSlot() ? getSlot().getProcessorState() : project.findChannel (place.channelId).getProcessorState();
         }
@@ -46,6 +67,11 @@ namespace
         {
             if (!exists())
                 return;
+            if (place.midiEffect >= 0)
+            {
+                getMidiEffect()->setProcessorState (state, nullptr);
+                return;
+            }
             if (isInSlot())
             {
                 getSlot().setProcessorState (state, nullptr);
@@ -61,8 +87,7 @@ namespace
                 return true;
 
             setState (state);
-            juce::AudioProcessor* processor =
-                isInSlot() ? engine.getSlotProcessor (place.insert, place.slot) : engine.getChannelProcessor (place.channelId);
+            juce::AudioProcessor* processor = getProcessor();
             if (processor != nullptr && encodeProcessorState (*processor) != state)
             {
                 restoreProcessorState (*processor, state);

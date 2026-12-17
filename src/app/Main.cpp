@@ -1,5 +1,6 @@
 #include "content/InstrumentDownload.h"
 #include "content/StarterKit.h"
+#include "engine/AudioDevices.h"
 #include "engine/Engine.h"
 #include "engine/ProcessorRegistry.h"
 #include "hosting/PluginManager.h"
@@ -645,7 +646,7 @@ private:
         const std::unique_ptr<juce::XmlElement> saved = settings->getAudioDeviceState();
         if (saved != nullptr || devices.getCurrentAudioDevice() == nullptr)
         {
-            devices.initialise (2, 2, saved.get(), true);
+            restoreAudio (devices, saved.get());
         }
     }
 

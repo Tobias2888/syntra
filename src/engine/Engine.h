@@ -1,6 +1,7 @@
 #pragma once
 // Internal to Session A. The UI uses EngineFacade only; the CLI, MCP and tests may use Engine directly.
 
+#include "engine/AudioDevices.h"
 #include "engine/EngineFacade.h"
 #include "engine/Renderer.h"
 #include "hosting/PluginManager.h"
@@ -45,6 +46,7 @@ public:
     std::vector<ProcessorLoad> getProcessorLoads() override;
     juce::AudioProcessor* getChannelProcessor (const juce::String& channelId) override;
     juce::AudioProcessor* getSlotProcessor (int insert, int slot) override;
+    juce::AudioProcessor* getMidiEffectProcessor (const juce::String& channelId, int index) override;
     juce::AudioDeviceManager& getDeviceManager() override { return deviceManager; }
     PluginManager& getPluginManager() override { return PluginManager::getInstance(); }
     void startMidiLearn (const juce::String& target) override;
@@ -163,7 +165,7 @@ private:
 
     juce::SharedResourcePointer<AudioSources> audioSources;
     std::set<juce::String> mutedClips;
-    juce::AudioDeviceManager deviceManager;
+    AudioDevices deviceManager;
     Renderer renderer;
     // ---- recording knob movements into automation (message thread) ----
     struct ParamListener final : juce::AudioProcessorListener
@@ -218,6 +220,7 @@ private:
     int outputLatency = 0; // plugin delay compensation of the last snapshot (message thread)
 
     std::map<juce::String, PoolEntry> channelPool;     // message thread only
+    std::map<std::pair<juce::String, int>, PoolEntry> midiEffectPool;
     std::map<std::pair<int, int>, PoolEntry> slotPool; // (insert index, slot index) -> effect; message thread only
     juce::String deviceError;
     bool metronome = false, recordArmed = false;

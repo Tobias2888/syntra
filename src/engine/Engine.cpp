@@ -17,7 +17,7 @@ Engine::Engine (juce::ValueTree p, juce::UndoManager& um, EngineOptions opts) : 
 
     if (options.openAudioDevice)
     {
-        deviceError = deviceManager.initialiseWithDefaultDevices (2, 2); // inputs for audio recording
+        deviceError = openDefaultAudio (deviceManager);
         if (deviceError.isNotEmpty())
             DBG ("Audio device error: " << deviceError);
         deviceManager.addAudioCallback (this);
@@ -350,7 +350,7 @@ MeterReading Engine::getInsertMeter (int insert) const { return renderer.readMet
 
 float Engine::getCpuLoad() const
 {
-    return options.openAudioDevice ? (float) const_cast<juce::AudioDeviceManager&> (deviceManager).getCpuUsage() : 0.0f;
+    return options.openAudioDevice ? (float) const_cast<AudioDevices&> (deviceManager).getCpuUsage() : 0.0f;
 }
 
 std::vector<ProcessorLoad> Engine::getProcessorLoads()
@@ -385,6 +385,18 @@ juce::AudioProcessor* Engine::getChannelProcessor (const juce::String& channelId
         it = channelPool.find (channelId);
     }
     return it != channelPool.end() ? it->second.processor.get() : nullptr;
+}
+
+juce::AudioProcessor* Engine::getMidiEffectProcessor (const juce::String& channelId, int index)
+{
+    const std::pair<juce::String, int> key (channelId, index);
+    std::map<std::pair<juce::String, int>, PoolEntry>::iterator it = midiEffectPool.find (key);
+    if (it == midiEffectPool.end())
+    {
+        syncPool();
+        it = midiEffectPool.find (key);
+    }
+    return it != midiEffectPool.end() ? it->second.processor.get() : nullptr;
 }
 
 juce::AudioProcessor* Engine::getSlotProcessor (int insert, int slot)
@@ -462,8 +474,16 @@ void Engine::syncPool()
     Project view (project);
 
     juce::StringArray seen;
+    std::set<std::pair<juce::String, int>> seenMidiEffects;
     for (auto& ch : view.getChannels())
     {
+        int effectIndex = 0;
+        for (const MidiEffect& effect : ch.getMidiEffects())
+        {
+            const std::pair<juce::String, int> key (ch.getId(), effectIndex++);
+            seenMidiEffects.insert (key);
+            syncEntry (midiEffectPool[key], effect.getProcessorType(), effect.getProcessorState(), rate);
+        }
         seen.add (ch.getId());
         syncEntry (channelPool[ch.getId()], ch.getProcessorType(), ch.getProcessorState(), rate);
         if (auto& p = channelPool[ch.getId()].processor)
@@ -471,6 +491,11 @@ void Engine::syncPool()
     }
     for (auto it = channelPool.begin(); it != channelPool.end();)
         it = seen.contains (it->first) ? std::next (it) : channelPool.erase (it);
+
+    for (std::map<std::pair<juce::String, int>, PoolEntry>::iterator it = midiEffectPool.begin(); it != midiEffectPool.end();)
+    {
+        it = seenMidiEffects.count (it->first) > 0 ? std::next (it) : midiEffectPool.erase (it);
+    }
 
     std::set<std::pair<int, int>> seenSlots;
     for (auto& ins : view.getInserts())
@@ -539,7 +564,16 @@ std::unique_ptr<RenderSnapshot> Engine::buildSnapshot()
         r.latency = juce::jmax (0, r.processor->getLatencySamples());
         r.scratch.setSize (juce::jmax (2, r.processor->getTotalNumInputChannels(), r.processor->getTotalNumOutputChannels()),
                            kInternalBlockSize);
-        r.midi.ensureSize (4096);
+        r.midi.ensureSize (16384);
+        for (std::map<std::pair<juce::String, int>, PoolEntry>::iterator effect = midiEffectPool.lower_bound ({ch.getId(), 0});
+             effect != midiEffectPool.end() && effect->first.first == ch.getId(); ++effect)
+        {
+            if (effect->second.processor != nullptr)
+            {
+                r.midiEffects.push_back (effect->second.processor);
+                r.startsInsideNotes = false;
+            }
+        }
 
         playMap[ch.getId()] = {(int) snap->channels.size(), juce::roundToInt (ch.getPitch()), r.startsInsideNotes};
         snap->channels.push_back (std::move (r));

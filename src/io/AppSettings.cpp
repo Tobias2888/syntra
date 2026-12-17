@@ -1,5 +1,7 @@
 #include "io/AppSettings.h"
 
+#include "engine/AudioDevices.h"
+
 #include <random>
 
 namespace syntra
@@ -24,14 +26,22 @@ AppSettings::AppSettings() : props (std::make_unique<juce::PropertiesFile> (defa
 
 AppSettings::AppSettings (const juce::File& file) : props (std::make_unique<juce::PropertiesFile> (file, defaultOptions())) {}
 
-std::unique_ptr<juce::XmlElement> AppSettings::getAudioDeviceState() const { return props->getXmlValue ("audioDeviceState"); }
+std::unique_ptr<juce::XmlElement> AppSettings::getAudioDeviceState() const
+{
+    const std::unique_ptr<juce::XmlElement> saved = props->getXmlValue ("audioDeviceState");
+    return saved != nullptr ? std::make_unique<juce::XmlElement> (fromPortableAudioState (*saved)) : nullptr;
+}
 
 void AppSettings::setAudioDeviceState (const juce::XmlElement* xml)
 {
     if (xml == nullptr)
+    {
         props->removeValue ("audioDeviceState");
-    else
-        props->setValue ("audioDeviceState", xml);
+        return;
+    }
+
+    const juce::XmlElement state = toPortableAudioState (*xml);
+    props->setValue ("audioDeviceState", &state);
 }
 
 bool AppSettings::isMcpEnabled() const { return props->getBoolValue ("mcpEnabled", true); }

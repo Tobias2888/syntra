@@ -1115,6 +1115,10 @@ void Renderer::processChunk (float* const* output, int numOutputChannels, int of
 
         juce::AudioBuffer<float> view (ch.scratch.getArrayOfWritePointers(), procChannels, numSamples);
         view.clear();
+        for (const std::shared_ptr<juce::AudioProcessor>& effect : ch.midiEffects)
+        {
+            effect->processBlock (view, ch.midi);
+        }
         const bool hasClipLevels = !ch.clipLevels.empty() || ch.clipLevel != 1.0f;
         bool startsNotes = false;
         if (hasClipLevels)

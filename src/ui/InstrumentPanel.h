@@ -3,6 +3,7 @@
 #include "ui/Icons.h"
 #include "ui/KeyboardCursor.h"
 #include "ui/ParameterControls.h"
+#include "ui/PlayHelperView.h"
 #include "ui/UserPresets.h"
 
 #include <juce_audio_utils/juce_audio_utils.h>
@@ -30,6 +31,7 @@ public:
     void lookAndFeelChanged() override;
 
     juce::Component* findControl (const juce::String& parameterId) const { return controls.findControl (parameterId); }
+    PlayHelperView& getPlayHelper() { return playHelper; }
     void loadPreset (int index);
     bool isKeyShown (int key) const;
     PresetMenu& getOwnPresets() { return ownPresets; }
@@ -61,11 +63,14 @@ private:
     juce::String typeId;
     juce::String stateBefore;
     ParameterSections controls;
+    PlayHelperView playHelper;
+    juce::Component content;
     juce::Viewport viewport;
     juce::ComboBox presetBox;
     IconButton previousPreset;
     IconButton nextPreset;
     PresetMenu ownPresets;
+    IconButton helperButton;
     juce::TextButton openButton;
     juce::MidiKeyboardState keyboardState;
     juce::MidiKeyboardComponent keyboard;

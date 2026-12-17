@@ -1,5 +1,6 @@
 #include "ui/SettingsView.h"
 
+#include "engine/AudioDevices.h"
 #include "ui/FolderList.h"
 #include "ui/OptionsPage.h"
 #include "ui/PluginSettings.h"
@@ -443,7 +444,13 @@ void SettingsView::resetAudio()
         }
     }
 
-    const juce::String error = deviceManager.initialiseWithDefaultDevices (2, 2);
+    juce::String error = openDefaultAudio (deviceManager);
+    if (deviceManager.getCurrentAudioDevice() != nullptr)
+    {
+        const juce::AudioDeviceManager::AudioDeviceSetup setup = deviceManager.getAudioDeviceSetup();
+        deviceManager.closeAudioDevice();
+        error = deviceManager.setAudioDeviceSetup (setup, true);
+    }
     if (error.isNotEmpty())
     {
         juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, TRANS ("Audio"), error, {}, this);

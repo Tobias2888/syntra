@@ -9,6 +9,7 @@ add_library(syntra-core STATIC
     engine/Pdc.cpp
     engine/Renderer.cpp
     engine/Sequence.cpp
+    engine/AudioDevices.cpp
     engine/AudioSources.cpp
     engine/AudioClips.cpp
     engine/Controllers.cpp
@@ -50,6 +51,7 @@ add_library(syntra-instruments STATIC
     instruments/Instruments.cpp
     instruments/SampledInstrument.cpp
     instruments/MovedSounds.cpp
+    instruments/PlayHelper.cpp
     instruments/Sampler.cpp
     instruments/SoundFont.cpp
     instruments/SoundLibrary.cpp
@@ -137,6 +139,7 @@ add_library(syntra-ui STATIC
     ui/NoteToolWindow.cpp
     ui/NoteTools.cpp
     ui/PianoKeys.cpp
+    ui/PlayHelperView.cpp
     ui/ObjectActions.cpp
     ui/FolderList.cpp
     ui/FolderMerge.cpp

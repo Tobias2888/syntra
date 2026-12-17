@@ -9,6 +9,7 @@ add_executable(syntra-tests
     engine/GoldenTests.cpp
     engine/StressTests.cpp
     engine/AudioClipTests.cpp
+    engine/AudioDevicesTests.cpp
     engine/SequenceTests.cpp
     mcp/ToolRegistryTests.cpp
     mcp/McpProtocolTests.cpp
@@ -22,6 +23,7 @@ add_executable(syntra-tests
     content/InstrumentDownloadTests.cpp
     content/WindowsRuntimeTests.cpp
     instruments/SampledInstrumentTests.cpp
+    instruments/PlayHelperTests.cpp
     instruments/SamplerTests.cpp
     instruments/DrumSynthTests.cpp
     instruments/SynthTests.cpp

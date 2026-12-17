@@ -1,6 +1,7 @@
 // FakeEngine: an EngineFacade without audio, for UI development and UI tests (Session B).
 // Transport time follows the wall clock; meters show a moving test signal while playing.
 
+#include "engine/AudioDevices.h"
 #include "engine/BuiltinProcessor.h"
 #include "engine/EngineFacade.h"
 #include "hosting/PluginManager.h"
@@ -165,7 +166,7 @@ namespace
         };
 
         juce::ValueTree project;
-        juce::AudioDeviceManager deviceManager;
+        AudioDevices deviceManager;
         std::map<juce::String, Entry> processors;
         mutable bool playing = false;
         bool recordArmed = false;

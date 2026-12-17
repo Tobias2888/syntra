@@ -19,6 +19,7 @@ namespace
     constexpr int kPluginTextHeight = 36;
     constexpr int kOpenButtonWidth = 220;
     constexpr int kOpenButtonHeight = 34;
+    constexpr int kMessageHeight = 100;
 
     std::vector<ControlSpec> createOscillatorSpecs (bool first)
     {
@@ -185,6 +186,7 @@ namespace
 InstrumentPanel::InstrumentPanel (UiContext& c)
     : ModelView (c)
     , controls (c, *this)
+    , playHelper (c)
     , previousPreset (Icon::Previous, TRANS ("Previous preset"))
     , nextPreset (Icon::Next, TRANS ("Next preset"))
     , ownPresets (
@@ -197,10 +199,15 @@ InstrumentPanel::InstrumentPanel (UiContext& c)
                refresh();
            },
            [this] { return getLocalBounds().removeFromTop (kHeaderHeight).reduced (8, 5).withTrimmedRight (28).removeFromRight (230); }})
+    , helperButton (Icon::Wand, TRANS ("Play helper: turns single notes into chords, arpeggios or repeated notes and adds groove"))
     , keyboard (keyboardState, juce::MidiKeyboardComponent::horizontalKeyboard)
 {
     setOpaque (true);
-    viewport.setViewedComponent (&controls, false);
+    content.addAndMakeVisible (controls);
+    content.addAndMakeVisible (playHelper);
+    viewport.setViewedComponent (&content, false);
+    helperButton.onClick = [this] { playHelper.toggle(); };
+    addAndMakeVisible (helperButton);
     viewport.setScrollBarsShown (true, false);
     viewport.setWantsKeyboardFocus (false);
     presetBox.setWantsKeyboardFocus (false);
@@ -237,9 +244,9 @@ InstrumentPanel::InstrumentPanel (UiContext& c)
 
     cursor.onMoved = [this] (const KeyTarget& target)
     {
-        if (controls.isParentOf (target.component))
+        if (content.isParentOf (target.component))
         {
-            scrollIntoView (viewport, controls.getLocalArea (target.component, target.component->getLocalBounds()));
+            scrollIntoView (viewport, content.getLocalArea (target.component, target.component->getLocalBounds()));
         }
     };
 
@@ -283,7 +290,14 @@ void InstrumentPanel::modelChanged()
         channelId = newChannel;
         typeId = newType;
         showHeldNotes();
+        playHelper.setChannel (channelId);
         rebuild();
+    }
+    helperButton.setVisible (channel.isValid());
+    helperButton.setToggleState (playHelper.isActive(), juce::dontSendNotification);
+    if (playHelper.refresh())
+    {
+        resized();
     }
     repaint();
 }
@@ -298,6 +312,10 @@ void InstrumentPanel::timerCallback()
     }
     ownPresets.getButton().setVisible (context.engine.getChannelProcessor (channelId) != nullptr);
 
+    if (playHelper.refresh())
+    {
+        resized();
+    }
     refresh();
 }
 
@@ -354,7 +372,7 @@ void InstrumentPanel::showMissingSounds()
     const bool wasNeeded = std::exchange (needsSounds, instrument != nullptr && !instrument->isLoaded());
     openButton.setVisible (showsPlugin() || needsSounds);
     openButton.setButtonText (needsSounds ? getSoundsStatus() : TRANS ("Open the plugin window"));
-    viewport.setVisible (!needsSounds);
+    viewport.setVisible (!needsSounds || playHelper.isActive());
     if (wasNeeded != needsSounds)
     {
         repaint();
@@ -430,7 +448,12 @@ std::vector<KeyTarget> InstrumentPanel::getKeyTargets()
     {
         targets.push_back (makeKeyTarget (*this, ownPresets.getButton()));
     }
+    if (helperButton.isVisible())
+    {
+        targets.push_back (makeKeyTarget (*this, helperButton));
+    }
     controls.addKeyTargets (*this, targets);
+    playHelper.addKeyTargets (*this, targets);
 
     return targets;
 }
@@ -507,7 +530,7 @@ void InstrumentPanel::paint (juce::Graphics& g)
     g.drawText (channel.getName(), header.removeFromLeft (nameWidth), juce::Justification::centredLeft);
     g.setFont (juce::FontOptions (12.0f));
     g.setColour (findColour (themeTextDim));
-    const int right = presetBox.isVisible() ? previousPreset.getX() - 6 : ownPresets.getButton().getX() - 6;
+    const int right = presetBox.isVisible() ? previousPreset.getX() - 6 : helperButton.getX() - 6;
     g.drawText (getProcessorName (channel.getProcessorType()), header.withRight (juce::jmax (header.getX(), right)),
                 juce::Justification::centredLeft);
 }
@@ -517,6 +540,8 @@ void InstrumentPanel::resized()
     juce::Rectangle<int> area = getLocalBounds();
     juce::Rectangle<int> header = area.removeFromTop (kHeaderHeight).reduced (8, 4);
     ownPresets.getButton().setBounds (header.removeFromRight (24));
+    header.removeFromRight (3);
+    helperButton.setBounds (header.removeFromRight (24));
     header.removeFromRight (3);
     nextPreset.setBounds (header.removeFromRight (24));
     header.removeFromRight (3);
@@ -530,10 +555,24 @@ void InstrumentPanel::resized()
         keyboard.setBounds (area.removeFromBottom (kKeyboardHeight));
         keyboard.setKeyWidth (juce::jmax (14.0f, static_cast<float> (getWidth()) / 50.0f));
     }
+    const bool hasMessage = showsPlugin() || needsSounds;
+    juce::Rectangle<int> messageArea = area;
+    if (hasMessage && playHelper.isActive())
+    {
+        messageArea = area.removeFromTop (kMessageHeight);
+    }
     viewport.setBounds (area.reduced (kSectionGap, 0));
-    openButton.setBounds (area.withSizeKeepingCentre (kOpenButtonWidth, kOpenButtonHeight).translated (0, kPluginTextHeight / 2));
+    openButton.setBounds (messageArea.withSizeKeepingCentre (kOpenButtonWidth, kOpenButtonHeight).translated (0, kPluginTextHeight / 2));
     layoutSections();
 }
 
-void InstrumentPanel::layoutSections() { controls.arrange (viewport.getWidth() - viewport.getScrollBarThickness()); }
+void InstrumentPanel::layoutSections()
+{
+    const int width = viewport.getWidth() - viewport.getScrollBarThickness();
+    const bool hasControls = !controls.isEmpty() && !needsSounds;
+    controls.setVisible (hasControls);
+    const int height = hasControls ? controls.arrange (width) : 0;
+    playHelper.setTopLeftPosition (0, height);
+    content.setSize (width, height + playHelper.arrange (width));
+}
 } // namespace syntra

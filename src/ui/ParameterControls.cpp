@@ -149,7 +149,11 @@ public:
             return current != nullptr ? formatParameter (*current, static_cast<float> (value)) : juce::String();
         };
         knob.setEditsImmediately (true);
-        attachTarget (p.context, knob, [this] { return panel.host.getTargetOwner() + "/param:" + parameterId; });
+        attachTarget (p.context, knob, [this]
+                      {
+                          const juce::String owner = panel.host.getTargetOwner();
+                          return owner.isEmpty() ? juce::String() : owner + "/param:" + parameterId;
+                      });
         knob.onDragStart = [this]
         {
             dragging = true;

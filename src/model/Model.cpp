@@ -112,6 +112,25 @@ AutomationPoint Automation::addPoint (juce::int64 tick, float value, juce::UndoM
 void Automation::removePoint (const AutomationPoint& p, juce::UndoManager* um) { tree.removeChild (p.getTree(), um); }
 
 // ---- MixerInsert -------------------------------------------------------------------------------
+std::vector<MidiEffect> Channel::getMidiEffects() const { return childrenOfType<MidiEffect> (tree, ids::MIDI_FX); }
+
+MidiEffect Channel::addMidiEffect (const juce::String& processorType, juce::UndoManager* um)
+{
+    juce::ValueTree effect (ids::MIDI_FX);
+    effect.setProperty (ids::type, processorType, nullptr);
+    tree.appendChild (effect, um);
+    return MidiEffect (effect);
+}
+
+void Channel::removeMidiEffect (int index, juce::UndoManager* um)
+{
+    const std::vector<MidiEffect> effects = getMidiEffects();
+    if (juce::isPositiveAndBelow (index, static_cast<int> (effects.size())))
+    {
+        tree.removeChild (effects[static_cast<size_t> (index)].getTree(), um);
+    }
+}
+
 std::vector<Slot> MixerInsert::getSlots() const { return childrenOfType<Slot> (tree, ids::SLOT); }
 
 Slot MixerInsert::getSlot (int slotIndex) const

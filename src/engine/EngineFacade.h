@@ -79,6 +79,11 @@ public:
     //      is removed from the model or its processorType changes.
     virtual juce::AudioProcessor* getChannelProcessor (const juce::String& channelId) = 0;
     virtual juce::AudioProcessor* getSlotProcessor (int insert, int slot) = 0;
+    virtual juce::AudioProcessor* getMidiEffectProcessor (const juce::String& channelId, int index)
+    {
+        juce::ignoreUnused (channelId, index);
+        return nullptr;
+    }
 
     // ---- devices and plugins
     virtual juce::AudioDeviceManager& getDeviceManager() = 0;

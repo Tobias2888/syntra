@@ -20,6 +20,19 @@ void storeProcessorStates (Project& project, EngineFacade& engine)
                 ch.setProcessorState (encoded, nullptr);
         }
 
+    for (const Channel& channel : project.getChannels())
+    {
+        int index = 0;
+        for (MidiEffect& effect : channel.getMidiEffects())
+        {
+            juce::AudioProcessor* processor = engine.getMidiEffectProcessor (channel.getId(), index++);
+            if (processor != nullptr)
+            {
+                effect.setProcessorState (encodeProcessorState (*processor), nullptr);
+            }
+        }
+    }
+
     for (auto& ins : project.getInserts())
         for (auto& slot : ins.getSlots())
             if (auto* p = engine.getSlotProcessor (ins.getIndex(), slot.getIndex()))
