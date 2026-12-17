@@ -212,6 +212,85 @@ void Project::setTimeSig (int num, int den, juce::UndoManager* um)
     state.setProperty (ids::timeSigNum, juce::jlimit (1, 32, num), um);
     state.setProperty (ids::timeSigDen, juce::isPowerOfTwo (den) ? juce::jlimit (1, 32, den) : 4, um);
 }
+std::vector<TimeSigChange> Project::getTimeSigChanges() const
+{
+    auto list = childrenOfType<TimeSigChange> (getChildConst (ids::TIME_SIGS), ids::TIME_SIG);
+    list.erase (std::remove_if (list.begin(), list.end(), [] (const TimeSigChange& c) { return c.getBar() < 1; }), list.end());
+    std::sort (list.begin(), list.end(), [] (const TimeSigChange& a, const TimeSigChange& b) { return a.getBar() < b.getBar(); });
+    return list;
+}
+
+void Project::setTimeSigAt (int bar, int num, int den, juce::UndoManager* um)
+{
+    if (bar <= 0)
+    {
+        setTimeSig (num, den, um);
+        return;
+    }
+    removeTimeSigChange (bar, um);
+    juce::ValueTree t (ids::TIME_SIG);
+    t.setProperty (ids::bar, bar, nullptr);
+    t.setProperty (ids::num, juce::jlimit (1, 32, num), nullptr);
+    t.setProperty (ids::den, juce::isPowerOfTwo (den) ? juce::jlimit (1, 32, den) : 4, nullptr);
+    getChild (ids::TIME_SIGS).appendChild (t, um);
+}
+
+void Project::removeTimeSigChange (int bar, juce::UndoManager* um)
+{
+    auto parent = getChild (ids::TIME_SIGS);
+    for (int i = parent.getNumChildren(); --i >= 0;)
+        if (parent.getChild (i).hasType (ids::TIME_SIG) && (int) parent.getChild (i)[ids::bar] == bar)
+            parent.removeChild (i, um);
+}
+
+TimeSignatureMap::TimeSignatureMap (const Project& project)
+{
+    sections.front().numerator = juce::jmax (1, project.getTimeSigNumerator());
+    sections.front().denominator = juce::jmax (1, project.getTimeSigDenominator());
+    for (auto& change : project.getTimeSigChanges())
+    {
+        const auto& last = sections.back();
+        if (change.getBar() <= last.bar)
+            continue;
+        Section s;
+        s.bar = change.getBar();
+        s.startTick = last.startTick + (juce::int64) (s.bar - last.bar) * last.barTicks();
+        s.numerator = juce::jmax (1, change.getNumerator());
+        s.denominator = juce::jmax (1, change.getDenominator());
+        if (s.numerator == last.numerator && s.denominator == last.denominator)
+            continue; // no change
+        sections.push_back (s);
+    }
+}
+
+const TimeSignatureMap::Section& TimeSignatureMap::sectionAt (juce::int64 tick) const noexcept
+{
+    auto it = std::upper_bound (sections.begin(), sections.end(), tick, [] (juce::int64 t, const Section& s) { return t < s.startTick; });
+    return it == sections.begin() ? sections.front() : *std::prev (it);
+}
+
+const TimeSignatureMap::Section& TimeSignatureMap::sectionForBar (int bar) const noexcept
+{
+    auto it = std::upper_bound (sections.begin(), sections.end(), bar, [] (int b, const Section& s) { return b < s.bar; });
+    return it == sections.begin() ? sections.front() : *std::prev (it);
+}
+
+juce::int64 TimeSignatureMap::tickOfBar (int bar) const noexcept
+{
+    const auto& s = sectionForBar (bar);
+    return s.startTick + (juce::int64) (bar - s.bar) * s.barTicks();
+}
+
+int TimeSignatureMap::barAt (juce::int64 tick) const noexcept
+{
+    const auto& s = sectionAt (tick);
+    if (tick < s.startTick)
+        return s.bar - (int) ((s.startTick - tick + s.barTicks() - 1) / s.barTicks()); // before tick 0: count backwards
+    return s.bar + (int) ((tick - s.startTick) / s.barTicks());
+}
+
+juce::int64 TimeSignatureMap::barStartAt (juce::int64 tick) const noexcept { return tickOfBar (barAt (tick)); }
+
 float Project::getMasterVolume() const { return state.getProperty (ids::masterVolume, 0.8f); }
 void Project::setMasterVolume (float v, juce::UndoManager* um) { state.setProperty (ids::masterVolume, juce::jlimit (0.0f, 1.0f, v), um); }
 float Project::getSwing() const { return state.getProperty (ids::swing, 0.0f); }

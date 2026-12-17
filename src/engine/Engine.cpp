@@ -501,6 +501,7 @@ std::unique_ptr<RenderSnapshot> Engine::buildSnapshot()
     snap->replacesWhileRecording = view.isRecordReplaceMode();
     snap->beatsPerBar = juce::jmax (1, view.getTimeSigNumerator());
     snap->beatTicks = (juce::int64) kPpq * 4 / juce::jmax (1, view.getTimeSigDenominator());
+    snap->meter = TimeSignatureMap (view);
 
     buildMixer (view, *snap);
 
@@ -544,8 +545,28 @@ std::unique_ptr<RenderSnapshot> Engine::buildSnapshot()
         snap->channels.push_back (std::move (r));
     }
 
-    snap->patternSequence = compilePattern (view.getCurrentPattern(), playMap, view.getSwing());
-    snap->songSequence = compileSong (view, playMap, view.getSwing());
+    // The note sequences only depend on notes, clips, patterns, swing and the channels' layout. Level changes (a fader
+    // dragged during playback) reuse the last ones instead of compiling the whole song again.
+    const auto sameLayout = [] (const ChannelPlayMap& a, const ChannelPlayMap& b)
+    {
+        return a.size() == b.size() && std::equal (a.begin(), a.end(), b.begin(),
+                                                   [] (const auto& x, const auto& y)
+                                                   {
+                                                       return x.first == y.first && x.second.index == y.second.index &&
+                                                              x.second.transpose == y.second.transpose &&
+                                                              x.second.playsRecordings == y.second.playsRecordings;
+                                                   });
+    };
+    if (sequencesDirty || !sameLayout (playMap, cachedPlayMap))
+    {
+        cachedPatternSequence = compilePattern (view.getCurrentPattern(), playMap, view.getSwing());
+        cachedSongSequence = compileSong (view, playMap, view.getSwing());
+        cachedPlayMap = playMap;
+        sequencesDirty = false;
+        ++sequenceCompiles;
+    }
+    snap->patternSequence = cachedPatternSequence;
+    snap->songSequence = cachedSongSequence;
     for (std::pair<const int, std::vector<ClipLevel>>& levels : compileClipLevels (view, playMap))
     {
         snap->channels[(size_t) levels.first].clipLevels = std::move (levels.second);
@@ -694,6 +715,70 @@ void Engine::buildAutomations (const Project& view, const ChannelPlayMap& channe
     }
 }
 
+void applySolo (RenderSnapshot& snap, const std::set<int>& soloed)
+{
+    // Soloed inserts and everything they feed stay audible. Inserts that feed a soloed insert play only along the way
+    // to it (their other sends are dropped). Sidechain sources of audible inserts keep running for the sidechain only.
+    // Everything else is muted.
+    if (soloed.empty())
+        return;
+    const int n = (int) snap.inserts.size();
+    std::vector<char> down ((size_t) n, 0), up ((size_t) n, 0), side ((size_t) n, 0);
+    std::vector<std::vector<int>> feeders ((size_t) n);
+    for (int v = 0; v < n; ++v)
+        for (auto& [target, gain] : snap.inserts[(size_t) v].sends)
+            feeders[(size_t) target].push_back (v);
+
+    std::function<void (int)> goDown = [&] (int v)
+    {
+        for (auto& [target, gain] : snap.inserts[(size_t) v].sends)
+            if (!down[(size_t) target])
+            {
+                down[(size_t) target] = 1;
+                goDown (target);
+            }
+    };
+    std::function<void (int)> goUp = [&] (int v)
+    {
+        for (int source : feeders[(size_t) v])
+            if (!up[(size_t) source])
+            {
+                up[(size_t) source] = 1;
+                goUp (source);
+            }
+    };
+    for (int v : soloed)
+    {
+        down[(size_t) v] = 1;
+        goDown (v);
+        goUp (v);
+    }
+    for (int v = 0; v < n; ++v)
+        if (down[(size_t) v])
+            for (auto& [source, gain] : snap.inserts[(size_t) v].sidechainSources)
+                side[(size_t) source] = 1;
+
+    for (int v = 1; v < n; ++v)
+    {
+        auto& ins = snap.inserts[(size_t) v];
+        if (down[(size_t) v])
+            continue;
+        if (up[(size_t) v])
+        {
+            ins.sends.erase (std::remove_if (ins.sends.begin(), ins.sends.end(), [&] (const std::pair<int, float>& s)
+                                             { return !up[(size_t) s.first] && soloed.count (s.first) == 0; }),
+                             ins.sends.end());
+            continue;
+        }
+        if (side[(size_t) v])
+        {
+            ins.sends.clear(); // heard only through the sidechain of an audible insert
+            continue;
+        }
+        ins.muted = true;
+    }
+}
+
 void Engine::buildMixer (const Project& view, RenderSnapshot& snap)
 {
     auto inserts = view.getInserts();
@@ -722,13 +807,15 @@ void Engine::buildMixer (const Project& view, RenderSnapshot& snap)
         snap.inserts.push_back (makeRender (0, 0.8f, 0.0f, false));
 
     std::map<int, int> posForIndex;
+    std::set<int> soloedPositions; // solo is resolved after the routing is known
     for (auto& ins : inserts)
     {
         const bool isMaster = ins.getIndex() == 0;
-        const bool muted = ins.isMuted() || (!isMaster && anySolo && !ins.isSolo());
         posForIndex[ins.getIndex()] = (int) snap.inserts.size();
-        auto render = makeRender (ins.getIndex(), ins.getVolume(), ins.getPan(), muted);
-        if (ins.isArmed() && !isMaster)
+        if (!isMaster && anySolo && ins.isSolo())
+            soloedPositions.insert ((int) snap.inserts.size());
+        auto render = makeRender (ins.getIndex(), ins.getVolume(), ins.getPan(), ins.isMuted());
+        if (ins.isArmed() && ins.isMonitoringInput() && !isMaster)
         {
             const auto input = InputChannels::parse (ins.getInputDevice());
             render.inputLeft = input.left;
@@ -814,9 +901,13 @@ void Engine::buildMixer (const Project& view, RenderSnapshot& snap)
         for (auto& [target, gain] : sidechainEdges[(size_t) v])
             snap.inserts[(size_t) target].sidechainSources.push_back ({v, gain});
     }
+    applySolo (snap, soloedPositions);
     for (auto& ins : snap.inserts)
+    {
         if (!ins.sidechainSources.empty())
             ins.sidechain.setSize (2, kInternalBlockSize);
+        ins.sendRamps.assign (ins.sends.size(), -1.0f);
+    }
 
     std::reverse (order.begin(), order.end()); // sources before targets
     order.erase (std::remove (order.begin(), order.end(), 0), order.end());
@@ -828,7 +919,6 @@ void Engine::rebuildNow()
 {
     cancelPendingUpdate();
     updateMappedControllers();
-    renderer.publish (buildSnapshot());
     auto snapshot = buildSnapshot();
     outputLatency = snapshot->outputLatency;
     renderer.publish (std::move (snapshot));
@@ -860,7 +950,16 @@ void Engine::modelChanged (const juce::ValueTree& changed)
     for (auto t = changed; t.isValid(); t = t.getParent())
         if (t.hasType (ids::UI_STATE))
             return; // UI-only data never affects audio
+    sequencesDirty = true;
     triggerAsyncUpdate();
+}
+
+bool Engine::isLevelOnlyChange (const juce::ValueTree& t, const juce::Identifier& property)
+{
+    // levels the renderer applies itself; the note sequences do not depend on them
+    if (t.hasType (ids::CHANNEL) || t.hasType (ids::INSERT))
+        return property == ids::volume || property == ids::pan || property == ids::mute || property == ids::solo;
+    return t.hasType (ids::PROJECT) && property == ids::masterVolume;
 }
 
 void Engine::valueTreePropertyChanged (juce::ValueTree& t, const juce::Identifier& property)
@@ -884,6 +983,11 @@ void Engine::valueTreePropertyChanged (juce::ValueTree& t, const juce::Identifie
             recordAutomationValue ("master/volume", (float) t[property]);
         else if (t.hasType (ids::PROJECT) && property == ids::bpm)
             recordAutomationValue ("tempo", (float) (((double) t[property] - kAutomationMinBpm) / (kAutomationMaxBpm - kAutomationMinBpm)));
+    }
+    if (isLevelOnlyChange (t, property))
+    {
+        triggerAsyncUpdate(); // a new snapshot, but the note sequences stay
+        return;
     }
     modelChanged (t);
 }

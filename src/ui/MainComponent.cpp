@@ -223,7 +223,11 @@ void MainComponent::suspend()
 bool MainComponent::keyPressed (const juce::KeyPress& key)
 {
     juce::NullCheckedInvocation::invoke (onActivated);
-    if (handleNavigation (key) || handleShortcut (key))
+    if (handleNavigation (key))
+        return true;
+
+    ModelView* view = getActiveView();
+    if ((view != nullptr && view->shortcutPressed (key)) || handleShortcut (key))
         return true;
 
     if (handleArrow (key))

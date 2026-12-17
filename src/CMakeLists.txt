@@ -133,6 +133,8 @@ add_library(syntra-ui STATIC
     ui/NotePitches.cpp
     ui/NoteStage.cpp
     ui/NoteThumbnail.cpp
+    ui/NoteEdits.cpp
+    ui/NoteToolWindow.cpp
     ui/NoteTools.cpp
     ui/PianoKeys.cpp
     ui/ObjectActions.cpp

@@ -7,7 +7,9 @@
 #include "ui/KeyboardCursor.h"
 #include "ui/LoopBar.h"
 #include "ui/NameText.h"
+#include "ui/NoteEdits.h"
 #include "ui/NotePitches.h"
+#include "ui/NoteToolWindow.h"
 #include "ui/NoteTools.h"
 #include "ui/PanGesture.h"
 #include "ui/PianoKeys.h"
@@ -16,6 +18,8 @@
 #include "ui/TimeGrid.h"
 #include "ui/TransposeBox.h"
 #include "ui/VelocityLfo.h"
+
+#include <tuple>
 
 namespace syntra
 {
@@ -54,6 +58,22 @@ namespace
     bool isBlackKey (int key) { return juce::MidiMessage::isMidiNoteBlack (key); }
 
     juce::String getKeyName (int key) { return juce::MidiMessage::getMidiNoteName (key, true, true, 4); }
+
+    juce::StringArray getSnapNames() { return {TRANS ("Bar"), TRANS ("Beat"), "1/8", "1/16", "1/32", "1/4 T"}; }
+
+    juce::String formatPercent (double value) { return juce::String (juce::roundToInt (value * 100.0)) + " %"; }
+
+    enum ToolItem
+    {
+        toolQuickQuantize = 1,
+        toolQuantize,
+        toolLegato,
+        toolChop,
+        toolFlipTime,
+        toolFlipPitch,
+        toolRandomize,
+        toolLimitToScale
+    };
 } // namespace
 
 class PianoRollCanvas final : public juce::Component,
@@ -149,6 +169,12 @@ public:
             };
             menu.addItem (createMenuItem (TRANS (info.name), shortcut, TRANS (info.hint)).setEnabled (hasNotes()).setAction (apply));
         }
+        menu.addSeparator();
+        addToolItem (menu, toolQuantize, TRANS ("Quantize..."), {}, hasNotes());
+        addToolItem (menu, toolRandomize, TRANS ("Randomize..."), "Alt+R", hasNotes());
+        addToolItem (menu, toolFlipTime, TRANS ("Flip in time"), {}, hasNotes());
+        addToolItem (menu, toolFlipPitch, TRANS ("Flip in pitch"), {}, hasNotes());
+        addToolItem (menu, toolLimitToScale, TRANS ("Move notes into the scale"), {}, hasNotes() && scale.isActive());
         menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (owner));
     }
 
@@ -669,7 +695,175 @@ public:
         repaint();
     }
 
+    bool shortcutPressed (const juce::KeyPress& key)
+    {
+        const juce::ModifierKeys mods = key.getModifiers();
+        const juce::juce_wchar letter = juce::CharacterFunctions::toUpperCase (static_cast<juce::juce_wchar> (key.getKeyCode()));
+        const bool command = mods.isCommandDown() && !mods.isAltDown() && !mods.isShiftDown();
+        const bool alt = mods.isAltDown() && !mods.isCommandDown() && !mods.isShiftDown();
+        const std::array<std::tuple<bool, juce::juce_wchar, int>, 3> keys{
+            {{command, 'Q', toolQuickQuantize}, {command, 'U', toolChop}, {alt, 'R', toolRandomize}}};
+        for (const auto& [modifier, character, action] : keys)
+        {
+            if (modifier && letter == character)
+                return runTool (action);
+        }
+        return false;
+    }
+
+    void addToolItem (juce::PopupMenu& menu, int action, const juce::String& name, const juce::String& shortcut, bool enabled)
+    {
+        const juce::Component::SafePointer<PianoRollCanvas> self (this);
+        const auto run = [self, action]
+        {
+            if (self != nullptr)
+            {
+                self->runTool (action);
+            }
+        };
+        menu.addItem (createMenuItem (name, shortcut).setEnabled (enabled).setAction (run));
+    }
+
+    bool runTool (int action)
+    {
+        if (getNotes().empty())
+            return false;
+
+        toolButton = toolButton == nullptr ? this : toolButton;
+        switch (action)
+        {
+        case toolQuickQuantize:
+            applyTool (TRANS ("Quantize"),
+                       [this] (NoteList, const std::vector<Note>& notes, juce::UndoManager* undo)
+                       {
+                           notetools::quantize (notes, {grid.snapTicks, 1.0, true, false}, undo);
+                           return notes;
+                       });
+            return true;
+        case toolQuantize:
+            showQuantize();
+            return true;
+        case toolLegato:
+            applyTool (TRANS ("Legato"),
+                       [] (NoteList, const std::vector<Note>& notes, juce::UndoManager* undo)
+                       {
+                           notetools::legato (notes, undo);
+                           return notes;
+                       });
+            return true;
+        case toolChop:
+            applyTool (TRANS ("Chop"), [this] (NoteList list, const std::vector<Note>& notes, juce::UndoManager* undo)
+                       { return notetools::chop (list, notes, grid.snapTicks, undo); });
+            return true;
+        case toolFlipTime:
+        case toolFlipPitch:
+            applyTool (TRANS ("Flip"),
+                       [action] (NoteList, const std::vector<Note>& notes, juce::UndoManager* undo)
+                       {
+                           (action == toolFlipTime ? notetools::flipTime : notetools::flipPitch) (notes, undo);
+                           return notes;
+                       });
+            return true;
+        case toolRandomize:
+            showRandomize();
+            return true;
+        case toolLimitToScale:
+            if (!scale.isActive())
+                return false;
+            applyTool (TRANS ("Move notes into the scale"),
+                       [this] (NoteList, const std::vector<Note>& notes, juce::UndoManager* undo)
+                       {
+                           notetools::limitToScale (notes, scale, undo);
+                           return notes;
+                       });
+            return true;
+        default:
+            return false;
+        }
+    }
+
+    void setToolButton (juce::Component& button) { toolButton = &button; }
+
+    NoteToolWindow* getToolWindow() const { return toolWindow.getComponent(); }
+
 private:
+    using Tool = std::function<std::vector<Note> (NoteList, const std::vector<Note>&, juce::UndoManager*)>;
+
+    std::vector<Note> getToolNotes() const { return selection.empty() ? getNotes() : selection; }
+
+    void applyTool (const juce::String& name, const Tool& action)
+    {
+        const std::vector<Note> notes = getToolNotes();
+        if (notes.empty())
+            return;
+
+        finishTool (action (getNoteList(), notes, context.beginEdit (name)));
+    }
+
+    void finishTool (const std::vector<Note>& result)
+    {
+        if (!selection.empty())
+        {
+            selection = result;
+        }
+        Pattern pattern = context.getSelectedPattern();
+        extendPattern (pattern, notetools::findEnd (result));
+        repaint();
+    }
+
+    void showToolWindow (const juce::String& title, std::vector<NoteToolOption> options, std::vector<double>& values,
+                         NoteToolWindow::Apply apply)
+    {
+        auto window = std::make_unique<NoteToolWindow> (context, title, getNoteList(), getToolNotes(), std::move (options), values,
+                                                        std::move (apply));
+        window->onClose = [this] { toolBox.dismiss(); };
+        window->onAccept = [this] (const std::vector<Note>& result) { finishTool (result); };
+        toolWindow = window.get();
+        toolBox.show (*toolButton, toolButton->getLocalBounds(), std::move (window));
+    }
+
+    void showQuantize()
+    {
+        const juce::int64 bar = grid.barTicks;
+        NoteToolOption gridOption{TRANS ("Grid")};
+        gridOption.choices = getSnapNames();
+        const auto snap = std::find (kSnapValues.begin(), kSnapValues.end(), grid.snapTicks);
+        gridOption.defaultValue = grid.snapTicks == bar ? 0.0 : static_cast<double> (std::distance (kSnapValues.begin(), snap));
+        NoteToolOption strength{TRANS ("Strength"), {0.0, 1.0}, 1.0, formatPercent};
+        NoteToolOption starts{TRANS ("Move note starts")};
+        starts.isSwitch = true;
+        starts.defaultValue = 1.0;
+        NoteToolOption ends{TRANS ("Move note ends")};
+        ends.isSwitch = true;
+        showToolWindow (TRANS ("Quantize"), {gridOption, strength, starts, ends}, quantizeSettings,
+                        [bar] (NoteList, const std::vector<Note>& notes, const std::vector<double>& values, juce::UndoManager* undo)
+                        {
+                            const size_t index = static_cast<size_t> (
+                                juce::jlimit (0, static_cast<int> (kSnapValues.size()) - 1, juce::roundToInt (values[0])));
+                            const juce::int64 step = index == 0 ? bar : kSnapValues[index];
+                            notetools::quantize (notes, {step, values[1], values[2] > 0.5, values[3] > 0.5}, undo);
+                            return notes;
+                        });
+    }
+
+    void showRandomize()
+    {
+        const auto formatSteps = [] (double value) { return juce::String (value, 2) + " " + TRANS ("steps"); };
+        const auto formatVariation = [] (double value) { return juce::String (juce::roundToInt (value)); };
+        showToolWindow (TRANS ("Randomize"),
+                        {{TRANS ("Timing"), {0.0, 1.0}, 0.25, formatSteps},
+                         {TRANS ("Velocity"), {0.0, 1.0}, 0.2, formatPercent},
+                         {TRANS ("Length"), {0.0, 1.0}, 0.0, formatPercent},
+                         {TRANS ("Variation"), {1.0, 99.0}, 1.0, formatVariation}},
+                        randomSettings,
+                        [] (NoteList, const std::vector<Note>& notes, const std::vector<double>& values, juce::UndoManager* undo)
+                        {
+                            const juce::int64 timing = static_cast<juce::int64> (std::llround (values[0] * kPpq / 4));
+                            notetools::randomize (notes, {timing, values[1], values[2], juce::roundToInt (values[3])}, undo);
+                            return notes;
+                        });
+    }
+
     enum class Drag
     {
         None,
@@ -2094,6 +2288,11 @@ private:
     juce::Point<float> lastDragPosition;
     juce::uint32 followPausedUntil = 0;
     DeletionEffect deletions{*this};
+    PopupBox toolBox;
+    juce::Component* toolButton = nullptr;
+    juce::Component::SafePointer<NoteToolWindow> toolWindow;
+    std::vector<double> quantizeSettings;
+    std::vector<double> randomSettings;
 };
 
 PianoRoll::PianoRoll (UiContext& c)
@@ -2106,8 +2305,7 @@ PianoRoll::PianoRoll (UiContext& c)
     , canvas (std::make_unique<PianoRollCanvas> (c))
 {
     setOpaque (true);
-    const juce::StringArray snapNames{TRANS ("Bar"), TRANS ("Beat"), "1/8", "1/16", "1/32", "1/4 T"};
-    snapBox.addItemList (snapNames, 1);
+    snapBox.addItemList (getSnapNames(), 1);
     snapBox.setSelectedId (4, juce::dontSendNotification);
     snapBox.setTooltip (TRANS ("Snap to grid"));
     snapBox.onChange = [this]
@@ -2147,6 +2345,7 @@ PianoRoll::PianoRoll (UiContext& c)
         }
     };
     noteToolsButton.onClick = [this] { canvas->showNoteTools (noteToolsButton); };
+    canvas->setToolButton (noteToolsButton);
     addAndMakeVisible (noteToolsButton);
     pianoButton.onClick = [this] { toggleMeetingPiano(); };
     addAndMakeVisible (pianoButton);
@@ -2168,6 +2367,12 @@ bool PianoRoll::runCommand (EditCommand command) { return canvas->runCommand (co
 bool PianoRoll::arrowPressed (juce::Point<int> direction, const juce::ModifierKeys& mods) { return canvas->arrowPressed (direction, mods); }
 
 bool PianoRoll::enterPressed() { return canvas->enterPressed(); }
+
+bool PianoRoll::shortcutPressed (const juce::KeyPress& key) { return canvas->shortcutPressed (key); }
+
+bool PianoRoll::runTool (int tool) { return canvas->runTool (tool); }
+
+NoteToolWindow* PianoRoll::getToolWindow() const { return canvas->getToolWindow(); }
 
 bool PianoRoll::escapePressed() { return canvas->escapePressed(); }
 

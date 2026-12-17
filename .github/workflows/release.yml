@@ -58,6 +58,36 @@ jobs:
           path: .cache/cpm
           key: cpm-${{ runner.os }}-${{ hashFiles('cmake/Dependencies.cmake') }}
 
+      # The General MIDI SoundFont for the ready-made instruments (issue #66): downloaded once per manifest change
+      - name: Cache sounds
+        uses: actions/cache@v4
+        with:
+          path: content/cache/fluidr3-gm
+          key: sounds-${{ hashFiles('content/manifest.json') }}
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Stage sounds
+        shell: bash
+        run: python scripts/stage_sounds.py sounds
+
+      - name: Cache ffmpeg
+        if: runner.os != 'Linux'
+        uses: actions/cache@v4
+        with:
+          path: content/cache/ffmpeg
+          key: ffmpeg-${{ runner.os }}-${{ hashFiles('scripts/fetch_ffmpeg.py') }}
+
+      - name: Fetch ffmpeg (Windows, macOS)
+        if: runner.os != 'Linux'
+        shell: bash
+        run: |
+          python scripts/fetch_ffmpeg.py ${{ runner.os == 'Windows' && 'windows' || 'macos' }} ffmpeg
+          ./ffmpeg/ffmpeg -hide_banner -version | head -1
+          ./ffmpeg/ffmpeg -hide_banner -encoders | grep -E "libmp3lame| aac "
+
       - name: Build
         run: |
           cmake --preset ci
@@ -66,7 +96,7 @@ jobs:
       - name: Package (Linux)
         if: runner.os == 'Linux'
         run: |
-          scripts/package_linux.sh build/ci dist "$VERSION"
+          scripts/package_linux.sh build/ci dist "$VERSION" sounds
           sha=$(sha256sum "dist/SYNTRA-$VERSION-linux-x86_64.tar.gz" | cut -d' ' -f1)
           sed -e "s/@VERSION@/$VERSION/" -e "s/@SHA256@/$sha/" packaging/arch/PKGBUILD.in > dist/PKGBUILD
           rm -rf dist/tools
@@ -77,11 +107,11 @@ jobs:
         run: |
           if (-not (Get-Command iscc -ErrorAction SilentlyContinue) -and -not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
           New-Item -ItemType Directory -Force -Path dist | Out-Null
-          scripts\package_windows.ps1 -Build build\ci -Out dist -Version $env:VERSION
+          scripts\package_windows.ps1 -Build build\ci -Out dist -Version $env:VERSION -Sounds sounds -Ffmpeg ffmpeg
 
       - name: Package (macOS)
         if: runner.os == 'macOS'
-        run: scripts/package_macos.sh build/ci dist "$VERSION"
+        run: scripts/package_macos.sh build/ci dist "$VERSION" sounds ffmpeg
 
       - uses: actions/upload-artifact@v4
         with:

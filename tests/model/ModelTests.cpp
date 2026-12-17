@@ -219,3 +219,46 @@ TEST_CASE ("Input monitoring of armed inserts is on unless switched off (issue #
     REQUIRE (loaded != nullptr);
     CHECK_FALSE (loaded->getInsert (1).isMonitoringInput());
 }
+
+TEST_CASE ("Time signature changes and the bar map", "[model]")
+{
+    auto p = Project::createDefault(); // 4/4
+    auto& um = p->getUndoManager();
+    um.beginNewTransaction();
+    p->setTimeSigAt (2, 3, 4, &um); // bars 3-4 in 3/4
+    p->setTimeSigAt (4, 6, 8, &um); // from bar 5: 6/8
+    p->setTimeSigAt (6, 6, 8, &um); // same as before: not a change in the map
+    REQUIRE (p->getTimeSigChanges().size() == 3);
+
+    TimeSignatureMap map (*p);
+    REQUIRE (map.getSections().size() == 3);
+    CHECK (map.tickOfBar (0) == 0);
+    CHECK (map.tickOfBar (2) == 2 * 3840);
+    CHECK (map.tickOfBar (3) == 2 * 3840 + 2880);
+    CHECK (map.tickOfBar (4) == 2 * 3840 + 2 * 2880);
+    CHECK (map.tickOfBar (5) == 2 * 3840 + 2 * 2880 + 2880); // 6/8 = 6 eighths = 2880 ticks
+    CHECK (map.barAt (0) == 0);
+    CHECK (map.barAt (7679) == 1);
+    CHECK (map.barAt (7680) == 2);
+    CHECK (map.barAt (10559) == 2);
+    CHECK (map.barAt (10560) == 3);
+    CHECK (map.barStartAt (12000) == 10560);
+    CHECK (map.sectionAt (14000).numerator == 6);
+    CHECK (map.sectionAt (14000).beatTicks() == 480);
+
+    // replacing, removing, the base signature, undo and file round trip
+    p->setTimeSigAt (2, 5, 4, &um);
+    CHECK (p->getTimeSigChanges().size() == 3);
+    CHECK (p->getTimeSigChanges().front().getNumerator() == 5);
+    p->setTimeSigAt (0, 7, 8, &um);
+    CHECK (p->getTimeSigNumerator() == 7);
+    juce::String error;
+    auto loaded = Project::fromXmlString (p->toXmlString(), error);
+    REQUIRE (loaded != nullptr);
+    CHECK (TimeSignatureMap (*loaded).tickOfBar (1) == 7 * 480);
+    p->removeTimeSigChange (4, &um);
+    CHECK (p->getTimeSigChanges().size() == 2);
+    um.undo();
+    CHECK (p->getTimeSigChanges().empty());
+    CHECK (p->getTimeSigNumerator() == 4);
+}

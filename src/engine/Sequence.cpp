@@ -79,6 +79,8 @@ namespace
         std::vector<PlacedNote> notes, slides;
         for (auto& note : list.getNotes())
         {
+            if (note.isMuted())
+                continue;
             const auto start = applySwing (note.getStart(), swing);
             if (start < from || start >= to)
                 continue;

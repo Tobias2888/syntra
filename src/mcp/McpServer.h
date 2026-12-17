@@ -9,6 +9,7 @@
 #include "mcp/ToolRegistry.h"
 
 #include <atomic>
+#include <map>
 #include <memory>
 #include <set>
 #include <thread>
@@ -41,7 +42,14 @@ class Dispatcher
 public:
     HttpResponse handle (const HttpRequest&);
     /** Legacy session termination (HTTP DELETE). */
-    bool endSession (const juce::String& sessionId) { return sessions.erase (sessionId) > 0; }
+    bool endSession (const juce::String& sessionId)
+    {
+        subscriptions.erase (sessionId);
+        return sessions.erase (sessionId) > 0;
+    }
+    bool hasSession (const juce::String& sessionId) const { return sessions.count (sessionId) > 0; }
+    /** Sessions that subscribed to a resource (resources/subscribe, legacy protocol). */
+    juce::StringArray sessionsSubscribedTo (const juce::String& uri) const;
 
     static juce::String decodeHeaderValue (const juce::String&); // "=?base64?...?=" -> text
 
@@ -53,6 +61,8 @@ private:
     juce::var readResource (const juce::var& params, juce::var& error);
 
     std::set<juce::String> sessions;
+    std::map<juce::String, std::set<juce::String>> subscriptions; // session -> resource URIs
+    juce::String currentSession;                                  // of the request being handled (legacy)
 };
 
 /** Local HTTP server on 127.0.0.1 (cpp-httplib on its own thread). Requests are handed to the
@@ -65,6 +75,8 @@ public:
 
     /** Starts listening. Returns an error message, or an empty string on success. */
     juce::String start (int port, const juce::String& bearerToken);
+    /** Sends a JSON-RPC notification to the event stream (GET /mcp) of a legacy session. Any thread. */
+    void notify (const juce::String& sessionId, const juce::var& notification);
     void stop();
     bool isRunning() const noexcept { return running.load(); }
     int getPort() const noexcept { return port; }

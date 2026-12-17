@@ -72,7 +72,7 @@
 
 ## M5 part 2 (PR a/m5-musicxml)
 - `src/io/MusicXml.*`: MusicXML 4.0 partwise export (one part per channel, chords, ties across barlines and chord
-  changes, rests, key/clef from the NOTELIST, tempo, time signature, quantized to 1/32, no tuplets yet) and import
+  changes, rests, key/clef from the NOTELIST, tempo, time signature, quantized to 1/32; triplets per beat: eighth/16th triplets with 3:2 and brackets, checked in MuseScore) and import
   (.musicxml/.xml/.mxl; divisions, backup/forward/voices, chords, ties, unpitched percussion, tempo, key/clef into the
   NOTELIST; grace notes skipped with a warning). CLI `export-musicxml`/`import-musicxml`, MCP `export_musicxml`/`import_musicxml`.
 
@@ -97,10 +97,41 @@
   fine pitch, slides; PPQ 96), pattern clips. Round-trips through our importer and is read completely by PyFLP 2.2.1
   (channels, notes, 500 tracks, playlist clips; PyFLP re-saves it byte for byte). Never opened in FL Studio (no licence).
 
+## Time signature changes (PR a/time-signatures)
+- `TimeSignatureMap` (contract #72): song-mode metronome accents and the plugin play head (signature, last bar start)
+  follow changes; MIDI export writes them and import reads later time signature events; MusicXML export writes
+  `<time>` in the bar where it changes (checked in MuseScore), import reads them; MCP `set_time_signature` has `bar`
+  (from 1) and `remove`. Pattern mode keeps using the project's own signature.
+
+## Collect & save (PR a/collect-samples)
+- `io::saveProject (..., SaveOptions{collectSamples = true}, &report)` copies every sample (AUDIO_FILE paths and file
+  paths in built-in processors' EXTRA state) into `samples/` inside the .snt; the open project keeps its paths.
+  `loadProject` unpacks them to `getCollectedSamplesFolder (file)` and looks for missing samples next to the project and
+  in its `samples` folder. MCP `save_project collectSamples`, CLI `collect`.
+
+## Surge XT tests (PR a/clap-state-flush)
+- `tests/hosting/SurgeTests.cpp`: Surge XT as VST3 and CLAP plays a note and keeps a changed parameter through save/load;
+  Linux CI downloads the Surge plugins (URL and checksum from the manifest, cached).
+- Fix found by it: CLAP parameter changes reached the plugin only with the next audio block, so a state saved while
+  nothing played missed them; `getStateInformation` now calls `params.flush()` when the plugin is idle.
+
+## Golden renders (PR a/golden-renders)
+- `demo/a-production.snt` (PLAN M3 check: sidechain-ducked bass, filter sweep automation, 124 -> 140 BPM) and
+  `demo/a-arrangement.snt` (patterns, swing, note expression, 3/4 section, mixer) use only Session A's processors.
+  `tests/engine/GoldenTests.cpp` renders them and compares with `demo/golden-a.json` (duration, peak, RMS, LUFS,
+  octave bands within tolerances); RTSan CI renders them too. Regenerate: `syntra-tests "[.generate-demos]"`,
+  update fingerprints: `SYNTRA_UPDATE_GOLDEN=1 syntra-tests "[golden]"`.
+
+## MCP notifications (PR #78)
+- Legacy sessions can `resources/subscribe` to `syntra://project`; `GET /mcp` with the session opens an SSE stream that
+  gets `notifications/resources/updated` when the project changes (at most twice a second, UI_STATE ignored, also on a
+  new/opened project). `syntra-mcp` follows the stream and writes notifications to stdout. GET needs the token now.
+
 ## Next
-- First release: tag `v0.1.0` once Session B's M5/M6 parts are in (a manual run of the release workflow built all three
-  packages successfully).
-- Later: automation in pattern mode, time-signature changes in the song, tuplets in MusicXML, bundling ffmpeg and content.
+- Everything PLAN §7 lists for Session A is implemented. Open: issue #3 (bundling third-party plugins and other content
+  into the installers, with licence files), FLP export never opened in FL Studio (no licence available; checked with
+  PyFLP), automation inside a single pattern (not in the plan).
+- First release: push a tag `v0.1.0` (manual release runs built all three packages with sounds and ffmpeg).
 
 ## Notes for Session B
 - `Project::getSelectedChannel/setSelectedChannel` (no undo): set it when the user selects a channel; MIDI keyboards play it.

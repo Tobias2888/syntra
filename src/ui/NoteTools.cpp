@@ -1,134 +1,191 @@
 #include "ui/NoteTools.h"
 
 #include <algorithm>
-#include <map>
+#include <cmath>
 
-namespace syntra
+namespace syntra::notetools
 {
 namespace
 {
-    constexpr int kHumanTicks = 12;
-    constexpr float kHumanVelocity = 0.08f;
+    juce::int64 roundToGrid (juce::int64 tick, juce::int64 grid) { return (tick + grid / 2) / grid * grid; }
 
-    juce::int64 getEnd (const Note& note) { return note.getStart() + note.getLength(); }
-
-    Note sliceNote (NoteList& list, Note note, juce::int64 tick, juce::UndoManager* undo)
+    juce::int64 blend (juce::int64 from, juce::int64 to, double amount)
     {
-        if (note.isSlide() || tick <= note.getStart() || tick >= getEnd (note))
-            return {};
-
-        Note second (note.getTree().createCopy());
-        second.setStart (tick, nullptr);
-        second.setLength (getEnd (note) - tick, nullptr);
-        list.getTree().appendChild (second.getTree(), undo);
-        note.setLength (tick - note.getStart(), undo);
-        return second;
+        return from + static_cast<juce::int64> (std::llround (static_cast<double> (to - from) * amount));
     }
 
-    std::vector<Note> getPlayedNotes (const std::vector<Note>& notes)
+    Note addCopy (NoteList& list, const Note& note, juce::int64 start, juce::int64 length, juce::UndoManager* undo)
     {
-        std::vector<Note> played;
-        std::copy_if (notes.begin(), notes.end(), std::back_inserter (played), [] (const Note& note) { return !note.isSlide(); });
-        std::stable_sort (played.begin(), played.end(), [] (const Note& a, const Note& b) { return a.getStart() < b.getStart(); });
-        return played;
+        Note piece (note.getTree().createCopy());
+        piece.setStart (start, nullptr);
+        piece.setLength (length, nullptr);
+        list.getTree().appendChild (piece.getTree(), undo);
+        return piece;
     }
 } // namespace
 
-std::vector<Note> sliceNotes (NoteList list, const std::vector<Note>& notes, juce::int64 tick, juce::UndoManager* undo)
+juce::int64 findEnd (const std::vector<Note>& notes)
 {
-    std::vector<Note> pieces;
+    juce::int64 end = 0;
     for (const Note& note : notes)
     {
-        const Note second = sliceNote (list, note, tick, undo);
-        if (second.isValid())
+        end = juce::jmax (end, note.getStart() + note.getLength());
+    }
+    return end;
+}
+
+void quantize (const std::vector<Note>& notes, const QuantizeOptions& options, juce::UndoManager* undo)
+{
+    const juce::int64 grid = juce::jmax (static_cast<juce::int64> (1), options.grid);
+    const double strength = juce::jlimit (0.0, 1.0, options.strength);
+    for (Note note : notes)
+    {
+        const juce::int64 start = note.getStart();
+        const juce::int64 end = start + note.getLength();
+        const juce::int64 newStart = options.starts ? blend (start, roundToGrid (start, grid), strength) : start;
+        juce::int64 newEnd = newStart + note.getLength();
+        if (options.ends)
         {
-            pieces.push_back (note);
-            pieces.push_back (second);
+            newEnd = blend (end, roundToGrid (end, grid), strength);
+            if (newEnd <= newStart)
+            {
+                newEnd = newStart + blend (end - start, grid, strength);
+            }
+        }
+
+        note.setStart (newStart, undo);
+        note.setLength (juce::jmax (static_cast<juce::int64> (1), newEnd - newStart), undo);
+    }
+}
+
+void legato (const std::vector<Note>& notes, juce::UndoManager* undo)
+{
+    std::vector<juce::int64> starts;
+    for (const Note& note : notes)
+    {
+        starts.push_back (note.getStart());
+    }
+    std::sort (starts.begin(), starts.end());
+
+    for (Note note : notes)
+    {
+        const auto next = std::upper_bound (starts.begin(), starts.end(), note.getStart());
+        if (next != starts.end())
+        {
+            note.setLength (*next - note.getStart(), undo);
         }
     }
+}
 
+std::vector<Note> chop (NoteList list, const std::vector<Note>& notes, juce::int64 step, juce::UndoManager* undo)
+{
+    step = juce::jmax (static_cast<juce::int64> (1), step);
+    std::vector<Note> pieces (notes.begin(), notes.end());
+    for (Note note : notes)
+    {
+        const juce::int64 start = note.getStart();
+        const juce::int64 end = start + note.getLength();
+        if (note.getLength() <= step)
+            continue;
+
+        note.setLength (step, undo);
+        for (juce::int64 tick = start + step; tick < end; tick += step)
+        {
+            pieces.push_back (addCopy (list, note, tick, juce::jmin (step, end - tick), undo));
+        }
+    }
     return pieces;
 }
 
-void chopNotes (NoteList list, const std::vector<Note>& notes, juce::int64 step, juce::UndoManager* undo)
+std::vector<Note> slice (NoteList list, const std::vector<Note>& notes, juce::int64 tick, juce::UndoManager* undo)
 {
+    std::vector<Note> pieces;
+    for (Note note : notes)
+    {
+        const juce::int64 start = note.getStart();
+        const juce::int64 end = start + note.getLength();
+        if (tick <= start || tick >= end)
+            continue;
+
+        note.setLength (tick - start, undo);
+        pieces.push_back (addCopy (list, note, tick, end - tick, undo));
+    }
+    return pieces;
+}
+
+void flipTime (const std::vector<Note>& notes, juce::UndoManager* undo)
+{
+    if (notes.empty())
+        return;
+
+    juce::int64 first = notes.front().getStart();
     for (const Note& note : notes)
     {
-        Note rest = note;
-        while (rest.isValid())
-        {
-            rest = sliceNote (list, rest, (rest.getStart() / step + 1) * step, undo);
-        }
+        first = juce::jmin (first, note.getStart());
     }
-}
-
-void glueNotes (NoteList list, const std::vector<Note>& notes, juce::UndoManager* undo)
-{
-    std::map<int, Note> lastOfKey;
-    for (const Note& note : getPlayedNotes (notes))
+    const juce::int64 last = findEnd (notes);
+    for (Note note : notes)
     {
-        const std::map<int, Note>::iterator last = lastOfKey.find (note.getKey());
-        if (last == lastOfKey.end() || note.getStart() > getEnd (last->second))
-        {
-            lastOfKey[note.getKey()] = note;
-            continue;
-        }
-
-        last->second.setLength (juce::jmax (getEnd (last->second), getEnd (note)) - last->second.getStart(), undo);
-        list.removeNote (note, undo);
+        note.setStart (first + last - note.getStart() - note.getLength(), undo);
     }
 }
 
-void quantiseNotes (const std::vector<Note>& notes, juce::int64 step, juce::UndoManager* undo)
+void flipPitch (const std::vector<Note>& notes, juce::UndoManager* undo)
+{
+    if (notes.empty())
+        return;
+
+    int lowest = 127;
+    int highest = 0;
+    for (const Note& note : notes)
+    {
+        lowest = juce::jmin (lowest, note.getKey());
+        highest = juce::jmax (highest, note.getKey());
+    }
+    for (Note note : notes)
+    {
+        note.setKey (lowest + highest - note.getKey(), undo);
+    }
+}
+
+void randomize (const std::vector<Note>& notes, const RandomOptions& options, juce::UndoManager* undo)
+{
+    juce::Random random (options.seed);
+    const auto spread = [&random] (double amount) { return (random.nextDouble() * 2.0 - 1.0) * amount; };
+    for (Note note : notes)
+    {
+        const double timing = spread (static_cast<double> (options.timing));
+        const double velocity = spread (options.velocity);
+        const double length = spread (options.length);
+        note.setStart (note.getStart() + static_cast<juce::int64> (std::llround (timing)), undo);
+        note.setVelocity (juce::jlimit (0.01f, 1.0f, note.getVelocity() + static_cast<float> (velocity)), undo);
+        const double newLength = static_cast<double> (note.getLength()) * (1.0 + length);
+        note.setLength (juce::jmax (static_cast<juce::int64> (1), static_cast<juce::int64> (std::llround (newLength))), undo);
+    }
+}
+
+int findNearestKeyInScale (int key, const Scale& scale)
+{
+    for (int distance = 0; distance < 12; ++distance)
+    {
+        for (const int candidate : {key - distance, key + distance})
+        {
+            if (juce::isPositiveAndBelow (candidate, 128) && scale.contains (candidate))
+                return candidate;
+        }
+    }
+    return key;
+}
+
+void limitToScale (const std::vector<Note>& notes, const Scale& scale, juce::UndoManager* undo)
 {
     for (Note note : notes)
     {
-        note.setStart ((note.getStart() + step / 2) / step * step, undo);
-    }
-}
-
-void joinNotesToNext (const std::vector<Note>& notes, juce::UndoManager* undo)
-{
-    const std::vector<Note> played = getPlayedNotes (notes);
-    for (Note note : played)
-    {
-        const std::vector<Note>::const_iterator next = std::find_if (played.begin(), played.end(), [&note] (const Note& other)
-                                                                     { return other.getStart() > note.getStart(); });
-        if (next != played.end())
+        const int key = findNearestKeyInScale (note.getKey(), scale);
+        if (key != note.getKey())
         {
-            note.setLength (next->getStart() - note.getStart(), undo);
+            note.setKey (key, undo);
         }
     }
 }
-
-void strumNotes (const std::vector<Note>& notes, juce::int64 spacing, juce::UndoManager* undo)
-{
-    std::map<juce::int64, std::vector<Note>> chords;
-    for (const Note& note : getPlayedNotes (notes))
-    {
-        chords[note.getStart()].push_back (note);
-    }
-    for (std::pair<const juce::int64, std::vector<Note>>& chord : chords)
-    {
-        std::stable_sort (chord.second.begin(), chord.second.end(), [] (const Note& a, const Note& b) { return a.getKey() < b.getKey(); });
-        juce::int64 delay = 0;
-        for (Note& note : chord.second)
-        {
-            const juce::int64 shift = juce::jmin (delay, note.getLength() - 1);
-            note.setStart (note.getStart() + shift, undo);
-            note.setLength (note.getLength() - shift, undo);
-            delay += spacing;
-        }
-    }
-}
-
-void humaniseNotes (const std::vector<Note>& notes, juce::Random& random, juce::UndoManager* undo)
-{
-    for (Note note : notes)
-    {
-        const float change = (random.nextFloat() * 2.0f - 1.0f) * kHumanVelocity;
-        note.setVelocity (juce::jlimit (0.05f, 1.0f, note.getVelocity() + change), undo);
-        note.setStart (note.getStart() + random.nextInt (kHumanTicks * 2 + 1) - kHumanTicks, undo);
-    }
-}
-} // namespace syntra
+} // namespace syntra::notetools

@@ -6,6 +6,7 @@ add_executable(syntra-tests
     engine/EngineTests.cpp
     engine/PdcTests.cpp
     engine/RecordingTests.cpp
+    engine/GoldenTests.cpp
     engine/StressTests.cpp
     engine/AudioClipTests.cpp
     engine/SequenceTests.cpp
@@ -15,7 +16,9 @@ add_executable(syntra-tests
     io/SongSoundsTests.cpp
     io/ExportTests.cpp
     io/MusicXmlTests.cpp
+    io/TupletTests.cpp
     io/FlpTests.cpp
+    io/CollectTests.cpp
     content/InstrumentDownloadTests.cpp
     content/WindowsRuntimeTests.cpp
     instruments/SampledInstrumentTests.cpp
@@ -33,6 +36,7 @@ add_executable(syntra-tests
     ui/LookAndFeelTests.cpp
     ui/MetronomeTests.cpp
     ui/FolderMergeTests.cpp
+    ui/NoteToolsTests.cpp
     ui/PanelTests.cpp
     ui/PluginTests.cpp
     ui/RoutingTests.cpp
@@ -43,6 +47,7 @@ add_executable(syntra-tests
     fx/EffectsTests.cpp
     hosting/HostingTests.cpp
     hosting/PluginDocumentsTests.cpp
+    hosting/SurgeTests.cpp
     hosting/WindowsPluginTests.cpp)
 target_link_libraries(syntra-tests PRIVATE syntra-ui syntra-core Catch2::Catch2 syntra-warnings)
 target_compile_definitions(syntra-tests PRIVATE SYNTRA_SOURCE_DIR="${PROJECT_SOURCE_DIR}" SYNTRA_SCANNER_PATH="$<TARGET_FILE:syntra-scanner>")

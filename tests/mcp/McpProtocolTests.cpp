@@ -371,3 +371,20 @@ TEST_CASE ("syntra://project leaves UI-only data out (issue #21)", "[mcp]")
     CHECK_FALSE (text.contains ("COVER"));
     CHECK (host.project->toXmlString().contains ("COVER")); // the project itself still has it
 }
+
+TEST_CASE ("Notes can be added muted and are listed as muted", "[mcp]")
+{
+    TestHost host;
+    Dispatcher d;
+    callTool (d, "add_channel", R"({"name":"P","processorType":"builtin:testtone"})");
+    callTool (d, "add_notes", R"({"channel":"P","notes":[{"start":0,"key":60,"muted":true},{"start":1,"key":62}]})");
+    auto notes = host.project->getCurrentPattern().getNoteList (host.project->getChannels()[0].getId(), false, nullptr).getNotes();
+    REQUIRE (notes.size() == 2);
+    CHECK (notes[0].isMuted());
+    CHECK_FALSE (notes[1].isMuted());
+
+    auto pattern = callTool (d, "get_pattern", "{}")["structuredContent"];
+    auto listed = pattern["channels"][0]["notes"];
+    CHECK ((bool) listed[0]["muted"]);
+    CHECK_FALSE (listed[1].hasProperty ("muted"));
+}

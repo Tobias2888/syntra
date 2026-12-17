@@ -9,6 +9,7 @@
 namespace syntra
 {
 class PianoRollCanvas;
+class NoteToolWindow;
 
 class PianoRoll final : public ModelView
 {
@@ -21,6 +22,10 @@ public:
     bool enterPressed() override;
     bool escapePressed() override;
     void hideKeyCursor() override;
+    bool shortcutPressed (const juce::KeyPress& key) override;
+    /** Runs an entry of the Tools menu (1 = quick quantize ... 8 = move into the scale). */
+    bool runTool (int tool);
+    NoteToolWindow* getToolWindow() const;
     void toggleSlideMode();
     void toggleMeetingPiano();
     void followPlayback();

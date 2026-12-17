@@ -37,6 +37,12 @@ juce::Result exportMidiFile (const Project& project, const MidiExportOptions& op
     conductor.addEvent (name, 0);
     conductor.addEvent (juce::MidiMessage::tempoMetaEvent (juce::roundToInt (60000000.0 / project.getBpm())), 0);
     conductor.addEvent (juce::MidiMessage::timeSignatureMetaEvent (project.getTimeSigNumerator(), project.getTimeSigDenominator()), 0);
+    const TimeSignatureMap meter (project);
+    if (options.song)
+        for (auto& section : meter.getSections())
+            if (section.startTick > 0)
+                conductor.addEvent (juce::MidiMessage::timeSignatureMetaEvent (section.numerator, section.denominator),
+                                    (double) section.startTick);
     conductor.addEvent (juce::MidiMessage::endOfTrack(), (double) seq.length);
     midi.addTrack (conductor);
 
@@ -100,15 +106,23 @@ juce::Result importMidiFile (Project& project, const juce::File& file, const Mid
     // Tempo and time signature: the first ones in the file
     double bpm = 0.0;
     int num = 0, den = 0;
+    std::map<juce::int64, std::pair<int, int>> signatures; // tick -> (num, den); later ones become time signature changes
     for (int t = 0; t < midi.getNumTracks(); ++t)
         for (auto* ev : *midi.getTrack (t))
         {
             const auto& m = ev->message;
             if (bpm == 0.0 && m.isTempoMetaEvent() && m.getTempoSecondsPerQuarterNote() > 0.0)
                 bpm = std::round (60000.0 / m.getTempoSecondsPerQuarterNote()) / 1000.0;
-            if (num == 0 && m.isTimeSignatureMetaEvent())
-                m.getTimeSignatureInfo (num, den);
+            if (m.isTimeSignatureMetaEvent())
+            {
+                int n = 0, d = 0;
+                m.getTimeSignatureInfo (n, d);
+                if (n > 0 && d > 0)
+                    signatures[toTicks (m.getTimeStamp())] = {n, d};
+            }
         }
+    if (!signatures.empty() && signatures.begin()->first == 0)
+        std::tie (num, den) = signatures.begin()->second;
 
     // Group notes: per track, and per MIDI channel when everything is in one track (type 0)
     struct Group
@@ -170,6 +184,16 @@ juce::Result importMidiFile (Project& project, const juce::File& file, const Mid
             project.setBpm (bpm, um);
         if (num > 0 && den > 0)
             project.setTimeSig (num, den, um);
+        // changes later in the file, at the bar they fall on (bars counted with the signatures before them)
+        for (auto& [tick, sig] : signatures)
+        {
+            if (tick <= 0)
+                continue;
+            const TimeSignatureMap map (project);
+            const int bar = map.barAt (tick);
+            if (map.tickOfBar (bar) == tick)
+                project.setTimeSigAt (bar, sig.first, sig.second, um);
+        }
     }
 
     auto pattern = project.addPattern (file.getFileNameWithoutExtension(), um);

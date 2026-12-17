@@ -6,7 +6,7 @@
 #include "ui/DemoProject.h"
 #include "ui/MainComponent.h"
 #include "ui/NameText.h"
-#include "ui/NoteTools.h"
+#include "ui/NoteEdits.h"
 #include "ui/PianoRoll.h"
 #include "ui/PlaylistView.h"
 #include "ui/SongNotes.h"

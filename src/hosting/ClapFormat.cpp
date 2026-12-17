@@ -423,6 +423,7 @@ public:
             return;
         }
         const juce::ScopedValueSetter<bool> audioThread (inAudioThread, true);
+        lastProcessMs = juce::Time::getMillisecondCounter();
         if (!processing)
             processing = plugin->start_processing (plugin);
 
@@ -435,6 +436,7 @@ public:
     {
         if (stateExt == nullptr)
             return;
+        flushParametersIfIdle(); // the state must include parameter changes the plugin has not received yet
         juce::MemoryOutputStream out (dest, false);
         clap_ostream_t stream{&out, [] (const clap_ostream_t* s, const void* data, uint64_t size) -> int64_t
                               {
@@ -754,6 +756,44 @@ private:
         }
     }
 
+    /** Pending parameter changes (automation, UI, MIDI learn) as events at time 0, into paramEvents/eventList. */
+    void collectParameterEvents() noexcept
+    {
+        if (anyDirty.exchange (false))
+            for (auto* p : params)
+                if (dirty[(size_t) p->index].exchange (false) && paramEvents.size() < paramEvents.capacity())
+                {
+                    clap_event_param_value_t e{};
+                    e.header = {sizeof (e), 0, CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_PARAM_VALUE, 0};
+                    e.param_id = p->clapId;
+                    e.note_id = -1, e.port_index = -1, e.channel = -1, e.key = -1;
+                    e.value = p->toPlain (p->getValue());
+                    paramEvents.push_back (e);
+                }
+        for (auto& e : paramEvents)
+            eventList.push_back (&e.header);
+    }
+
+    /** Delivers pending parameter changes without audio processing (CLAP params.flush), e.g. before saving the state
+        when nothing is playing (offline renders, the CLI, a save right after a change). Message thread. */
+    void flushParametersIfIdle()
+    {
+        if (!anyDirty.load() || paramsExt == nullptr || paramsExt->flush == nullptr || inputEvents.ctx == nullptr ||
+            paramEvents.capacity() == 0) // not prepared yet: prepareToPlay sets up the event lists
+            return;
+        const bool idle = !active || juce::Time::getMillisecondCounter() - lastProcessMs.load() > 200;
+        if (!idle)
+            return; // the audio thread delivers them with the next block
+        paramEvents.clear();
+        eventList.clear();
+        collectParameterEvents();
+        // an active plugin expects flush on the audio thread; nothing processes now, so this thread stands in for it
+        const juce::ScopedValueSetter<bool> audioThread (inAudioThread, active);
+        paramsExt->flush (plugin, &inputEvents, &outputEvents);
+        paramEvents.clear();
+        eventList.clear();
+    }
+
     void processChunk (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi, int pos, int n) noexcept
     {
         noteEvents.clear();
@@ -790,19 +830,7 @@ private:
             }
 
         // parameter changes from automation / UI (time 0)
-        if (anyDirty.exchange (false))
-            for (auto* p : params)
-                if (dirty[(size_t) p->index].exchange (false) && paramEvents.size() < paramEvents.capacity())
-                {
-                    clap_event_param_value_t e{};
-                    e.header = {sizeof (e), 0, CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_PARAM_VALUE, 0};
-                    e.param_id = p->clapId;
-                    e.note_id = -1, e.port_index = -1, e.channel = -1, e.key = -1;
-                    e.value = p->toPlain (p->getValue());
-                    paramEvents.push_back (e);
-                }
-        for (auto& e : paramEvents)
-            eventList.push_back (&e.header);
+        collectParameterEvents();
 
         // notes and MIDI inside this chunk
         if (hasNoteInput)
@@ -890,6 +918,7 @@ private:
     std::vector<ClapParameter*> params;
     std::vector<std::atomic<bool>> dirty;
     std::atomic<bool> anyDirty{false};
+    std::atomic<juce::uint32> lastProcessMs{0};
 
     bool active = false, processing = false;
     double activeRate = 0.0;

@@ -1,0 +1,124 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<PROJECT schemaVersion="1" ppq="960" name="Demo A: arrangement" bpm="96.0"
+         timeSigNum="4" timeSigDen="4" swing="0.300000011920929" masterVolume="0.800000011920929">
+  <CHANNELS>
+    <CHANNEL id="d562a963-b3f6-4e5d-84d2-28ff3c0297a5" name="Keys" colour="ff5fa8d3"
+             processorType="builtin:testtone" mixerInsert="1" volume="0.800000011920929"
+             pan="0.0"/>
+    <CHANNEL id="14822898-dcf0-434b-b9a4-3d4b0c9b8f3a" name="Hat" colour="ffe07a5f"
+             processorType="builtin:testtone" mixerInsert="2" volume="0.5"
+             pan="0.0"/>
+  </CHANNELS>
+  <PATTERNS>
+    <PATTERN id="5ff13bd4-f86e-4d14-8a0b-a27f88037124" name="Verse" lengthTicks="3840">
+      <NOTELIST channelId="d562a963-b3f6-4e5d-84d2-28ff3c0297a5">
+        <NOTE start="0" length="1900" key="60" velocity="0.800000011920929"/>
+        <NOTE start="0" length="1900" key="64" velocity="0.699999988079071"/>
+        <NOTE start="0" length="1900" key="67" velocity="0.699999988079071"/>
+        <NOTE start="1920" length="1900" key="62" velocity="0.800000011920929"/>
+        <NOTE start="1920" length="1900" key="65" velocity="0.699999988079071"/>
+        <NOTE start="2880" length="960" key="69" velocity="0.8999999761581421"
+              pan="-0.699999988079071" finePitch="30.0" slide="1"/>
+      </NOTELIST>
+      <NOTELIST channelId="14822898-dcf0-434b-b9a4-3d4b0c9b8f3a">
+        <NOTE start="0" length="120" key="96" velocity="0.6000000238418579"/>
+        <NOTE start="480" length="120" key="96" velocity="0.6000000238418579"/>
+        <NOTE start="960" length="120" key="96" velocity="0.6000000238418579"/>
+        <NOTE start="1440" length="120" key="96" velocity="0.6000000238418579"/>
+        <NOTE start="1920" length="120" key="96" velocity="0.6000000238418579"/>
+        <NOTE start="2400" length="120" key="96" velocity="0.6000000238418579"/>
+        <NOTE start="2880" length="120" key="96" velocity="0.6000000238418579"/>
+        <NOTE start="3360" length="120" key="96" velocity="0.6000000238418579"/>
+      </NOTELIST>
+    </PATTERN>
+    <PATTERN id="14d8146f-2411-4c61-8ea4-812e80b8ea5d" name="Waltz" lengthTicks="2880">
+      <NOTELIST channelId="d562a963-b3f6-4e5d-84d2-28ff3c0297a5">
+        <NOTE start="0" length="900" key="57" velocity="0.8999999761581421"/>
+        <NOTE start="960" length="900" key="64" velocity="0.6000000238418579"/>
+        <NOTE start="1920" length="900" key="64" velocity="0.6000000238418579"/>
+      </NOTELIST>
+    </PATTERN>
+  </PATTERNS>
+  <PLAYLIST numTracks="16">
+    <TRACK index="0" name="Track 1"/>
+    <TRACK index="1" name="Track 2"/>
+    <TRACK index="2" name="Track 3"/>
+    <TRACK index="3" name="Track 4"/>
+    <TRACK index="4" name="Track 5"/>
+    <TRACK index="5" name="Track 6"/>
+    <TRACK index="6" name="Track 7"/>
+    <TRACK index="7" name="Track 8"/>
+    <TRACK index="8" name="Track 9"/>
+    <TRACK index="9" name="Track 10"/>
+    <TRACK index="10" name="Track 11"/>
+    <TRACK index="11" name="Track 12"/>
+    <TRACK index="12" name="Track 13"/>
+    <TRACK index="13" name="Track 14"/>
+    <TRACK index="14" name="Track 15"/>
+    <TRACK index="15" name="Track 16"/>
+    <CLIP id="63374603-0f06-401d-8044-0f96100cd14d" kind="pattern" refId="5ff13bd4-f86e-4d14-8a0b-a27f88037124"
+          track="0" start="0" length="3840"/>
+    <CLIP id="50a65095-8c9a-4e10-b800-ae979169dfa8" kind="pattern" refId="5ff13bd4-f86e-4d14-8a0b-a27f88037124"
+          track="0" start="3840" length="3840"/>
+    <CLIP id="12253fdb-01d8-420d-a7e6-928d2b8ae014" kind="pattern" refId="5ff13bd4-f86e-4d14-8a0b-a27f88037124"
+          track="0" start="7680" length="3840"/>
+    <CLIP id="8d3d00d0-a2b7-44bd-b32c-8eb3ee315156" kind="pattern" refId="5ff13bd4-f86e-4d14-8a0b-a27f88037124"
+          track="0" start="11520" length="3840"/>
+    <CLIP id="f0e5be88-9386-4563-ab85-1b5776702038" kind="pattern" refId="14d8146f-2411-4c61-8ea4-812e80b8ea5d"
+          track="0" start="15360" length="2880"/>
+    <CLIP id="0de75bad-f8fe-42cb-8539-139d6fb4c834" kind="pattern" refId="14d8146f-2411-4c61-8ea4-812e80b8ea5d"
+          track="0" start="18240" length="2880"/>
+    <CLIP id="a4bec1b8-18e8-494c-8144-889c2b208319" kind="pattern" refId="14d8146f-2411-4c61-8ea4-812e80b8ea5d"
+          track="0" start="21120" length="2880"/>
+    <CLIP id="0a2d1f28-8983-4afe-becb-d06d3e37e8d5" kind="pattern" refId="14d8146f-2411-4c61-8ea4-812e80b8ea5d"
+          track="0" start="24000" length="2880"/>
+  </PLAYLIST>
+  <AUDIO_FILES/>
+  <AUTOMATIONS/>
+  <TEMPO_MAP/>
+  <TIME_SIGS>
+    <TIME_SIG bar="4" num="3" den="4"/>
+  </TIME_SIGS>
+  <MIXER>
+    <INSERT index="0" name="Master" volume="0.800000011920929" pan="0.0"/>
+    <INSERT index="1" name="Insert 1" volume="0.800000011920929" pan="0.0">
+      <SLOT index="0" processorType="builtin:eq" mix="1.0" processorState="1406.VMjLgTWA...O+fWarAhckI2bo8la8HRLt.iHfTlai8FYo41Y8HRUTYTK3HxO9.BOSkkSTIUPeAkTOMTQSM0SRABc4AWYIQVOhTVbh.hckI2bo8la8HRLh3COPEjTA0zT9vCTAIUPMARZj0iHhEyWlIWYwIBH1EFa0UVOhLSNtjSN4jSNxLyMvXCL0PyMh7hO7.UPRETSfjFY8HhXw70Ygklah.hcgwVck0iHv3BLh7hO7.UPRETSfjFY8HhXw7Ubh.hcgwVck0iHv3xMw.CLv.CLyfSLzXSN2HyMh7hO7.UPRETSfjFY8HhXw7Ec4AWYh.hcgwVck0iHv3BLh7hO7.UPRETSfjFY8HhXx7kYxUVbh.hcgwVck0iHwHCLt.CLv.yLvTSL2TyM3DiHu3COPEjTA0DHoQVOhHlLecVXo4lHfXWXrUWY8HBLt.iHu3COPEjTA0DHoQVOhHlLeEmHfXWXrUWY8HBLtbSLv.CLv.yL3DCM1jyMxbiHu3COPEjTA0DHoQVOhHlLeQWdvUlHfXWXrUWY8HBLt.iHu3COPEjTA0DHoQVOhH1LeYlbkEmHfXWXrUWY8HxLzjiK4jSN4LCN4XCM3PyL3HxK9vCTAIUPMARZj0iHhMyWmEVZtIBH1EFa0UVOh.iKvHxK9vCTAIUPMARZj0iHhMyWwIBH1EFa0UVOh.iK2DCLv.CLvLCNwPiM4biL2HxK9vCTAIUPMARZj0iHhMyWzkGbkIBH1EFa0UVOh.iKvHxK9vCTAIUPMARZj0iHhQyWlIWYwIBH1EFa0UVOhfSN43RN4jSNyfSN1PCNzLCNh7hO7.UPRETSfjFY8HhXz70Ygklah.hcgwVck0iHv3BLh7hO7.UPRETSfjFY8HhXz7Ubh.hcgwVck0iHv3xMw.CLv.CLyfSLzXSN2HyMh7hO7.UPRETSfjFY8HhXz7Ec4AWYh.hcgwVck0iHv3BLh7hO7.UPRETSfjFY8HhX07kYxUVbh.hcgwVck0iHxHCLv3BLh7hO7.UPRETSfjFY8HhX070Ygklah.hcgwVck0iHv3BLh7hO7.UPRETSfjFY8HhX07Ubh.hcgwVck0iHv3xMw.CLv.CLyfSLzXSN2HyMh7hO7.UPRETSfjFY8HhX07Ec4AWYh.hcgwVck0iHv3BLh7hO7.UPRETSfjFY8HhX17kYxUVbh.hcgwVck0iH0.CLv3BLv.CM3fiL3DiL0HxK9vCTAIUPMARZj0iHhYyWmEVZtIBH1EFa0UVOh.iKvHxK9vCTAIUPMARZj0iHhYyWwIBH1EFa0UVOh.iK2DCLv.CLvLCNwPiM4biL2HxK9vCTAIUPMARZj0iHhYyWzkGbkIBH1EFa0UVOh.iKvHxK9vCTAIUPMARZj0iHhcyWlIWYwIBH1EFa0UVOhjCLv.iKvHxK9vCTAIUPMARZj0iHhcyWmEVZtIBH1EFa0UVOh.iKvHxK9vCTAIUPMARZj0iHhcyWwIBH1EFa0UVOh.iK2DCLv.CLvLCNwPiM4biL2HxK9vCTAIUPMARZj0iHhcyWzkGbkIBH1EFa0UVOh.iKvHxK9vCTAIUPMARZj0iHhgyWlIWYwIBH1EFa0UVOhDCM4jSNtjSN3.CM1fyM0HxK9vCTAIUPMARZj0iHhgyWmEVZtIBH1EFa0UVOh.iKvHxK9vCTAIUPMARZj0iHhgyWwIBH1EFa0UVOh.iK2DCLv.CLvLCNwPiM4biL2HxK9vCTAIUPMARZj0iHhgyWzkGbkIBH1EFa0UVOh.iKvHxK9vCTAIUPMARZj0iHuUGcvUGch.hcgwVck0iHsLiKvHxK9vyKPEjTA0zT9vSQXQkTA8hO77xTY4DUREzWPI0SCUzTS8jT9.."/>
+    </INSERT>
+    <INSERT index="2" name="Insert 2" volume="0.800000011920929" pan="0.6000000238418579">
+      <SLOT index="0" processorType="builtin:bitcrusher" mix="1.0" processorState="251.VMjLgHO....O+fWarAhckI2bo8la8HRLt.iHfTlai8FYo41Y8HRUTYTK3HxO9.BOSkkSTIUPeAkTOMTQSM0SRABc4AWYIQVOhHVZzMlb0MGZkImHfXWYxMWZu4VOhDiH9vCTAIUPMMkO7.UPRETSfjFY8HhXoQ2bh.hcgwVck0iH33BLh7hO7.UPRETSfjFY8HBYucmayEVavwVYh.hcgwVck0iHy3RN4jSN4jyM1DSM3DCMxDiHu3COPEjTA0DHoQVOhzVZ3IBH1EFa0UVOhDiKvHxK9vyKPEjTA0zT9vSQXQkTA8hO77xTY4DUREzWPI0SCUzTS8jT9.."/>
+    </INSERT>
+    <INSERT index="3" name="Insert 3" volume="0.800000011920929" pan="0.0"/>
+    <INSERT index="4" name="Insert 4" volume="0.800000011920929" pan="0.0"/>
+    <INSERT index="5" name="Insert 5" volume="0.800000011920929" pan="0.0"/>
+    <INSERT index="6" name="Insert 6" volume="0.800000011920929" pan="0.0"/>
+    <INSERT index="7" name="Insert 7" volume="0.800000011920929" pan="0.0"/>
+    <INSERT index="8" name="Insert 8" volume="0.800000011920929" pan="0.0"/>
+    <INSERT index="9" name="Insert 9" volume="0.800000011920929" pan="0.0"/>
+    <INSERT index="10" name="Insert 10" volume="0.800000011920929" pan="0.0"/>
+    <INSERT index="11" name="Insert 11" volume="0.800000011920929" pan="0.0"/>
+    <INSERT index="12" name="Insert 12" volume="0.800000011920929" pan="0.0"/>
+    <INSERT index="13" name="Insert 13" volume="0.800000011920929" pan="0.0"/>
+    <INSERT index="14" name="Insert 14" volume="0.800000011920929" pan="0.0"/>
+    <INSERT index="15" name="Insert 15" volume="0.800000011920929" pan="0.0"/>
+    <INSERT index="16" name="Insert 16" volume="0.800000011920929" pan="0.0"/>
+    <INSERT index="17" name="Insert 17" volume="0.800000011920929" pan="0.0"/>
+    <INSERT index="18" name="Insert 18" volume="0.800000011920929" pan="0.0"/>
+    <INSERT index="19" name="Insert 19" volume="0.800000011920929" pan="0.0"/>
+    <INSERT index="20" name="Insert 20" volume="0.800000011920929" pan="0.0"/>
+    <INSERT index="21" name="Insert 21" volume="0.800000011920929" pan="0.0"/>
+    <INSERT index="22" name="Insert 22" volume="0.800000011920929" pan="0.0"/>
+    <INSERT index="23" name="Insert 23" volume="0.800000011920929" pan="0.0"/>
+    <INSERT index="24" name="Insert 24" volume="0.800000011920929" pan="0.0"/>
+    <INSERT index="25" name="Insert 25" volume="0.800000011920929" pan="0.0"/>
+    <INSERT index="26" name="Insert 26" volume="0.800000011920929" pan="0.0"/>
+    <INSERT index="27" name="Insert 27" volume="0.800000011920929" pan="0.0"/>
+    <INSERT index="28" name="Insert 28" volume="0.800000011920929" pan="0.0"/>
+    <INSERT index="29" name="Insert 29" volume="0.800000011920929" pan="0.0"/>
+    <INSERT index="30" name="Insert 30" volume="0.800000011920929" pan="0.0"/>
+    <INSERT index="31" name="Insert 31" volume="0.800000011920929" pan="0.0"/>
+    <INSERT index="32" name="Insert 32" volume="0.800000011920929" pan="0.0"/>
+  </MIXER>
+  <CONTROLLER_MAPPINGS/>
+  <UI_STATE/>
+</PROJECT>

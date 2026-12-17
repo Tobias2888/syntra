@@ -189,3 +189,25 @@ TEST_CASE ("Member channels are reused only after their note ends", "[sequence][
     for (auto& e : ons)
         CHECK (e.midiChannel() >= 2);
 }
+
+TEST_CASE ("Muted notes are not played and do not slide", "[sequence][expression]")
+{
+    auto p = Project::createDefault();
+    auto ch = p->addChannel ("Lead", "builtin:testtone", nullptr);
+    auto list = p->getCurrentPattern().getNoteList (ch.getId(), true, nullptr);
+    list.addNote (0, 480, 60, 1.0f, nullptr);
+    auto muted = list.addNote (480, 480, 62, 1.0f, nullptr);
+    muted.setMuted (true, nullptr);
+    CHECK (muted.isMuted());
+    auto slide = list.addNote (120, 240, 64, 1.0f, nullptr);
+    slide.setSlide (true, nullptr);
+    slide.setMuted (true, nullptr);
+
+    auto seq = compilePattern (p->getCurrentPattern(), {{ch.getId(), {0, 0}}}, 0.0f);
+    REQUIRE (seq.events.size() == 2);
+    CHECK (seq.events[0].key == 60);
+    CHECK (seq.events[0].status == 0x90); // no member channel: the muted slide does not touch it
+
+    muted.setMuted (false, nullptr);
+    CHECK (compilePattern (p->getCurrentPattern(), {{ch.getId(), {0, 0}}}, 0.0f).events.size() == 4);
+}

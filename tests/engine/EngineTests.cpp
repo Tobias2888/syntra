@@ -951,3 +951,175 @@ TEST_CASE ("Clip edges inside a bent automation curve play the drawn curve (issu
         CHECK (std::abs (after - end) < 1.0e-5f);
     }
 }
+
+TEST_CASE ("Level changes rebuild once and do not recompile the song (issue #65)", "[engine]")
+{
+    registerCoreBuiltins();
+    auto project = Project::createDefault();
+    auto ch = project->addChannel ("Tone", "builtin:testtone", nullptr);
+    auto pattern = project->getCurrentPattern();
+    pattern.getNoteList (ch.getId(), true, nullptr).addNote (0, 480, 69, 1.0f, nullptr);
+    project->addClip ("pattern", pattern.getId(), 0, 0, 3840, nullptr);
+    Engine engine (project->getState(), project->getUndoManager(), offline());
+    const int start = engine.getSequenceCompileCount();
+    CHECK (start == 1); // the first snapshot, built once
+
+    for (float v : {0.1f, 0.5f, 0.7f})
+    {
+        ch.setVolume (v, nullptr);
+        project->getInsert (0).setPan (v - 0.5f, nullptr);
+        project->setMasterVolume (v, nullptr);
+        engine.rebuildNow();
+    }
+    CHECK (engine.getSequenceCompileCount() == start);
+
+    // a note edit compiles again, and the song plays the new note
+    pattern.getNoteList (ch.getId(), true, nullptr).addNote (960, 480, 72, 1.0f, nullptr);
+    engine.rebuildNow();
+    CHECK (engine.getSequenceCompileCount() == start + 1);
+    ch.setVolume (0.8f, nullptr);
+    project->setMasterVolume (0.8f, nullptr);
+    engine.rebuildNow();
+    engine.setPlayMode (PlayMode::Song);
+    engine.play();
+    juce::AudioBuffer<float> out (2, 48000);
+    out.clear();
+    engine.renderOffline (out);
+    CHECK (out.getMagnitude (0, 24000, 4000) > 0.05f); // the second note (beat 2 at 130 BPM ~ 0.46 s) sounds
+}
+
+TEST_CASE ("Solo follows the routing (issue #56)", "[engine][mixer]")
+{
+    // positions: 0 master, 1 drums -> 2 bus and -> master, 2 bus -> master, 3 keys -> master, 4 sidechain source of 1
+    RenderSnapshot snap;
+    snap.inserts.resize (5);
+    snap.inserts[1].sends = {{2, 1.0f}, {0, 0.5f}};
+    snap.inserts[2].sends = {{0, 1.0f}};
+    snap.inserts[3].sends = {{0, 1.0f}};
+    snap.inserts[4].sends = {{0, 1.0f}};
+    snap.inserts[1].sidechainSources = {{4, 1.0f}};
+
+    SECTION ("soloing an insert keeps the bus it plays through")
+    {
+        applySolo (snap, {1});
+        CHECK_FALSE (snap.inserts[1].muted);
+        CHECK_FALSE (snap.inserts[2].muted);
+        CHECK (snap.inserts[1].sends.size() == 2);
+        CHECK (snap.inserts[3].muted);
+        CHECK_FALSE (snap.inserts[4].muted);   // still feeds the sidechain ...
+        CHECK (snap.inserts[4].sends.empty()); // ... but is not heard
+    }
+    SECTION ("soloing a bus keeps its sources, only through the bus")
+    {
+        applySolo (snap, {2});
+        CHECK_FALSE (snap.inserts[2].muted);
+        CHECK_FALSE (snap.inserts[1].muted);
+        REQUIRE (snap.inserts[1].sends.size() == 1);
+        CHECK (snap.inserts[1].sends[0].first == 2); // the direct route to the master is dropped
+        CHECK (snap.inserts[3].muted);
+        CHECK (snap.inserts[4].muted); // insert 1 is not audible on its own, so its sidechain source is not needed
+    }
+}
+
+TEST_CASE ("Soloed inserts are heard through their bus, send levels glide, monitoring can be switched off", "[engine][mixer]")
+{
+    registerCoreBuiltins();
+    auto project = Project::createDefault();
+    auto ch = project->addChannel ("Tone", "builtin:testtone", nullptr);
+    ch.setMixerInsert (1, nullptr);
+    project->getInsert (1).addRoute (2, 0.8f, false, nullptr); // insert 1 -> bus 2 -> master
+    Engine engine (project->getState(), project->getUndoManager(), offline());
+
+    auto masterPeak = [&]
+    {
+        engine.rebuildNow();
+        renderPeak (engine, 64); // gain changes ramp within the first block
+        engine.previewNote (ch.getId(), 69, 1.0f, true);
+        const float peak = renderPeak (engine, 4800);
+        engine.previewNote (ch.getId(), 69, 0.0f, false);
+        renderPeak (engine, 48000);
+        return peak;
+    };
+    project->getInsert (1).setSolo (true, nullptr);
+    CHECK (masterPeak() > 0.05f); // before #56 the bus was muted and this was silent
+    project->getInsert (1).setSolo (false, nullptr);
+    project->getInsert (3).setSolo (true, nullptr);
+    CHECK (masterPeak() == 0.0f);
+    project->getInsert (3).setSolo (false, nullptr);
+
+    // a send level change ramps instead of jumping: with a constant input the output changes smoothly
+    engine.rebuildNow();
+    engine.previewNote (ch.getId(), 69, 1.0f, true);
+    renderPeak (engine, 4800);
+    project->getInsert (1).getRoutes()[0].setLevel (0.0f, nullptr);
+    engine.rebuildNow();
+    juce::AudioBuffer<float> out (2, 512);
+    out.clear();
+    engine.renderOffline (out);
+    // the first samples still carry the old level, the end is (almost) silent
+    CHECK (out.getMagnitude (0, 0, 64) > 0.02f);
+    CHECK (out.getMagnitude (0, 448, 64) < out.getMagnitude (0, 0, 64) * 0.2f);
+    engine.previewNote (ch.getId(), 69, 0.0f, false);
+
+    // input monitoring: an armed insert plays its input unless switched off
+    project->getInsert (1).getRoutes()[0].setLevel (0.8f, nullptr);
+    project->getInsert (4).setArmed (true, nullptr);
+    juce::AudioBuffer<float> input (2, 4800);
+    for (int i = 0; i < 4800; ++i)
+        input.setSample (0, i, 0.5f * std::sin ((float) i * 0.05f)), input.setSample (1, i, input.getSample (0, i));
+    auto inputPeak = [&]
+    {
+        engine.rebuildNow();
+        juce::AudioBuffer<float> o (2, 4800);
+        juce::AudioBuffer<float> settle (2, 64), settleInput (2, 64);
+        settleInput.clear();
+        engine.renderOffline (settle, settleInput); // gain ramps of the new snapshot
+        o.clear();
+        engine.renderOffline (o, input);
+        renderPeak (engine, 48000);
+        return o.getMagnitude (0, 0, 4800);
+    };
+    CHECK (inputPeak() > 0.1f);
+    project->getInsert (4).setMonitoringInput (false, nullptr);
+    CHECK (inputPeak() == 0.0f);
+}
+
+TEST_CASE ("Metronome and play head follow time signature changes in the song", "[engine][metronome]")
+{
+    registerCoreBuiltins();
+    auto project = Project::createDefault();
+    project->setBpm (120.0, nullptr);         // a beat (quarter) every 0.5 s = 24000 samples
+    project->setTimeSigAt (1, 3, 4, nullptr); // bar 2 on: 3/4
+    project->addClip ("pattern", project->getCurrentPattern().getId(), 0, 0, 6 * 3840, nullptr); // a song longer than the render
+    Engine engine (project->getState(), project->getUndoManager(), offline());
+    engine.setPlayMode (PlayMode::Song);
+    renderPeak (engine, 64);
+    engine.setPositionTicks (0);
+    engine.setMetronome (true);
+    engine.play();
+    juce::AudioBuffer<float> out (2, 24000 * 12);
+    out.clear();
+    engine.renderOffline (out);
+
+    // accented clicks are 1500 Hz, others 1000 Hz: count zero crossings in the first 20 ms of a click
+    auto isAccent = [&] (int start)
+    {
+        int crossings = 0;
+        for (int i = start + 1; i < start + 960; ++i)
+            crossings += (out.getSample (0, i - 1) < 0.0f) != (out.getSample (0, i) < 0.0f) ? 1 : 0;
+        return crossings > 50; // 1500 Hz: ~60, 1000 Hz: ~40
+    };
+    CHECK (out.getMagnitude (0, 24000, 600) > 0.1f); // a click on beat 2
+    CHECK (isAccent (0));
+    CHECK_FALSE (isAccent (24000));
+    CHECK_FALSE (isAccent (72000));
+    CHECK (isAccent (96000)); // bar 2 (after four quarters)
+    CHECK_FALSE (isAccent (144000));
+    CHECK (isAccent (168000)); // bar 3: three quarters after bar 2
+    CHECK (isAccent (240000)); // bar 4
+
+    auto info = engine.getRenderer().getPlayHead().getPosition();
+    REQUIRE (info.hasValue());
+    REQUIRE (info->getTimeSignature().hasValue());
+    CHECK (info->getTimeSignature()->numerator == 3);
+}

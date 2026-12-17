@@ -207,6 +207,8 @@ namespace
                     nv.set ("release", round3 (n.getRelease()));
                 if (n.isSlide())
                     nv.set ("slide", true);
+                if (n.isMuted())
+                    nv.set ("muted", true);
                 noteVars.add (nv);
             }
             auto ch = project().findChannel (list.getChannelId());
@@ -496,8 +498,13 @@ namespace
                  return ToolResult::text ("Opened " + file.getFullPathName());
              });
 
-        add ("save_project", "Save the project. Without path it saves to the current file; with path (ending in .snt) it saves there.",
-             schemaObject ({{"path", schemaString ("Absolute path ending in .snt (optional)")}}), false,
+        add ("save_project",
+             "Save the project. Without path it saves to the current file; with path (ending in .snt) it saves there. "
+             "collectSamples=true copies every sample the project uses into the file (\"collect & save\"), so it opens "
+             "complete on another computer.",
+             schemaObject ({{"path", schemaString ("Absolute path ending in .snt (optional)")},
+                            {"collectSamples", schemaBoolean ("Copy the samples into the project file")}}),
+             false,
              [] (const juce::var& args)
              {
                  auto file = host().getProjectFile();
@@ -513,11 +520,20 @@ namespace
                      fail ("The project has never been saved; pass a path");
                  if (!isPathAllowed (file))
                      fail ("Access to " + file.getFullPathName() + " is not allowed");
-                 const auto result = io::saveProject (project(), file, &host().getEngine());
+                 io::SaveOptions options;
+                 options.collectSamples = (bool) args["collectSamples"];
+                 io::SaveReport report;
+                 const auto result = io::saveProject (project(), file, &host().getEngine(), options, &report);
                  if (result.failed())
                      fail (result.getErrorMessage());
                  host().setProjectFile (file);
-                 return ToolResult::text ("Saved " + file.getFullPathName());
+                 if (!options.collectSamples)
+                     return ToolResult::text ("Saved " + file.getFullPathName());
+                 juce::Array<juce::var> missing;
+                 for (auto& m : report.missing)
+                     missing.add (m);
+                 return ToolResult::json (
+                     O().set ("file", file.getFullPathName()).set ("collectedSamples", report.collected.size()).set ("missing", missing));
              });
     }
 
@@ -561,10 +577,13 @@ namespace
                  return ToolResult::text ("Current pattern: " + p.getName());
              });
 
-        add ("add_channel", "Add a channel (instrument) to the channel rack. See list_processors for processorType values.",
+        add ("add_channel",
+             "Add a channel (instrument) to the channel rack of a pattern (default: the current one; the rack shows the "
+             "channels of the open pattern). See list_processors for processorType values.",
              schemaObject ({{"name", schemaString ("Channel name, e.g. Kick")},
                             {"processorType", schemaString ("e.g. builtin:testtone (see list_processors)")},
-                            {"insert", schemaInteger ("Mixer insert to route to (default 0 = master)")}},
+                            {"insert", schemaInteger ("Mixer insert to route to (default 0 = master)")},
+                            {"pattern", schemaString ("Pattern name or id whose rack gets the channel (default: current)")}},
                            {"name", "processorType"}),
              true,
              [] (const juce::var& args)
@@ -575,6 +594,9 @@ namespace
                  auto ch = project().addChannel (text (args, "name"), type, um());
                  if (has (args, "insert"))
                      ch.setMixerInsert ((int) number (args, "insert", 0), um());
+                 // an (empty) note list puts the channel into that pattern's rack (issue #68)
+                 if (has (args, "pattern") || project().getCurrentPattern().isValid())
+                     findPattern (args).getNoteList (ch.getId(), true, um());
                  return ToolResult::json (channelToVar (ch));
              });
 
@@ -633,7 +655,8 @@ namespace
                            {"pan", schemaNumber ("Per-note pan -1..1 (default 0)")},
                            {"finePitch", schemaNumber ("Per-note detune in cents -100..100 (default 0)")},
                            {"release", schemaNumber ("Release velocity 0..1 (default 0.5)")},
-                           {"slide", schemaBoolean ("Slide note: glides the notes sounding at its start to its key instead of playing")}},
+                           {"slide", schemaBoolean ("Slide note: glides the notes sounding at its start to its key instead of playing")},
+                           {"muted", schemaBoolean ("Muted note: stays in the pattern but does not play")}},
                           {"start", "key"});
 
         add ("add_notes", "Add notes to a channel in a pattern. Positions/lengths in beats. Extends the pattern if notes go past its end.",
@@ -667,6 +690,8 @@ namespace
                          note.setRelease ((float) (double) n["release"], um());
                      if (has (n, "slide"))
                          note.setSlide ((bool) n["slide"], um());
+                     if (has (n, "muted"))
+                         note.setMuted ((bool) n["muted"], um());
                      maxEnd = juce::jmax (maxEnd, start + length);
                  }
                  if (maxEnd > p.getLengthTicks())
@@ -872,15 +897,39 @@ namespace
                  return ToolResult::json (O().set ("bpm", project().getBpm()));
              });
 
-        add ("set_time_signature", "Set the time signature, e.g. 3/4.",
-             schemaObject ({{"numerator", schemaInteger ("Beats per bar")}, {"denominator", schemaInteger ("Note value: 2, 4, 8 or 16")}},
-                           {"numerator", "denominator"}),
+        add ("set_time_signature",
+             "Set the time signature, e.g. 3/4. Without bar it is the song's own (from bar 1); with bar it changes from that "
+             "bar on (bars counted from 1). remove=true deletes the change at that bar.",
+             schemaObject ({{"numerator", schemaInteger ("Beats per bar")},
+                            {"denominator", schemaInteger ("Note value: 2, 4, 8 or 16")},
+                            {"bar", schemaInteger ("First bar with this signature (1 = start of the song)")},
+                            {"remove", schemaBoolean ("Remove the change at bar")}},
+                           {}),
              true,
              [] (const juce::var& args)
              {
-                 project().setTimeSig ((int) number (args, "numerator", 4), (int) number (args, "denominator", 4), um());
-                 return ToolResult::text ("Time signature " + juce::String (project().getTimeSigNumerator()) + "/" +
-                                          juce::String (project().getTimeSigDenominator()));
+                 const int bar = (int) number (args, "bar", 1) - 1;
+                 if (bar < 0)
+                     fail ("bar starts at 1");
+                 if ((bool) args["remove"])
+                 {
+                     if (bar == 0)
+                         fail ("The time signature at bar 1 can be changed but not removed");
+                     project().removeTimeSigChange (bar, um());
+                 }
+                 else
+                 {
+                     if (!has (args, "numerator") || !has (args, "denominator"))
+                         fail ("numerator and denominator are required");
+                     project().setTimeSigAt (bar, (int) number (args, "numerator", 4), (int) number (args, "denominator", 4), um());
+                 }
+                 juce::Array<juce::var> sections;
+                 const TimeSignatureMap meter (project());
+                 for (auto& s : meter.getSections())
+                     sections.add (O().set ("bar", s.bar + 1)
+                                       .set ("signature", juce::String (s.numerator) + "/" + juce::String (s.denominator))
+                                       .set ("startBeat", ticksToBeats (s.startTick)));
+                 return ToolResult::json (O().set ("timeSignatures", sections));
              });
 
         add ("set_swing", "Global swing 0..1 (delays every second 16th note).",

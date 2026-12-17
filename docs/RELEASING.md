@@ -11,5 +11,8 @@
 4. A manual run (Actions → Release → Run workflow) builds the same packages as artifacts without publishing.
 
 Scripts: `scripts/package_linux.sh`, `scripts/package_windows.ps1`, `scripts/package_macos.sh`; files in `packaging/`.
-Not bundled yet: third-party plugins and sample content (Session B's content manifest), ffmpeg (MP3/M4A export uses a
-system ffmpeg or one placed next to the program).
+Every package contains the General MIDI SoundFont FluidR3_GM (MIT, ~148 MB) for the ready-made instruments, staged by
+`scripts/stage_sounds.py` (downloaded and checksum-verified through `scripts/fetch_content.py`, licence included). The
+Windows and macOS packages also contain FFmpeg 9.1 (GPLv3, separate program, licence and source links in
+`packaging/ffmpeg/`) for MP3/M4A export, fetched and checksum-verified by `scripts/fetch_ffmpeg.py`; Linux uses the
+system's ffmpeg (optional dependency of the Arch package). Not bundled yet: third-party plugins and other sample content.

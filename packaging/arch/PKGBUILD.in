@@ -24,4 +24,7 @@ package() {
     install -Dm644 share/icons/hicolor/scalable/apps/syntra.svg -t "${pkgdir}/usr/share/icons/hicolor/scalable/apps/"
     install -Dm644 share/mime/packages/syntra.xml -t "${pkgdir}/usr/share/mime/packages/"
     install -Dm644 share/doc/syntra/* -t "${pkgdir}/usr/share/licenses/${pkgname}/"
+    if [ -d share/syntra/Instruments ]; then
+        install -Dm644 share/syntra/Instruments/* -t "${pkgdir}/usr/share/syntra/Instruments/"
+    fi
 }

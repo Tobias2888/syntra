@@ -345,12 +345,25 @@ void Renderer::handleLiveMidi() noexcept
 
 void Renderer::scheduleClicks (double startTick, double endTick, double ticksPerSample, int sampleBase, int numSamples) noexcept
 {
-    const auto beat = juce::jmax ((juce::int64) 1, current->beatTicks);
-    for (auto b = (juce::int64) std::ceil (startTick / (double) beat) * beat; (double) b < endTick && numClicks < (int) clicks.size();
-         b += beat)
+    // beats are counted from the start of the time signature section (song mode: signatures can change at bars)
+    const bool song = mode.load() == 1;
+    auto section = current->sectionAt (startTick, song);
+    auto beat = juce::jmax ((juce::int64) 1, section.beatTicks());
+    auto b = section.startTick + (juce::int64) std::ceil ((startTick - (double) section.startTick) / (double) beat) * beat;
+    while ((double) b < endTick && numClicks < (int) clicks.size())
     {
+        const auto next = current->sectionAt ((double) b, song);
+        if (next.startTick != section.startTick)
+        {
+            section = next;
+            beat = juce::jmax ((juce::int64) 1, section.beatTicks());
+            b = section.startTick + ((b - section.startTick + beat - 1) / beat) * beat;
+            if ((double) b >= endTick)
+                break;
+        }
         const int sample = juce::jlimit (0, numSamples - 1, sampleBase + (int) std::floor (((double) b - startTick) / ticksPerSample));
-        clicks[(size_t) numClicks++] = {sample, (b / beat) % juce::jmax (1, current->beatsPerBar) == 0};
+        clicks[(size_t) numClicks++] = {sample, (b - section.startTick) % juce::jmax ((juce::int64) 1, section.barTicks()) == 0};
+        b += beat;
     }
 }
 
@@ -611,6 +624,11 @@ void Renderer::carryOverState (RenderSnapshot& from, RenderSnapshot& to) noexcep
                 ins.rampR = old.rampR;
                 ins.clipPdc.takeOver (old.clipPdc);
                 // delays in flight: same route (by model index of the other end) and same delay
+                for (size_t i = 0; i < ins.sends.size(); ++i)
+                    for (size_t j = 0; j < old.sends.size(); ++j)
+                        if (to.inserts[(size_t) ins.sends[i].first].index == from.inserts[(size_t) old.sends[j].first].index &&
+                            i < ins.sendRamps.size() && j < old.sendRamps.size())
+                            ins.sendRamps[i] = old.sendRamps[j];
                 for (size_t i = 0; i < ins.sends.size(); ++i)
                     for (size_t j = 0; j < old.sends.size(); ++j)
                         if (to.inserts[(size_t) ins.sends[i].first].index == from.inserts[(size_t) old.sends[j].first].index)
@@ -952,14 +970,16 @@ void Renderer::updatePlayHead() noexcept
 {
     juce::AudioPlayHead::PositionInfo p;
     p.setBpm (current->bpm);
-    p.setTimeSignature (
-        juce::AudioPlayHead::TimeSignature{current->beatsPerBar, (int) (kPpq * 4 / juce::jmax ((juce::int64) 1, current->beatTicks))});
+    const auto section = current->sectionAt (playPos, mode.load() == 1);
+    p.setTimeSignature (juce::AudioPlayHead::TimeSignature{section.numerator, section.denominator});
+
     p.setIsPlaying (playing.load());
     p.setIsRecording (playing.load() && recordArmed.load());
     const double ppq = playPos / kPpq;
     p.setPpqPosition (ppq);
-    const double beatsPerBar = current->beatsPerBar * (double) current->beatTicks / kPpq;
-    p.setPpqPositionOfLastBarStart (std::floor (ppq / beatsPerBar) * beatsPerBar);
+    const double barTicks = (double) section.barTicks();
+    const double barStart = (double) section.startTick + std::floor ((playPos - (double) section.startTick) / barTicks) * barTicks;
+    p.setPpqPositionOfLastBarStart (barStart / kPpq);
     p.setTimeInSeconds (ppq * 60.0 / current->bpm);
     p.setTimeInSamples (samplePosition);
     p.setIsLooping (loopEnd.load() > loopStart.load());
@@ -1194,8 +1214,16 @@ void Renderer::processChunk (float* const* output, int numOutputChannels, int of
                 ins.sendPdc[i].processInto (ins.buffer, ins.delayed, numSamples);
                 from = &ins.delayed;
             }
+            // glide to a changed send level within the block (no zipper noise)
+            float fromGain = gain;
+            if (i < ins.sendRamps.size())
+            {
+                fromGain = ins.sendRamps[i] < 0.0f ? gain : ins.sendRamps[i];
+                ins.sendRamps[i] = gain;
+            }
             for (int chn = 0; chn < 2; ++chn)
-                current->inserts[(size_t) targetPos].buffer.addFrom (chn, 0, *from, chn, 0, numSamples, gain);
+                current->inserts[(size_t) targetPos].buffer.addFromWithRamp (chn, 0, from->getReadPointer (chn), numSamples, fromGain,
+                                                                             gain);
         }
     }
 

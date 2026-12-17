@@ -59,6 +59,8 @@ public:
     /** Feeds a message as if it came from a MIDI keyboard (any thread). Controllers that are mapped (or being
         learned) go to their targets instead of the selected channel. */
     void receiveMidi (const juce::MidiMessage&, const juce::String& deviceName = {});
+    /** How often the note sequences were compiled (tests: level changes must not recompile them). */
+    int getSequenceCompileCount() const noexcept { return sequenceCompiles; }
     /** Applies the controller movements received since the last call (normally done by a timer). Message thread. */
     void consumeControllers();
     bool isLearningMidi() const noexcept { return learning.load(); }
@@ -100,6 +102,11 @@ private:
     void valueTreeChildRemoved (juce::ValueTree&, juce::ValueTree&, int) override;
     void valueTreeChildOrderChanged (juce::ValueTree&, int, int) override;
     void modelChanged (const juce::ValueTree& changed);
+    static bool isLevelOnlyChange (const juce::ValueTree&, const juce::Identifier& property);
+    int sequenceCompiles = 0;
+    bool sequencesDirty = true; // the model changed in a way that needs compilePattern/compileSong again
+    CompiledSequence cachedPatternSequence, cachedSongSequence;
+    ChannelPlayMap cachedPlayMap;
 
     void handleAsyncUpdate() override { rebuildNow(); }
     void timerCallback() override;
