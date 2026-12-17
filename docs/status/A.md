@@ -131,7 +131,7 @@
 - Everything PLAN §7 lists for Session A is implemented. Open: issue #3 (bundling third-party plugins and other content
   into the installers, with licence files), FLP export never opened in FL Studio (no licence available; checked with
   PyFLP), automation inside a single pattern (not in the plan).
-- First release: push a tag `v0.1.0` (manual release runs built all three packages with sounds and ffmpeg).
+- First release: `v0.1.0`, see `docs/RELEASING.md`. The macOS package is Intel only (no Apple Silicon build yet).
 
 ## Notes for Session B
 - `Project::getSelectedChannel/setSelectedChannel` (no undo): set it when the user selects a channel; MIDI keyboards play it.

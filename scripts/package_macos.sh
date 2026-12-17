@@ -25,6 +25,7 @@ for tool in syntra-cli syntra-mcp syntra-scanner; do
 done
 cp "$root/packaging/macos/README-macOS.txt" "$stage/README.txt"
 cp "$root/LICENSE" "$stage/LICENSE.txt"
+cp "$root/docs/licenses/THIRD_PARTY.md" "$stage/"
 ln -s /Applications "$stage/Applications"
 if [ -n "$ffmpeg" ]; then
     resources="$stage/SYNTRA.app/Contents/Resources"
