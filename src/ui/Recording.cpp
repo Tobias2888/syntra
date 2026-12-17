@@ -1,5 +1,7 @@
 #include "ui/Recording.h"
 
+#include "engine/RecordedNotes.h"
+
 namespace syntra
 {
 namespace
@@ -68,6 +70,7 @@ void Recording::start()
 
     resetTake();
     trimAt.reset();
+    project.getUndoManager().beginNewTransaction (TRANS ("Record"));
     active = true;
     starting = true;
     startDeadline = juce::Time::getMillisecondCounter() + kStartGraceMs;
@@ -214,7 +217,8 @@ void Recording::writeNote (const PlayedNote& note)
     const TransportState transport = engine.getTransportState();
     const juce::int64 patternLength = juce::jmax ((juce::int64) 1, pattern.getLengthTicks());
     const juce::int64 pressedTick = note.early ? startTick : note.start;
-    juce::int64 length = transport.playing ? transport.tick - pressedTick : kPpq / 4;
+    const juce::int64 cutLength = transport.recordingEnd > pressedTick ? transport.recordingEnd - pressedTick : kPpq / 4;
+    juce::int64 length = transport.playing ? transport.tick - pressedTick : cutLength;
     if (note.early && note.releasedAt.has_value() && *note.releasedAt <= startTime)
     {
         length = static_cast<juce::int64> ((*note.releasedAt - note.pressedAt) * project.getBpm() / 60000.0 * kPpq);
@@ -225,24 +229,14 @@ void Recording::writeNote (const PlayedNote& note)
     }
 
     juce::UndoManager& undo = project.getUndoManager();
-    if (!std::exchange (hasWritten, true))
+    if (undo.getCurrentTransactionName() != TRANS ("Record"))
     {
         undo.beginNewTransaction (TRANS ("Record"));
     }
 
     NoteList list = pattern.getNoteList (note.channelId, true, &undo);
-    if (options.replacesNotes && !replacedChannels.contains (note.channelId))
-    {
-        list.clear (&undo);
-        replacedChannels.add (note.channelId);
-    }
-
-    juce::int64 start = ((pressedTick % patternLength) + patternLength) % patternLength;
-    const juce::int64 grid = options.quantizeTicks;
-    if (grid > 0)
-    {
-        start = (((start + grid / 2) / grid) * grid) % patternLength;
-    }
+    const juce::int64 played = ((pressedTick % patternLength) + patternLength) % patternLength;
+    const juce::int64 start = quantizeRecorded (played, options.quantizeTicks, transport, patternLength);
     list.addNote (start, juce::jlimit (kShortestNote, patternLength, length), note.key, note.velocity, &undo);
 }
 
@@ -280,7 +274,8 @@ void Recording::growPattern (const TransportState& transport)
     {
         growth.reset();
     }
-    if (transport.tick + ahead < length)
+    const bool hasSection = transport.loopEnd > transport.loopStart && transport.loopEnd <= length;
+    if (hasSection || transport.tick + ahead < length)
         return;
 
     const juce::int64 grown = ((transport.tick + ahead) / bar + 1) * bar;
@@ -321,8 +316,6 @@ void Recording::trimPattern()
 void Recording::resetTake()
 {
     playedNotes.clear();
-    replacedChannels.clear();
-    hasWritten = false;
     startTime = 0;
     startTick = 0;
 }

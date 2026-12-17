@@ -1,8 +1,10 @@
 #pragma once
 
 #include "ui/Assets.h"
+#include "ui/Controls.h"
 #include "ui/Icons.h"
 #include "ui/KeyboardCursor.h"
+#include "ui/LoopBar.h"
 #include "ui/PanGesture.h"
 #include "ui/ToggleSweep.h"
 
@@ -21,10 +23,13 @@ class ChannelRack final : public ModelView,
                           private juce::Timer
 {
 public:
+    static constexpr float kStepWidth = 18.0f;
+
     explicit ChannelRack (UiContext& context);
     ~ChannelRack() override;
 
     void renameSelectedChannel();
+    float getStepWidth() const { return stepWidth; }
     bool arrowPressed (juce::Point<int> direction, const juce::ModifierKeys& mods) override;
     bool runCommand (EditCommand command) override;
     bool enterPressed() override;
@@ -36,6 +41,9 @@ public:
     void paintOverChildren (juce::Graphics& g) override;
     void resized() override;
     void mouseMove (const juce::MouseEvent& event) override;
+    void mouseDown (const juce::MouseEvent& event) override;
+    void mouseDrag (const juce::MouseEvent& event) override;
+    void mouseUp (const juce::MouseEvent& event) override;
     void mouseDoubleClick (const juce::MouseEvent& event) override;
     void mouseWheelMove (const juce::MouseEvent& event, const juce::MouseWheelDetails& wheel) override;
 
@@ -49,6 +57,13 @@ public:
     void filesDropped (const juce::StringArray& files, int x, int y) override;
 
 private:
+    enum class TimelineDrag
+    {
+        None,
+        Seek,
+        Loop
+    };
+
     class LengthHandle;
 
     struct Drop
@@ -106,6 +121,7 @@ private:
     void rebuildRows (const std::vector<Channel>& channels);
     void setStepScroll (float newScroll);
     void scrollSteps (float pixels);
+    void stretchSteps (float factor, float anchorX);
     void pullLength();
     float getVisibleStepWidth() const;
     juce::String getLengthText() const;
@@ -117,7 +133,10 @@ private:
     void reorderChannel (ChannelRow& row, const juce::MouseEvent& event, bool finished);
     bool carryChannel (ChannelRow& row, const juce::MouseEvent& event);
     void stepChannel (int offset, bool move);
-    void paintLoop (juce::Graphics& g) const;
+    void paintTimeline (juce::Graphics& g) const;
+    juce::Rectangle<int> getRulerArea() const;
+    juce::Rectangle<int> getStepsArea() const;
+    std::optional<float> getPlayheadPosition() const;
     void selectCells (const juce::MouseEvent& event, bool started);
     void setSelection (std::set<Cell> cells);
     void paintSelection (juce::Graphics& g) const;
@@ -145,7 +164,14 @@ private:
     std::unique_ptr<LengthHandle> lengthHandle;
     std::unique_ptr<DeletionEffect> deletions;
     juce::String shownPattern;
+    TimeGrid grid;
+    LoopBar loopBar{context, PlayMode::Pattern, grid};
+    TimelineDrag timelineDrag = TimelineDrag::None;
+    juce::String timelineTip;
+    juce::Point<float> timelineTipPosition;
+    Playhead playhead{[this] { return getPlayheadPosition(); }};
     float stepScroll = 0.0f;
+    float stepWidth = kStepWidth;
     float scrollRemainder = 0.0f;
     juce::uint32 followPausedUntil = 0;
     std::optional<Drop> drop;

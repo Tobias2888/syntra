@@ -159,6 +159,52 @@ TEST_CASE ("Pattern mode loops the pattern", "[engine][sequencer]")
     }
 }
 
+TEST_CASE ("Playback continues at the restart point after the end", "[engine][sequencer]")
+{
+    registerCoreBuiltins();
+    std::unique_ptr<Project> project = Project::createDefault();
+    project->setBpm (120.0, nullptr);
+    Pattern pattern = project->getCurrentPattern();
+    pattern.setLengthTicks (1920, nullptr);
+    const Channel channel = project->addChannel ("Tone", "builtin:testtone", nullptr);
+    pattern.getNoteList (channel.getId(), true, nullptr).addNote (0, 240, 69, 1.0f, nullptr);
+
+    Engine engine (project->getState(), project->getUndoManager(), offline());
+    const auto tickAfter = [&engine] (int numSamples)
+    {
+        juce::AudioBuffer<float> audio (2, numSamples);
+        engine.renderOffline (audio);
+        return engine.getTransportState().tick;
+    };
+
+    SECTION ("of the pattern")
+    {
+        engine.setLoopRestart (960);
+        engine.play();
+        CHECK (tickAfter (12000) == 480);
+        CHECK (tickAfter (48000) == 1440);
+        juce::AudioBuffer<float> audio (2, 48000);
+        engine.renderOffline (audio);
+        CHECK (audio.getMagnitude (0, 0, 48000) == 0.0f);
+        CHECK (engine.getTransportState().tick == 1440);
+    }
+    SECTION ("of a loop")
+    {
+        engine.setLoop (480, 1440);
+        engine.setLoopRestart (960);
+        engine.play();
+        CHECK (tickAfter (24000 + 6000) == 1200);
+    }
+    SECTION ("unless the point is outside the loop")
+    {
+        engine.setLoop (480, 1440);
+        engine.setLoopRestart (1680);
+        engine.setPositionTicks (480);
+        engine.play();
+        CHECK (tickAfter (24000 + 6000) == 720);
+    }
+}
+
 TEST_CASE ("Song mode plays the playlist", "[engine][sequencer]")
 {
     registerCoreBuiltins();
@@ -388,6 +434,97 @@ TEST_CASE ("Recording quantize and replace mode", "[engine][midi][record]")
     REQUIRE (notes.size() == 1); // the old note was replaced
     CHECK (notes[0].getStart() == 480);
     CHECK (notes[0].getKey() == 62);
+}
+
+TEST_CASE ("The playhead replaces old notes as it passes them", "[engine][midi][record]")
+{
+    RecordingFixture f;
+    NoteList list = f.project->getCurrentPattern().getNoteList (f.channel.getId(), true, nullptr);
+    list.addNote (0, 240, 40, 1.0f, nullptr);
+    list.addNote (480, 960, 41, 1.0f, nullptr);
+    list.addNote (1600, 240, 42, 1.0f, nullptr);
+    f.project->setRecordReplaceMode (true);
+    f.engine.rebuildNow();
+    f.render (0.01);
+    f.engine.setRecordArmed (true);
+
+    SECTION ("and leaves the ones it did not reach")
+    {
+        f.engine.play();
+        juce::AudioBuffer<float> audio (2, 24000);
+        f.engine.renderOffline (audio);
+        f.engine.consumeRecordedNotes();
+        CHECK (audio.getMagnitude (0, 0, 24000) == 0.0f);
+        std::vector<Note> notes = f.notes();
+        REQUIRE (notes.size() == 2);
+        CHECK (std::abs (notes[0].getStart() - 960) <= 2);
+        CHECK (notes[0].getStart() + notes[0].getLength() == 1440);
+        CHECK (notes[1].getStart() == 1600);
+        CHECK (notes[1].getLength() == 240);
+
+        f.engine.receiveMidi (juce::MidiMessage::noteOn (1, 62, 1.0f));
+        f.render (0.1);
+        f.engine.receiveMidi (juce::MidiMessage::noteOff (1, 62));
+        f.render (0.2);
+        f.engine.consumeRecordedNotes();
+        f.engine.stop();
+        f.render (0.01);
+        f.engine.consumeRecordedNotes();
+        notes = f.notes();
+        REQUIRE (notes.size() == 2);
+        CHECK (notes[0].getKey() == 42);
+        CHECK (notes[1].getKey() == 62);
+        CHECK (f.project->getUndoManager().undo());
+        notes = f.notes();
+        REQUIRE (notes.size() == 3);
+        CHECK (notes[0].getStart() == 0);
+        CHECK (notes[1].getStart() == 480);
+        CHECK (notes[1].getLength() == 960);
+    }
+    SECTION ("only inside the loop, where recording stops at the end")
+    {
+        f.engine.setLoop (960, 1440);
+        f.engine.setPositionTicks (960);
+        for (int take = 0; take < 2; ++take)
+        {
+            f.engine.play();
+            f.engine.consumeRecordedNotes();
+            f.render (0.15);
+            f.engine.receiveMidi (juce::MidiMessage::noteOn (1, 62 + take, 1.0f));
+            f.render (0.2);
+            f.engine.consumeRecordedNotes();
+            const TransportState transport = f.engine.getTransportState();
+            CHECK_FALSE (transport.playing);
+            CHECK (transport.recordingEnd == 1440);
+            CHECK (transport.tick == 960);
+
+            const std::vector<Note> notes = f.notes();
+            REQUIRE (notes.size() == 4);
+            CHECK (notes[0].getLength() == 240);
+            CHECK (notes[1].getStart() == 480);
+            CHECK (notes[1].getLength() == 480);
+            CHECK (notes[2].getStart() == 1600);
+            CHECK (notes[3].getKey() == 62 + take);
+            CHECK (std::abs (notes[3].getStart() - 1248) <= 20);
+            CHECK (notes[3].getStart() + notes[3].getLength() == 1440);
+            f.engine.receiveMidi (juce::MidiMessage::noteOff (1, 62 + take));
+            f.render (0.01);
+        }
+        f.engine.setRecordArmed (false);
+        f.engine.play();
+        f.render (0.4);
+        CHECK (f.engine.getTransportState().playing);
+    }
+    SECTION ("but not if new notes are added to the old ones")
+    {
+        f.project->setRecordReplaceMode (false);
+        f.engine.rebuildNow();
+        f.engine.play();
+        f.render (0.5);
+        f.engine.consumeRecordedNotes();
+        CHECK (f.notes().size() == 3);
+        CHECK (f.notes()[1].getStart() == 480);
+    }
 }
 
 TEST_CASE ("Nothing is recorded unless armed and playing", "[engine][midi][record]")

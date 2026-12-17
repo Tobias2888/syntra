@@ -2,24 +2,24 @@
 
 #include "ui/Controls.h"
 #include "ui/MainComponent.h"
+#include "ui/NameText.h"
+#include "ui/ObjectActions.h"
 #include "ui/Theme.h"
+
+#include <algorithm>
 
 namespace syntra
 {
 namespace
 {
-    constexpr int kSidebarWidth = 208;
     constexpr int kTileSize = 124;
     constexpr int kTileLabelHeight = 30;
-    constexpr int kMargin = 28;
-    constexpr int kCoverSize = 148;
-    constexpr int kCardHeight = kCoverSize + 44;
-    constexpr int kCardGap = 22;
-    constexpr int kShelfHeaderHeight = 44;
-    constexpr int kStarSize = 26;
+    constexpr int kMargin = CardGrid::kMargin;
+    constexpr int kTabsHeight = 62;
+    constexpr int kTabHeight = 38;
+    constexpr int kTabGap = 30;
+    constexpr int kGroupHeaderHeight = 44;
     constexpr int kRefreshMs = 3000;
-
-    juce::String getSongTitle (const juce::String& path) { return juce::File (path).getFileNameWithoutExtension(); }
 
     juce::Path placeIcon (Icon icon, juce::Rectangle<float> area)
     {
@@ -57,109 +57,32 @@ private:
     Icon icon;
 };
 
-class StartPage::Card final : public juce::Component, public juce::SettableTooltipClient
+class StartPage::TabButton final : public juce::Button
 {
 public:
-    Card (const juce::String& p, bool isFavorite) : path (p), title (getSongTitle (p)), favorite (isFavorite)
+    explicit TabButton (const juce::String& label) : Button (label)
     {
-        setTooltip (path);
+        setWantsKeyboardFocus (false);
         setMouseCursor (juce::MouseCursor::PointingHandCursor);
     }
 
-    std::function<void()> onOpen;
-    std::function<void()> onMenu;
-    std::function<void()> onToggleFavorite;
+    int getIdealWidth() const { return juce::GlyphArrangement::getStringWidthInt (getFont(), getName()) + 4; }
 
-    const juce::String& getPath() const { return path; }
-
-    void setPreview (const ProjectPreview& newPreview)
+    void paintButton (juce::Graphics& g, bool highlighted, bool) override
     {
-        preview = newPreview;
-        loaded = true;
-        repaint();
-    }
-
-    void paint (juce::Graphics& g) override
-    {
-        const bool missing = loaded && !preview.exists;
-        const bool highlighted = isMouseOver();
-        const juce::Rectangle<float> cover = getLocalBounds().withHeight (kCoverSize).toFloat().reduced (1.0f);
-        g.setOpacity (1.0f);
-        drawCover (g, cover, preview.cover, title, 8.0f);
-        if (missing)
+        const bool active = getToggleState();
+        g.setColour (findColour (active || highlighted ? themeText : themeTextDim));
+        g.setFont (getFont());
+        g.drawText (getName(), getLocalBounds(), juce::Justification::centred);
+        if (active)
         {
-            g.setColour (findColour (themeBackground).withAlpha (0.75f));
-            g.fillRoundedRectangle (cover, 8.0f);
-        }
-        g.setColour (findColour (highlighted ? themeAccent : themeOutline));
-        g.drawRoundedRectangle (cover, 8.0f, highlighted ? 2.0f : 1.0f);
-
-        if (favorite || highlighted)
-        {
-            const juce::Rectangle<float> star = getStarArea();
-            g.setColour (juce::Colours::black.withAlpha (0.55f));
-            g.fillEllipse (star);
             g.setColour (findColour (themeAccent));
-            const juce::Path shape = placeIcon (Icon::Star, star.reduced (4.0f));
-            if (favorite)
-            {
-                g.fillPath (shape);
-            }
-            else
-            {
-                g.strokePath (shape, juce::PathStrokeType (1.5f));
-            }
-        }
-
-        juce::Rectangle<int> text = getLocalBounds().withTrimmedTop (kCoverSize + 4);
-        g.setColour (findColour (missing ? themeTextDim : themeText));
-        g.setFont (juce::FontOptions (14.0f, juce::Font::bold));
-        g.drawText (title, text.removeFromTop (20), juce::Justification::centred);
-        g.setColour (findColour (missing ? themeWarning : themeTextDim));
-        g.setFont (juce::FontOptions (12.0f));
-        g.drawText (missing ? TRANS ("File not found") : getDateText(), text.removeFromTop (16), juce::Justification::centred);
-    }
-
-    void mouseEnter (const juce::MouseEvent&) override { repaint(); }
-    void mouseExit (const juce::MouseEvent&) override { repaint(); }
-
-    void mouseUp (const juce::MouseEvent& event) override
-    {
-        if (!getLocalBounds().contains (event.getPosition()) || event.mouseWasDraggedSinceMouseDown())
-            return;
-
-        if (event.mods.isPopupMenu())
-        {
-            invokeLater (onMenu);
-            return;
-        }
-        if (event.mods.isLeftButtonDown())
-        {
-            invokeLater (getStarArea().contains (event.position) ? onToggleFavorite : onOpen);
+            g.fillRect (getLocalBounds().removeFromBottom (3));
         }
     }
 
 private:
-    static void invokeLater (const std::function<void()>& action)
-    {
-        if (action != nullptr)
-        {
-            juce::MessageManager::callAsync (action);
-        }
-    }
-
-    juce::Rectangle<float> getStarArea() const
-    {
-        return juce::Rectangle<int> (getWidth() - kStarSize - 7, 7, kStarSize, kStarSize).toFloat();
-    }
-
-    juce::String getDateText() const { return loaded ? preview.modified.formatted ("%d.%m.%Y  %H:%M") : juce::String(); }
-
-    juce::String path;
-    juce::String title;
-    bool favorite;
-    bool loaded = false;
-    ProjectPreview preview;
+    static juce::Font getFont() { return juce::FontOptions (18.0f, juce::Font::bold); }
 };
 
 StartPage::StartPage (juce::PropertiesFile& settings)
@@ -168,24 +91,35 @@ StartPage::StartPage (juce::PropertiesFile& settings)
     , openTile (std::make_unique<ActionTile> (Icon::Folder, TRANS ("Open song"), "Ctrl+O"))
     , menuBar (this)
     , demoButton (TRANS ("Demo project"))
+    , recentTab (std::make_unique<TabButton> (TRANS ("Recent")))
+    , groupsTab (std::make_unique<TabButton> (TRANS ("Groups")))
+    , backButton (Icon::Previous, TRANS ("Back to all groups"))
     , tooltips (this, 600)
 {
+    currentTab = library.loadTab() == static_cast<int> (Tab::Groups) ? Tab::Groups : Tab::Recent;
+    recentTab->onClick = [this] { showTab (Tab::Recent); };
+    groupsTab->onClick = [this] { showTab (Tab::Groups); };
+    backButton.onClick = [this] { showTab (Tab::Groups); };
+    grid.onMove = [this] (int from, int to)
+    { juce::MessageManager::callAsync (guard ([from, to] (StartPage& page) { page.moveCard (from, to); })); };
     newTile->onClick = [this] { juce::NullCheckedInvocation::invoke (onNew); };
     openTile->onClick = [this] { juce::NullCheckedInvocation::invoke (onOpen); };
     demoButton.onClick = [this] { juce::NullCheckedInvocation::invoke (onDemo); };
     demoButton.setTooltip (TRANS ("Opens an example song to try things out"));
     demoButton.setWantsKeyboardFocus (false);
-    viewport.setViewedComponent (&shelfView, false);
+    viewport.setViewedComponent (&grid, false);
     viewport.setScrollBarsShown (true, false);
     viewport.setWantsKeyboardFocus (false);
-    for (juce::Component* child : std::initializer_list<juce::Component*>{&menuBar, newTile.get(), openTile.get(), &demoButton, &viewport})
+    for (juce::Component* child : std::initializer_list<juce::Component*>{&menuBar, newTile.get(), openTile.get(), &demoButton, &viewport,
+                                                                           recentTab.get(), groupsTab.get()})
     {
         addAndMakeVisible (child);
     }
+    addChildComponent (backButton);
 
     cursor.onMoved = [this] (const KeyTarget& target)
     {
-        if (shelfView.isParentOf (target.component))
+        if (grid.isParentOf (target.component))
         {
             scrollIntoView (viewport, target.component->getBounds().expanded (kMargin));
         }
@@ -231,79 +165,184 @@ void StartPage::timerCallback()
 
 void StartPage::refresh()
 {
-    const juce::StringArray favorites = library.getFavorites();
+    if (grid.isBusy())
+        return;
+
     const juce::StringArray recents = library.getRecents();
-    if (shelves.empty() || favorites != shownFavorites || recents != shownRecents)
+    const std::vector<SongGroup> groups = library.getGroups();
+    if (std::exchange (outdated, false) || recents != shownRecents || groups != shownGroups)
     {
-        shownFavorites = favorites;
         shownRecents = recents;
+        shownGroups = groups;
         rebuild();
     }
 
     loadPreviews();
 }
 
-void StartPage::rebuild()
+void StartPage::showTab (Tab tab)
 {
-    shelves.clear();
-    const std::array<std::pair<juce::String, juce::StringArray>, 2> groups{
-        {{TRANS ("Favorites"), shownFavorites}, {TRANS ("Recent"), shownRecents}}};
-    for (const std::pair<juce::String, juce::StringArray>& group : groups)
-    {
-        const bool isFavorite = &group == &groups.front();
-        if (isFavorite && group.second.isEmpty())
-            continue;
+    grid.finishRenaming();
+    currentTab = tab;
+    openGroupId = {};
+    outdated = true;
+    library.storeTab (static_cast<int> (tab));
+    cursor.hide();
+    viewport.setViewPosition (0, 0);
+    refresh();
+}
 
-        Shelf shelf;
-        shelf.title = group.first;
-        for (const juce::String& path : group.second)
-        {
-            std::unique_ptr<Card> card = std::make_unique<Card> (path, isFavorite);
-            const juce::Component::SafePointer<StartPage> self (this);
-            const auto call = [self, path] (void (StartPage::*action) (const juce::String&))
-            {
-                return [self, path, action]
-                {
-                    if (self != nullptr)
-                    {
-                        (self.getComponent()->*action) (path);
-                    }
-                };
-            };
-            card->onOpen = call (&StartPage::openProject);
-            card->onMenu = call (&StartPage::showMenu);
-            card->onToggleFavorite = [self, path, isFavorite]
-            {
-                if (self != nullptr)
-                {
-                    self->library.setFavorite (path, !isFavorite);
-                    self->refresh();
-                }
-            };
-            const std::map<juce::String, ProjectPreview>::const_iterator known = previews.find (path);
-            if (known != previews.end())
-            {
-                card->setPreview (known->second);
-            }
-            shelfView.addAndMakeVisible (*card);
-            shelf.cards.push_back (std::move (card));
-        }
-        shelves.push_back (std::move (shelf));
+void StartPage::showGroup (const juce::String& id)
+{
+    grid.finishRenaming();
+    currentTab = Tab::Groups;
+    openGroupId = id;
+    outdated = true;
+    cursor.hide();
+    viewport.setViewPosition (0, 0);
+    refresh();
+}
+
+const SongGroup* StartPage::findGroup (const juce::String& id) const
+{
+    for (const SongGroup& group : shownGroups)
+    {
+        if (group.id == id)
+            return &group;
     }
 
-    layoutShelves();
-    shelfView.repaint();
+    return nullptr;
+}
+
+void StartPage::rebuild()
+{
+    const SongGroup* open = findGroup (openGroupId);
+    std::vector<std::unique_ptr<CoverCard>> cards;
+    int numMovable = 0;
+    if (currentTab == Tab::Groups && open == nullptr)
+    {
+        openGroupId = {};
+        for (const SongGroup& group : shownGroups)
+        {
+            cards.push_back (createGroupCard (group));
+        }
+        numMovable = static_cast<int> (cards.size());
+        cards.push_back (createAddCard());
+    }
+    else
+    {
+        for (const juce::String& path : open != nullptr ? open->songs : shownRecents)
+        {
+            cards.push_back (createSongCard (path));
+        }
+        numMovable = open != nullptr ? static_cast<int> (cards.size()) : 0;
+    }
+
+    recentTab->setToggleState (currentTab == Tab::Recent, juce::dontSendNotification);
+    groupsTab->setToggleState (currentTab == Tab::Groups, juce::dontSendNotification);
+    backButton.setVisible (open != nullptr);
+    grid.setCards (std::move (cards), numMovable);
+    resized();
+    repaint();
+}
+
+std::function<void()> StartPage::guard (std::function<void (StartPage&)> action)
+{
+    const juce::Component::SafePointer<StartPage> self (this);
+    return [self, action = std::move (action)]
+    {
+        if (self != nullptr)
+        {
+            action (*self);
+        }
+    };
+}
+
+CoverCard::Look StartPage::getSongLook (const juce::String& path) const
+{
+    CoverCard::Look look;
+    look.title = juce::File (path).getFileNameWithoutExtension();
+    const std::map<juce::String, ProjectPreview>::const_iterator preview = previews.find (path);
+    if (preview != previews.end())
+    {
+        look.isMissing = !preview->second.exists;
+        look.cover = preview->second.cover;
+        look.subtitle = look.isMissing ? TRANS ("File not found") : preview->second.modified.formatted ("%d.%m.%Y  %H:%M");
+    }
+    if (path == loadingPath)
+    {
+        look.isLoading = true;
+        look.subtitle = loadingText;
+    }
+    for (const SongGroup& group : shownGroups)
+    {
+        if (group.songs.contains (path) && group.id != openGroupId)
+        {
+            look.marks.push_back (group.colour);
+        }
+    }
+
+    return look;
+}
+
+std::unique_ptr<CoverCard> StartPage::createSongCard (const juce::String& path)
+{
+    std::unique_ptr<CoverCard> card = std::make_unique<CoverCard> (path, getSongLook (path));
+    card->setTooltip (path);
+    card->onOpen = guard ([path] (StartPage& page) { page.openProject (path); });
+    card->onMenu = guard ([path] (StartPage& page) { page.showSongMenu (path); });
+    return card;
+}
+
+std::unique_ptr<CoverCard> StartPage::createGroupCard (const SongGroup& group)
+{
+    const juce::String coverKey = group.id + juce::String (group.coverVersion);
+    if (groupCovers.find (coverKey) == groupCovers.end())
+    {
+        groupCovers[coverKey] = library.loadGroupCover (group);
+    }
+
+    CoverCard::Look look;
+    look.title = group.name;
+    look.subtitle = group.songs.size() == 1 ? TRANS ("1 song") : TRANS ("%1 songs").replace ("%1", juce::String (group.songs.size()));
+    look.cover = groupCovers[coverKey];
+    look.colour = group.colour;
+    std::unique_ptr<CoverCard> card = std::make_unique<CoverCard> (group.id, look);
+    card->onOpen = guard ([id = group.id] (StartPage& page) { page.showGroup (id); });
+    card->onMenu = guard ([id = group.id] (StartPage& page) { page.showGroupMenu (id); });
+    return card;
+}
+
+std::unique_ptr<CoverCard> StartPage::createAddCard()
+{
+    CoverCard::Look look;
+    look.title = TRANS ("New group");
+    look.isAddTile = true;
+    std::unique_ptr<CoverCard> card = std::make_unique<CoverCard> (juce::String(), look);
+    card->setTooltip (TRANS ("Groups keep songs together that belong together, for example an album."));
+    card->onOpen = guard ([] (StartPage& page) { page.createGroup ({}); });
+    return card;
+}
+
+void StartPage::moveCard (int from, int to)
+{
+    grid.finishRenaming();
+    if (openGroupId.isEmpty())
+    {
+        library.moveGroup (from, to);
+    }
+    else
+    {
+        library.moveSong (openGroupId, from, to);
+    }
+    refresh();
 }
 
 int StartPage::getNumCards() const
 {
-    size_t count = 0;
-    for (const Shelf& shelf : shelves)
-    {
-        count += shelf.cards.size();
-    }
-
-    return static_cast<int> (count);
+    const std::vector<std::unique_ptr<CoverCard>>& cards = grid.getCards();
+    return static_cast<int> (
+        std::count_if (cards.begin(), cards.end(), [] (const std::unique_ptr<CoverCard>& card) { return !card->getLook().isAddTile; }));
 }
 
 void StartPage::loadPreviews()
@@ -312,12 +351,14 @@ void StartPage::loadPreviews()
         return;
 
     std::vector<std::pair<juce::String, ProjectPreview>> wanted;
-    for (const juce::StringArray& paths : {shownFavorites, shownRecents})
+    juce::StringArray paths = shownRecents;
+    for (const SongGroup& group : shownGroups)
     {
-        for (const juce::String& path : paths)
-        {
-            wanted.emplace_back (path, previews[path]);
-        }
+        paths.mergeArray (group.songs);
+    }
+    for (const juce::String& path : paths)
+    {
+        wanted.emplace_back (path, previews[path]);
     }
 
     const juce::Component::SafePointer<StartPage> self (this);
@@ -346,14 +387,26 @@ void StartPage::loadPreviews()
 void StartPage::showPreview (const juce::String& path, const ProjectPreview& preview)
 {
     previews[path] = preview;
-    for (const Shelf& shelf : shelves)
+    CoverCard* card = grid.findCard (path);
+    if (card != nullptr)
     {
-        for (const std::unique_ptr<Card>& card : shelf.cards)
+        card->setLook (getSongLook (path));
+    }
+}
+
+void StartPage::showLoading (const juce::String& path, const juce::String& text)
+{
+    if (path == loadingPath && text == loadingText)
+        return;
+
+    const juce::String previous = std::exchange (loadingPath, path);
+    loadingText = text;
+    for (const juce::String& changed : juce::StringArray{previous, path})
+    {
+        CoverCard* card = changed.isEmpty() ? nullptr : grid.findCard (changed);
+        if (card != nullptr)
         {
-            if (card->getPath() == path)
-            {
-                card->setPreview (preview);
-            }
+            card->setLook (getSongLook (changed));
         }
     }
 }
@@ -370,77 +423,215 @@ void StartPage::openProject (const juce::String& path)
     juce::NullCheckedInvocation::invoke (onOpenProject, file);
 }
 
-void StartPage::askToRemove (const juce::String& path)
+void StartPage::ask (const juce::MessageBoxOptions& options, std::function<void (StartPage&)> onAccept)
 {
-    const juce::MessageBoxOptions options =
-        juce::MessageBoxOptions()
-            .withIconType (juce::MessageBoxIconType::QuestionIcon)
-            .withTitle (TRANS ("File not found"))
-            .withMessage (TRANS ("This song was moved, renamed or deleted:") + "\n" + path)
-            .withButton (juce::MessageBoxButtonOptions (TRANS ("Remove from the list"), 1))
-            .withButton (juce::MessageBoxButtonOptions (TRANS ("Keep"), 0).withRole (juce::MessageBoxButtonRole::cancel))
-            .withParentComponent (this);
-    messageBox = juce::AlertWindow::showScopedAsync (options,
-                                                     [this, path] (int result)
-                                                     {
-                                                         if (result == 1)
-                                                         {
-                                                             library.remove (path);
-                                                             refresh();
-                                                         }
-                                                         const juce::Component::SafePointer<StartPage> self (this);
-                                                         juce::MessageManager::callAsync (
-                                                             [self]
-                                                             {
-                                                                 if (self != nullptr && self->isShowing())
-                                                                 {
-                                                                     self->grabKeyboardFocus();
-                                                                 }
-                                                             });
-                                                     });
+    messageBox = juce::AlertWindow::showScopedAsync (
+        options.withIconType (juce::MessageBoxIconType::QuestionIcon).withParentComponent (this),
+        [this, onAccept = std::move (onAccept)] (int result)
+        {
+            if (result == 1)
+            {
+                onAccept (*this);
+            }
+            juce::MessageManager::callAsync (guard (
+                [] (StartPage& page)
+                {
+                    if (page.isShowing())
+                    {
+                        page.grabKeyboardFocus();
+                    }
+                }));
+        });
 }
 
-void StartPage::showMenu (const juce::String& path)
+void StartPage::askToRemove (const juce::String& path)
 {
-    const juce::Component::SafePointer<StartPage> self (this);
-    const juce::File file (path);
-    const bool isFavorite = library.isFavorite (path);
-    juce::PopupMenu menu;
-    const auto add = [&menu, self] (const juce::String& text, bool enabled, std::function<void (StartPage&)> action)
-    {
-        menu.addItem (text, enabled, false,
-                      [self, action]
-                      {
-                          if (self != nullptr)
-                          {
-                              action (*self);
-                          }
-                      });
-    };
-    add (TRANS ("Open"), true, [path] (StartPage& page) { page.openProject (path); });
-    add (isFavorite ? TRANS ("Remove from favorites") : TRANS ("Add to favorites"), true,
-         [path, isFavorite] (StartPage& page)
-         {
-             page.library.setFavorite (path, !isFavorite);
-             page.refresh();
-         });
-    add (TRANS ("Show in folder"), file.existsAsFile(), [file] (StartPage&) { file.revealToUser(); });
-    menu.addSeparator();
-    add (TRANS ("Choose cover image..."), file.existsAsFile(),
-         [file] (StartPage& page) { juce::NullCheckedInvocation::invoke (page.onChooseCover, file); });
-    if (previews[path].cover.isValid())
-    {
-        add (TRANS ("Remove cover image"), file.existsAsFile(),
-             [file] (StartPage& page) { juce::NullCheckedInvocation::invoke (page.onRemoveCover, file); });
-    }
-    menu.addSeparator();
-    add (TRANS ("Remove from the list"), true,
+    ask (juce::MessageBoxOptions()
+             .withTitle (TRANS ("File not found"))
+             .withMessage (TRANS ("This song was moved, renamed or deleted:") + "\n" + path)
+             .withButton (juce::MessageBoxButtonOptions (TRANS ("Remove from the list"), 1))
+             .withButton (juce::MessageBoxButtonOptions (TRANS ("Keep"), 0).withRole (juce::MessageBoxButtonRole::cancel)),
          [path] (StartPage& page)
          {
              page.library.remove (path);
              page.refresh();
          });
+}
+
+void StartPage::askToDeleteGroup (const juce::String& id)
+{
+    const SongGroup* group = findGroup (id);
+    if (group == nullptr)
+        return;
+
+    ask (juce::MessageBoxOptions()
+             .withTitle (TRANS ("Delete this group?"))
+             .withMessage (group->name + "\n" + TRANS ("The songs themselves are kept."))
+             .withButton (juce::MessageBoxButtonOptions (TRANS ("Delete group"), 1))
+             .withButton (juce::MessageBoxButtonOptions (TRANS ("Keep"), 0).withRole (juce::MessageBoxButtonRole::cancel)),
+         [id] (StartPage& page)
+         {
+             page.library.removeGroup (id);
+             page.refresh();
+         });
+}
+
+juce::PopupMenu StartPage::createGroupChoices (const juce::String& path)
+{
+    juce::PopupMenu menu;
+    for (const SongGroup& group : shownGroups)
+    {
+        const bool contains = group.songs.contains (path);
+        juce::PopupMenu::Item item = createNameItem (group.name, guard (
+                                                                     [id = group.id, path, contains] (StartPage& page)
+                                                                     {
+                                                                         page.library.setInGroup (id, path, !contains);
+                                                                         page.refresh();
+                                                                     }));
+        item.setTicked (contains).setColour (group.colour);
+        menu.addItem (std::move (item));
+    }
+
+    menu.addSeparator();
+    menu.addItem (TRANS ("New group") + "...", guard ([path] (StartPage& page) { page.createGroup (path); }));
+    return menu;
+}
+
+void StartPage::createGroup (const juce::String& firstSong)
+{
+    const juce::String id = library.addGroup (TRANS ("New group"));
+    if (firstSong.isNotEmpty())
+    {
+        library.setInGroup (id, firstSong, true);
+    }
+    showTab (Tab::Groups);
+    renameGroup (id);
+}
+
+void StartPage::renameGroup (const juce::String& id)
+{
+    CoverCard* card = grid.findCard (id);
+    if (card == nullptr)
+        return;
+
+    scrollIntoView (viewport, card->getBounds().expanded (kMargin));
+    grid.renameCard (*card,
+                     [this, id] (const juce::String& name)
+                     {
+                         library.renameGroup (id, name);
+                         juce::MessageManager::callAsync (guard ([] (StartPage& page) { page.refresh(); }));
+                     });
+}
+
+void StartPage::chooseGroupCover (const juce::String& id)
+{
+    chooser = std::make_unique<juce::FileChooser> (
+        TRANS ("Choose cover image"), juce::File::getSpecialLocation (juce::File::userPicturesDirectory), "*.png;*.jpg;*.jpeg;*.gif");
+    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                          [this, id] (const juce::FileChooser& result)
+                          {
+                              const juce::File image = result.getResult();
+                              if (image == juce::File())
+                                  return;
+                              if (!library.setGroupCover (id, image))
+                              {
+                                  messageBox = juce::AlertWindow::showScopedAsync (
+                                      juce::MessageBoxOptions()
+                                          .withIconType (juce::MessageBoxIconType::WarningIcon)
+                                          .withTitle (TRANS ("Could not open the image"))
+                                          .withMessage (image.getFullPathName())
+                                          .withButton (juce::MessageBoxButtonOptions (TRANS ("OK"), 0).withRole (juce::MessageBoxButtonRole::cancel))
+                                          .withParentComponent (this),
+                                      nullptr);
+                              }
+                              refresh();
+                          });
+}
+
+void StartPage::showGroupMenu (const juce::String& id)
+{
+    grid.finishRenaming();
+    const SongGroup* group = findGroup (id);
+    if (group == nullptr)
+        return;
+
+    juce::PopupMenu menu;
+    menu.addItem (TRANS ("Open"), guard ([id] (StartPage& page) { page.showGroup (id); }));
+    menu.addItem (TRANS ("Rename"), guard ([id] (StartPage& page) { page.renameGroup (id); }));
+    const juce::Component::SafePointer<StartPage> self (this);
+    menu.addSubMenu (TRANS ("Colour"), createColourMenu ({kPatternColours.begin(), kPatternColours.end()},
+                                                         [self, id] (juce::Colour colour)
+                                                         {
+                                                             if (self != nullptr)
+                                                             {
+                                                                 self->library.setGroupColour (id, colour);
+                                                                 self->refresh();
+                                                             }
+                                                         }));
+    menu.addSeparator();
+    menu.addItem (TRANS ("Choose cover image..."), guard ([id] (StartPage& page) { page.chooseGroupCover (id); }));
+    const CoverCard* card = grid.findCard (id);
+    if (card != nullptr && card->getLook().cover.isValid())
+    {
+        menu.addItem (TRANS ("Remove cover image"), guard (
+                                                        [id] (StartPage& page)
+                                                        {
+                                                            page.library.removeGroupCover (id);
+                                                            page.refresh();
+                                                        }));
+    }
+    menu.addSeparator();
+    menu.addItem (TRANS ("Delete group"), guard ([id] (StartPage& page) { page.askToDeleteGroup (id); }));
     menu.showMenuAsync (juce::PopupMenu::Options().withMousePosition());
+}
+
+void StartPage::showSongMenu (const juce::String& path)
+{
+    const juce::File file (path);
+    const bool exists = file.existsAsFile();
+    juce::PopupMenu menu;
+    menu.addItem (TRANS ("Open"), guard ([path] (StartPage& page) { page.openProject (path); }));
+    menu.addSubMenu (TRANS ("Add to group"), createGroupChoices (path));
+    if (openGroupId.isNotEmpty())
+    {
+        menu.addItem (TRANS ("Remove from this group"), guard (
+                                                            [path, id = openGroupId] (StartPage& page)
+                                                            {
+                                                                page.library.setInGroup (id, path, false);
+                                                                page.refresh();
+                                                            }));
+    }
+    menu.addItem (TRANS ("Show in folder"), exists, false, [file] { file.revealToUser(); });
+    menu.addSeparator();
+    menu.addItem (TRANS ("Choose cover image..."), exists, false,
+                  guard ([file] (StartPage& page) { juce::NullCheckedInvocation::invoke (page.onChooseCover, file); }));
+    if (previews[path].cover.isValid())
+    {
+        menu.addItem (TRANS ("Remove cover image"), exists, false,
+                      guard ([file] (StartPage& page) { juce::NullCheckedInvocation::invoke (page.onRemoveCover, file); }));
+    }
+    if (currentTab == Tab::Recent)
+    {
+        menu.addSeparator();
+        menu.addItem (TRANS ("Remove from the list"), guard (
+                                                          [path] (StartPage& page)
+                                                          {
+                                                              page.library.removeRecent (path);
+                                                              page.refresh();
+                                                          }));
+    }
+    menu.showMenuAsync (juce::PopupMenu::Options().withMousePosition());
+}
+
+juce::String StartPage::getEmptyHint() const
+{
+    if (getNumCards() > 0)
+        return {};
+    if (currentTab == Tab::Recent)
+        return TRANS ("Songs you save or open will show up here");
+
+    return openGroupId.isEmpty() ? TRANS ("Groups keep songs together that belong together, for example an album.")
+                                 : TRANS ("This group is empty. Open the menu of a song and choose: Add to group");
 }
 
 void StartPage::paint (juce::Graphics& g)
@@ -450,23 +641,17 @@ void StartPage::paint (juce::Graphics& g)
     g.fillRect (pageArea.withWidth (kSidebarWidth));
     g.setColour (findColour (themeOutline));
     g.fillRect (pageArea.withTrimmedLeft (kSidebarWidth).withWidth (1));
-    if (getNumCards() == 0)
-    {
-        drawEmptyHint (g, pageArea.withTrimmedLeft (kSidebarWidth), TRANS ("Songs you save or open will show up here"),
-                       findColour (themeTextDim));
-    }
-}
+    drawEmptyHint (g, viewport.getBounds(), getEmptyHint(), findColour (themeTextDim));
 
-void StartPage::ShelfView::paint (juce::Graphics& g)
-{
-    g.setColour (findColour (themeText));
-    g.setFont (juce::FontOptions (20.0f, juce::Font::bold));
-    for (const Shelf& shelf : shelves)
+    const SongGroup* group = findGroup (openGroupId);
+    if (group != nullptr)
     {
-        if (!shelf.cards.empty())
-        {
-            g.drawText (shelf.title, kMargin, shelf.y, getWidth() - kMargin, kShelfHeaderHeight, juce::Justification::centredLeft);
-        }
+        juce::Rectangle<int> area = groupTitleArea;
+        g.setColour (group->colour);
+        g.fillRoundedRectangle (area.removeFromLeft (6).withSizeKeepingCentre (6, 24).toFloat(), 3.0f);
+        g.setColour (findColour (themeText));
+        g.setFont (juce::FontOptions (20.0f, juce::Font::bold));
+        g.drawText (group->name, area.withTrimmedLeft (10), juce::Justification::centredLeft);
     }
 }
 
@@ -484,29 +669,24 @@ void StartPage::resized()
     sidebar.removeFromTop (14);
     openTile->setBounds (sidebar.removeFromTop (kTileSize + kTileLabelHeight));
     demoButton.setBounds (sidebar.removeFromBottom (28));
-    viewport.setBounds (area.withTrimmedLeft (1));
-    layoutShelves();
+
+    area.removeFromLeft (1);
+    juce::Rectangle<int> tabs = area.removeFromTop (kTabsHeight).withTrimmedLeft (kMargin).removeFromBottom (kTabHeight + 6).withHeight (kTabHeight);
+    recentTab->setBounds (tabs.removeFromLeft (recentTab->getIdealWidth()));
+    tabs.removeFromLeft (kTabGap);
+    groupsTab->setBounds (tabs.removeFromLeft (groupsTab->getIdealWidth()));
+    area.removeFromTop (8);
+    if (backButton.isVisible())
+    {
+        juce::Rectangle<int> header = area.removeFromTop (kGroupHeaderHeight).withTrimmedLeft (kMargin);
+        backButton.setBounds (header.removeFromLeft (32).withSizeKeepingCentre (32, 32));
+        groupTitleArea = header.withTrimmedLeft (12);
+    }
+    viewport.setBounds (area);
+    layoutCards();
 }
 
-void StartPage::layoutShelves()
-{
-    const int width = viewport.getWidth() - viewport.getScrollBarThickness();
-    const int columns = juce::jmax (1, (width - kMargin * 2 + kCardGap) / (kCoverSize + kCardGap));
-    int y = kMargin / 2;
-    for (Shelf& shelf : shelves)
-    {
-        shelf.y = y;
-        y += kShelfHeaderHeight;
-        const int count = static_cast<int> (shelf.cards.size());
-        for (int i = 0; i < count; ++i)
-        {
-            shelf.cards[static_cast<size_t> (i)]->setBounds (kMargin + i % columns * (kCoverSize + kCardGap),
-                                                             y + i / columns * (kCardHeight + kCardGap), kCoverSize, kCardHeight);
-        }
-        y += (count + columns - 1) / columns * (kCardHeight + kCardGap);
-    }
-    shelfView.setSize (juce::jmax (1, width), y + kMargin / 2);
-}
+void StartPage::layoutCards() { grid.layout (viewport.getWidth() - viewport.getScrollBarThickness()); }
 
 juce::StringArray StartPage::getMenuBarNames() { return {TRANS ("File"), TRANS ("Edit"), TRANS ("View"), TRANS ("Help")}; }
 
@@ -515,8 +695,11 @@ juce::PopupMenu StartPage::getMenuForIndex (int index, const juce::String&)
     juce::PopupMenu menu;
     if (index == 0)
     {
-        menu.addItem (TRANS ("New") + " (Ctrl+N)", onNew);
-        menu.addItem (TRANS ("Open...") + " (Ctrl+O)", onOpen);
+        menu.addItem (createMenuItem (TRANS ("New"), "Ctrl+N").setAction (onNew));
+        menu.addItem (createMenuItem (TRANS ("Open..."), "Ctrl+O").setAction (onOpen));
+        menu.addSubMenu (TRANS ("Open recent"),
+                         createRecentMenu (shownRecents, [this] (const juce::File& file) { openProject (file.getFullPathName()); }),
+                         !shownRecents.isEmpty());
         menu.addItem (TRANS ("Open demo project"), onDemo);
         menu.addSeparator();
         menu.addItem (TRANS ("Quit"), [] { juce::JUCEApplication::getInstance()->systemRequestedQuit(); });
@@ -534,17 +717,15 @@ juce::PopupMenu StartPage::getMenuForIndex (int index, const juce::String&)
 
 std::vector<KeyTarget> StartPage::getKeyTargets()
 {
-    std::vector<KeyTarget> targets{makeKeyTarget (*this, *newTile), makeKeyTarget (*this, *openTile), makeKeyTarget (*this, demoButton)};
-    for (const Shelf& shelf : shelves)
+    std::vector<KeyTarget> targets{makeKeyTarget (*this, *newTile), makeKeyTarget (*this, *openTile), makeKeyTarget (*this, demoButton),
+                                   makeKeyTarget (*this, *recentTab), makeKeyTarget (*this, *groupsTab)};
+    if (backButton.isVisible())
     {
-        for (const std::unique_ptr<Card>& card : shelf.cards)
-        {
-            targets.push_back ({card.get(),
-                                getLocalArea (card.get(), card->getLocalBounds()),
-                                [this, path = card->getPath()] { openProject (path); },
-                                {},
-                                {}});
-        }
+        targets.push_back (makeKeyTarget (*this, backButton));
+    }
+    for (const std::unique_ptr<CoverCard>& card : grid.getCards())
+    {
+        targets.push_back ({card.get(), getLocalArea (card.get(), card->getLocalBounds()), card->onOpen, {}, {}});
     }
 
     return targets;
@@ -558,6 +739,11 @@ bool StartPage::handleNavigation (const juce::KeyPress& key)
     if (key.isKeyCode (juce::KeyPress::tabKey))
     {
         cursor.step (mods.isShiftDown() ? -1 : 1);
+        return true;
+    }
+    if (key == juce::KeyPress::escapeKey && openGroupId.isNotEmpty() && !cursor.isActive())
+    {
+        showTab (Tab::Groups);
         return true;
     }
     if (key == juce::KeyPress::escapeKey)

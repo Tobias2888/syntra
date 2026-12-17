@@ -42,11 +42,11 @@ bool isCover (const juce::ValueTree& node) { return node.hasType (kCover); }
 
 bool hasCover (Project& project) { return project.getUiState().getChildWithName (kCover).isValid(); }
 
-bool setCover (Project& project, const juce::File& imageFile, juce::UndoManager* undo)
+juce::MemoryBlock createCoverData (const juce::File& imageFile)
 {
     const juce::Image source = juce::ImageFileFormat::loadFrom (imageFile);
     if (source.isNull())
-        return false;
+        return {};
 
     const int side = juce::jmin (source.getWidth(), source.getHeight());
     const int size = juce::jmin (kCoverSize, side);
@@ -61,12 +61,18 @@ bool setCover (Project& project, const juce::File& imageFile, juce::UndoManager*
     juce::MemoryOutputStream data;
     juce::JPEGImageFormat format;
     format.setQuality (kJpegQuality);
-    if (!format.writeImageToStream (cover, data))
+    return format.writeImageToStream (cover, data) ? data.getMemoryBlock() : juce::MemoryBlock();
+}
+
+bool setCover (Project& project, const juce::File& imageFile, juce::UndoManager* undo)
+{
+    const juce::MemoryBlock data = createCoverData (imageFile);
+    if (data.isEmpty())
         return false;
 
     project.getUiState()
         .getOrCreateChildWithName (kCover, undo)
-        .setProperty (kImage, juce::Base64::toBase64 (data.getData(), data.getDataSize()), undo);
+        .setProperty (kImage, juce::Base64::toBase64 (data.getData(), data.getSize()), undo);
     return true;
 }
 
@@ -101,6 +107,12 @@ ProjectPreview loadProjectPreview (const juce::File& file, const ProjectPreview&
 
 void drawCover (juce::Graphics& g, juce::Rectangle<float> area, const juce::Image& cover, const juce::String& name, float corner)
 {
+    const float hue = static_cast<float> (static_cast<juce::uint32> (name.hashCode()) % 360u) / 360.0f;
+    drawCover (g, area, cover, juce::Colour::fromHSV (hue, 0.5f, 0.55f, 1.0f), corner);
+}
+
+void drawCover (juce::Graphics& g, juce::Rectangle<float> area, const juce::Image& cover, juce::Colour colour, float corner)
+{
     const juce::Graphics::ScopedSaveState state (g);
     juce::Path shape;
     shape.addRoundedRectangle (area, corner);
@@ -112,9 +124,7 @@ void drawCover (juce::Graphics& g, juce::Rectangle<float> area, const juce::Imag
         return;
     }
 
-    const float hue = static_cast<float> (static_cast<juce::uint32> (name.hashCode()) % 360u) / 360.0f;
-    const juce::Colour top = juce::Colour::fromHSV (hue, 0.5f, 0.55f, 1.0f);
-    g.setGradientFill ({top, area.getTopLeft(), top.withRotatedHue (0.08f).darker (0.8f), area.getBottomRight(), false});
+    g.setGradientFill ({colour, area.getTopLeft(), colour.withRotatedHue (0.08f).darker (0.8f), area.getBottomRight(), false});
     g.fillRect (area);
     g.setColour (juce::Colours::white.withAlpha (0.85f));
     const juce::Rectangle<float> iconArea = area.withSizeKeepingCentre (area.getWidth() * 0.5f, area.getHeight() * 0.5f);

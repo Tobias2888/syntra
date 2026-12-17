@@ -95,6 +95,106 @@ namespace
         addLine (path, 12.0f, 16.0f, 18.5f, 6.5f);
         return stroked (path);
     }
+
+    juce::Path createPencil()
+    {
+        juce::Path path;
+        path.startNewSubPath (4.0f, 20.0f);
+        path.lineTo (5.2f, 15.2f);
+        path.lineTo (16.2f, 4.2f);
+        path.lineTo (19.8f, 7.8f);
+        path.lineTo (8.8f, 18.8f);
+        path.closeSubPath();
+        addLine (path, 13.4f, 7.0f, 17.0f, 10.6f);
+        return stroked (path);
+    }
+
+    juce::Path createBrush()
+    {
+        juce::Path path;
+        path.addQuadrilateral (18.2f, 3.0f, 21.0f, 5.8f, 13.4f, 14.6f, 9.6f, 10.8f);
+        path.startNewSubPath (8.2f, 12.2f);
+        path.lineTo (12.0f, 16.0f);
+        path.cubicTo (12.4f, 20.4f, 7.0f, 21.2f, 2.8f, 20.4f);
+        path.cubicTo (5.6f, 18.6f, 4.0f, 13.0f, 8.2f, 12.2f);
+        path.closeSubPath();
+        return path;
+    }
+
+    juce::Path createSelect()
+    {
+        juce::Path path;
+        for (const float edge : {4.0f, 18.2f})
+        {
+            for (const float along : {4.0f, 10.2f, 16.4f})
+            {
+                path.addRectangle (along, edge, 3.6f, 1.8f);
+                path.addRectangle (edge, along, 1.8f, 3.6f);
+            }
+        }
+        return path;
+    }
+
+    juce::Path createSlice()
+    {
+        juce::Path path;
+        path.addRoundedRectangle (2.5f, 8.0f, 7.5f, 8.0f, 1.5f);
+        path.addRoundedRectangle (14.0f, 8.0f, 7.5f, 8.0f, 1.5f);
+        path.addRectangle (11.1f, 3.0f, 1.8f, 18.0f);
+        return path;
+    }
+
+    juce::Path createSlip()
+    {
+        juce::Path path;
+        addLine (path, 3.0f, 5.0f, 3.0f, 19.0f);
+        addLine (path, 21.0f, 5.0f, 21.0f, 19.0f);
+        addLine (path, 6.8f, 12.0f, 17.2f, 12.0f);
+        addLine (path, 9.6f, 9.0f, 6.8f, 12.0f);
+        path.lineTo (9.6f, 15.0f);
+        addLine (path, 14.4f, 9.0f, 17.2f, 12.0f);
+        path.lineTo (14.4f, 15.0f);
+        return stroked (path);
+    }
+
+    juce::Path createMute()
+    {
+        juce::Path crossed;
+        addLine (crossed, 15.5f, 9.0f, 21.0f, 15.0f);
+        addLine (crossed, 21.0f, 9.0f, 15.5f, 15.0f);
+        juce::Path path = stroked (crossed);
+        path.startNewSubPath (3.0f, 9.0f);
+        path.lineTo (7.0f, 9.0f);
+        path.lineTo (12.5f, 4.5f);
+        path.lineTo (12.5f, 19.5f);
+        path.lineTo (7.0f, 15.0f);
+        path.lineTo (3.0f, 15.0f);
+        path.closeSubPath();
+        return path;
+    }
+
+    juce::Path createWand()
+    {
+        juce::Path stick;
+        addLine (stick, 4.0f, 20.0f, 13.0f, 11.0f);
+        juce::Path path = stroked (stick);
+        path.addStar ({16.2f, 7.8f}, 4, 2.0f, 6.2f);
+        path.addStar ({7.0f, 6.5f}, 4, 1.0f, 3.2f);
+        path.addStar ({18.5f, 17.5f}, 4, 1.0f, 3.2f);
+        return path;
+    }
+
+    juce::Path createToPiano()
+    {
+        juce::Path path;
+        path.setUsingNonZeroWinding (false);
+        path.addRoundedRectangle (2.5f, 4.0f, 6.5f, 16.0f, 1.0f);
+        path.addRectangle (2.5f, 8.0f, 3.8f, 2.6f);
+        path.addRectangle (2.5f, 13.4f, 3.8f, 2.6f);
+        path.addTriangle (11.0f, 12.0f, 15.0f, 8.6f, 15.0f, 15.4f);
+        path.addRectangle (15.0f, 10.8f, 6.5f, 2.4f);
+        return path;
+    }
 } // namespace
 
 juce::Path createIcon (Icon icon)
@@ -178,6 +278,37 @@ juce::Path createIcon (Icon icon)
         path.addRectangle (18.6f, 3.8f, 1.4f, 11.5f);
         path.addQuadrilateral (9.6f, 5.8f, 20.0f, 3.8f, 20.0f, 7.0f, 9.6f, 9.0f);
         return path;
+    case Icon::Microphone:
+        path.addCentredArc (12.0f, 11.0f, 6.5f, 6.5f, 0.0f, juce::MathConstants<float>::halfPi, juce::MathConstants<float>::pi * 1.5f,
+                            true);
+        addLine (path, 12.0f, 17.5f, 12.0f, 21.0f);
+        addLine (path, 8.5f, 21.0f, 15.5f, 21.0f);
+        path = stroked (path);
+        path.addRoundedRectangle (8.5f, 2.0f, 7.0f, 12.5f, 3.5f);
+        return path;
+    case Icon::Transpose:
+        path.addEllipse (2.5f, 15.0f, 7.0f, 5.2f);
+        path.addRectangle (8.0f, 4.0f, 1.6f, 13.5f);
+        path.addTriangle (14.0f, 9.5f, 22.0f, 9.5f, 18.0f, 4.0f);
+        path.addTriangle (14.0f, 14.5f, 22.0f, 14.5f, 18.0f, 20.0f);
+        path.addRectangle (17.1f, 9.0f, 1.8f, 6.0f);
+        return path;
+    case Icon::Pencil:
+        return createPencil();
+    case Icon::Brush:
+        return createBrush();
+    case Icon::Select:
+        return createSelect();
+    case Icon::Slice:
+        return createSlice();
+    case Icon::Slip:
+        return createSlip();
+    case Icon::Mute:
+        return createMute();
+    case Icon::Wand:
+        return createWand();
+    case Icon::ToPiano:
+        return createToPiano();
     case Icon::Menu:
         for (const float y : {5.0f, 12.0f, 19.0f})
         {

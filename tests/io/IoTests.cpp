@@ -7,6 +7,7 @@
 #include "io/Render.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <juce_audio_formats/juce_audio_formats.h>
 
 using namespace syntra;
@@ -33,6 +34,55 @@ std::unique_ptr<Project> beatProject()
         list.addNote (i * 960, 240, 69, 1.0f, nullptr);
     return p;
 }
+
+class SlowInstrument final : public juce::AudioProcessor
+{
+public:
+    SlowInstrument() : AudioProcessor (BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo())) {}
+
+    const juce::String getName() const override { return "Slow"; }
+    void prepareToPlay (double, int) override {}
+    void releaseResources() override {}
+    double getTailLengthSeconds() const override { return 0.0; }
+    bool acceptsMidi() const override { return true; }
+    bool producesMidi() const override { return false; }
+    bool hasEditor() const override { return false; }
+    juce::AudioProcessorEditor* createEditor() override { return nullptr; }
+    int getNumPrograms() override { return 1; }
+    int getCurrentProgram() override { return 0; }
+    void setCurrentProgram (int) override {}
+    const juce::String getProgramName (int) override { return {}; }
+    void changeProgramName (int, const juce::String&) override {}
+    void getStateInformation (juce::MemoryBlock&) override {}
+    void setStateInformation (const void*, int) override {}
+
+    void processBlock (juce::AudioBuffer<float>& audio, juce::MidiBuffer& midi) override
+    {
+        for (const juce::MidiMessageMetadata metadata : midi)
+        {
+            const juce::MidiMessage message = metadata.getMessage();
+            if (message.isNoteOn())
+            {
+                playing = juce::Time::getMillisecondCounter() - created > kLoadingMs;
+            }
+            playing = playing && !message.isNoteOff() && !message.isAllSoundOff();
+        }
+        audio.clear();
+        if (!playing)
+            return;
+
+        for (int channel = 0; channel < audio.getNumChannels(); ++channel)
+        {
+            juce::FloatVectorOperations::fill (audio.getWritePointer (channel), 0.5f, audio.getNumSamples());
+        }
+    }
+
+private:
+    static constexpr juce::uint32 kLoadingMs = 400;
+
+    const juce::uint32 created = juce::Time::getMillisecondCounter();
+    bool playing = false;
+};
 } // namespace
 
 TEST_CASE (".snt save and load round trip", "[io]")
@@ -155,6 +205,59 @@ TEST_CASE ("Rendering a pattern produces sound of the right length", "[io][rende
     // the last half second of the tail is silent (release 150 ms, no looping into the tail)
     CHECK (out.getMagnitude (0, 48000 * 5 - 24000, 24000) == 0.0f);
     CHECK (p->getUndoManager().getNumActionsInCurrentTransaction() == 0); // source project untouched
+}
+
+TEST_CASE ("Renders do not start the first note again at the end", "[io][render]")
+{
+    const double bpm = GENERATE (97.0, 120.0, 130.0, 133.7);
+    const bool followsTempo = GENERATE (false, true);
+    INFO (bpm << " " << followsTempo);
+    const std::unique_ptr<Project> p = beatProject();
+    p->setBpm (bpm, nullptr);
+    p->addClip ("pattern", p->getCurrentPattern().getId(), 0, 0, 3840, nullptr);
+    if (followsTempo)
+    {
+        Automation tempo = p->addAutomation ("tempo", "Tempo", nullptr);
+        tempo.addPoint (0, static_cast<float> ((bpm - 20.0) / 280.0), nullptr);
+        p->addClip ("automation", tempo.getId(), 1, 0, 3840, nullptr);
+    }
+
+    io::RenderOptions options;
+    options.mode = followsTempo ? PlayMode::Song : PlayMode::Pattern;
+    options.tailSeconds = 1.0;
+    juce::AudioBuffer<float> out;
+    REQUIRE (io::renderToBuffer (*p, options, out).wasOk());
+    const int end = static_cast<int> (4.0 * 60.0 / bpm * 48000.0);
+    CHECK (std::abs (out.getNumSamples() - (end + 48000)) < 100);
+    CHECK (out.getMagnitude (0, 2000) > 0.01f);
+    CHECK (out.getMagnitude (end - 200, out.getNumSamples() - end + 200) < 0.001f);
+}
+
+TEST_CASE ("Renders wait for instruments that load in the background", "[io][render]")
+{
+    registerBuiltin ({"slow-test", "Slow", "Test", ProcessorKind::Instrument, [] { return std::make_unique<SlowInstrument>(); }});
+    const std::unique_ptr<Project> p = beatProject();
+    p->getChannels().front().setProcessorType ("builtin:slow-test", nullptr);
+
+    io::RenderOptions options;
+    options.mode = PlayMode::Pattern;
+    options.tailSeconds = 1.0;
+    juce::AudioBuffer<float> out;
+    REQUIRE (io::renderToBuffer (*p, options, out).wasOk());
+    CHECK (out.getNumSamples() == 48000 * 3);
+    CHECK (out.getMagnitude (0, 4800) > 0.1f);
+    CHECK (out.getMagnitude (48000 * 2, 48000) == 0.0f);
+}
+
+TEST_CASE ("Processors know that a render is offline", "[io][render]")
+{
+    registerCoreBuiltins();
+    const std::unique_ptr<Project> p = beatProject();
+    const juce::String id = p->getChannels().front().getId();
+    Engine live (p->getState(), p->getUndoManager(), {false, 48000.0, 512});
+    Engine offline (p->getState(), p->getUndoManager(), {false, 48000.0, 512, true});
+    CHECK_FALSE (live.getChannelProcessor (id)->isNonRealtime());
+    CHECK (offline.getChannelProcessor (id)->isNonRealtime());
 }
 
 TEST_CASE ("Rendering the song and to a WAV file", "[io][render]")

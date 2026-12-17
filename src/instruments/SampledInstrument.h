@@ -18,6 +18,7 @@ public:
     SampledInstrument();
 
     static juce::String createState (int bank, int program);
+    static int readBank (const juce::String& state);
     void setProgram (int newBank, int newProgram);
     void reload();
     bool isLoaded() const noexcept { return published.load() != nullptr; }

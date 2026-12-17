@@ -22,6 +22,18 @@ PluginView::PluginView (UiContext& c, const ProcessorPlace& p)
     , state (c.project.getState())
     , power (TRANS ("Effect on or off"), themeMeter)
     , mix (c, TRANS ("Effect mix"), {0.0, 1.0}, 1.0)
+    , ownPresets (
+          c, *this,
+          {[this] { return type; }, [this] { return getProcessorName (type); }, [this] { return captureProcessor (context, place); },
+           [this] (const juce::XmlElement& preset)
+           {
+               storeChanges();
+               applyProcessor (context, place, preset);
+               storedState = processor != nullptr ? encodeProcessorState (*processor) : juce::String();
+               changed = false;
+           },
+           [this] { return juce::Rectangle<int> (kMargin + 60, 6, juce::jmin (230, getWidth() - kMargin * 2 - 152), kHeaderHeight - 12); },
+           true})
 {
     if (isEffect())
     {
@@ -49,6 +61,7 @@ PluginView::PluginView (UiContext& c, const ProcessorPlace& p)
         child->setVisible (isEffect());
     }
 
+    ownPresets.getButton().setVisible (isEffect());
     state.addListener (&watcher);
     attach();
     modelChanged();
@@ -258,6 +271,8 @@ void PluginView::resized()
     {
         juce::Rectangle<int> header = getLocalBounds().withHeight (kHeaderHeight).reduced (kMargin, 0);
         power.setBounds (header.removeFromLeft (24).withSizeKeepingCentre (20, 20));
+        header.removeFromLeft (6);
+        ownPresets.getButton().setBounds (header.removeFromLeft (24).withSizeKeepingCentre (24, 26));
         mix.setBounds (header.removeFromRight (32).withSizeKeepingCentre (32, 32));
         mixLabel.setBounds (header.removeFromRight (60));
     }

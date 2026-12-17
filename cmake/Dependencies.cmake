@@ -52,6 +52,54 @@ CPMAddPackage(
 add_library(syntra-stretch INTERFACE)
 target_include_directories(syntra-stretch SYSTEM INTERFACE ${signalsmith-stretch_SOURCE_DIR} ${signalsmith-linear_SOURCE_DIR}/include)
 
+# Verovio (LGPL-3.0-or-later): music engraving for sheet music. Built without the importers SYNTRA does not need.
+CPMAddPackage(
+    NAME verovio
+    URL https://github.com/rism-digital/verovio/archive/refs/tags/version-6.4.1.tar.gz
+    URL_HASH SHA256=401e555ab19825d6843f662c8d4e40a310f0f63f349461d24b685d6e32209fbc
+    DOWNLOAD_ONLY YES)
+file(GLOB SYNTRA_VEROVIO_SOURCES CONFIGURE_DEPENDS
+    ${verovio_SOURCE_DIR}/src/*.cpp
+    ${verovio_SOURCE_DIR}/src/crc/*.cpp
+    ${verovio_SOURCE_DIR}/src/midi/*.cpp
+    ${verovio_SOURCE_DIR}/libmei/dist/*.cpp
+    ${verovio_SOURCE_DIR}/libmei/addons/*.cpp)
+add_library(syntra-verovio STATIC
+    ${SYNTRA_VEROVIO_SOURCES}
+    ${verovio_SOURCE_DIR}/src/json/jsonxx.cc
+    ${verovio_SOURCE_DIR}/src/pugi/pugixml.cpp)
+set(SYNTRA_VEROVIO_INCLUDES
+    ${verovio_SOURCE_DIR}/include
+    ${verovio_SOURCE_DIR}/include/crc
+    ${verovio_SOURCE_DIR}/include/json
+    ${verovio_SOURCE_DIR}/include/midi
+    ${verovio_SOURCE_DIR}/include/pugi
+    ${verovio_SOURCE_DIR}/include/tuning-library
+    ${verovio_SOURCE_DIR}/include/vrv
+    ${verovio_SOURCE_DIR}/include/zip
+    ${verovio_SOURCE_DIR}/libmei/dist
+    ${verovio_SOURCE_DIR}/libmei/addons)
+if(WIN32)
+    list(APPEND SYNTRA_VEROVIO_INCLUDES ${verovio_SOURCE_DIR}/include/win32)
+endif()
+target_include_directories(syntra-verovio SYSTEM PUBLIC ${SYNTRA_VEROVIO_INCLUDES})
+target_compile_definitions(syntra-verovio PUBLIC
+    NO_ABC_SUPPORT NO_DARMS_SUPPORT NO_GABC_SUPPORT NO_HUMDRUM_SUPPORT NO_PAE_SUPPORT NO_RUNTIME
+    RESOURCE_DIR="")
+if(MSVC)
+    target_compile_options(syntra-verovio PRIVATE /w /bigobj)
+else()
+    target_compile_options(syntra-verovio PRIVATE -w "$<$<CONFIG:Debug>:-O1>")
+endif()
+set(SYNTRA_NOTATION_FONTS ${CMAKE_BINARY_DIR}/notation/NotationFonts.zip)
+if(NOT EXISTS ${SYNTRA_NOTATION_FONTS})
+    file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/notation)
+    execute_process(
+        COMMAND ${CMAKE_COMMAND} -E tar cf ${SYNTRA_NOTATION_FONTS} --format=zip Bravura.xml Leipzig.xml Leipzig text
+        WORKING_DIRECTORY ${verovio_SOURCE_DIR}/data
+        COMMAND_ERROR_IS_FATAL ANY)
+endif()
+
 if(SYNTRA_BUILD_TESTS)
     # Catch2 v3 (BSL-1.0)
     CPMAddPackage(

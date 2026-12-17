@@ -1,5 +1,7 @@
 #include "ui/ChannelActions.h"
 
+#include "ui/Scale.h"
+
 namespace syntra
 {
 namespace
@@ -15,6 +17,7 @@ namespace
     const juce::Identifier kBlockRow ("ROW");
     const juce::Identifier kBlockLength ("blockLength");
     const juce::Identifier kBlockSteps ("steps");
+    const juce::Identifier kOnlyInClips ("onlyInClips");
 
     std::vector<Note> findNotes (Pattern& pattern, const juce::String& channelId, juce::int64 start, juce::int64 length)
     {
@@ -230,8 +233,13 @@ Channel cloneChannel (Project& project, const Channel& channel, juce::UndoManage
     clone.setVolume (channel.getVolume(), undo);
     clone.setPan (channel.getPan(), undo);
     clone.setPitch (channel.getPitch(), undo);
+    Scale::loadForChannel (project.getUiState(), channel.getId()).storeForChannel (project.getUiState(), clone.getId());
 
     juce::ValueTree tree = clone.getTree();
+    for (const juce::ValueTree& child : Channel (channel).getTree())
+    {
+        tree.appendChild (child.createCopy(), undo);
+    }
     juce::ValueTree parent = tree.getParent();
     parent.moveChild (parent.indexOf (tree), parent.indexOf (Channel (channel).getTree()) + 1, undo);
     return clone;
@@ -298,6 +306,39 @@ void addToPattern (Pattern pattern, const juce::String& channelId, juce::UndoMan
     }
 }
 
+void copyToPattern (const Pattern& source, const juce::String& sourceChannelId, Pattern target, const juce::String& targetChannelId,
+                    juce::UndoManager* undo)
+{
+    if (!target.isValid() || targetChannelId.isEmpty())
+        return;
+
+    const std::vector<NoteList> before = target.getNoteLists();
+    const bool isEmptyPattern = std::all_of (before.begin(), before.end(), [] (const NoteList& list) { return list.getNotes().empty(); });
+    NoteList copy = target.getNoteList (targetChannelId, true, undo);
+    const NoteList original = source.isValid() ? Pattern (source).getNoteList (sourceChannelId, false, nullptr) : NoteList();
+    if (!original.isValid() || original.getNotes().empty() || !copy.getNotes().empty())
+        return;
+
+    const juce::ValueTree from = NoteList (original).getTree();
+    juce::ValueTree to = copy.getTree();
+    for (int i = 0; i < from.getNumProperties(); ++i)
+    {
+        const juce::Identifier property = from.getPropertyName (i);
+        if (property != ids::channelId)
+        {
+            to.setProperty (property, from[property], undo);
+        }
+    }
+    for (const juce::ValueTree& child : from)
+    {
+        to.appendChild (child.createCopy(), undo);
+    }
+    if (isEmptyPattern && source.getLengthTicks() > target.getLengthTicks())
+    {
+        target.setLengthTicks (source.getLengthTicks(), undo);
+    }
+}
+
 void removeFromPattern (Pattern pattern, const juce::String& channelId, juce::UndoManager* undo)
 {
     NoteList list = pattern.isValid() ? pattern.getNoteList (channelId, false, undo) : NoteList();
@@ -322,6 +363,54 @@ void placeChannel (const Project& project, const Pattern& pattern, const Channel
 }
 
 void movePattern (Pattern pattern, int offset, juce::UndoManager* undo) { moveInParent (pattern.getTree(), offset, undo); }
+
+void moveListedPattern (const Project& project, const Pattern& pattern, int offset, juce::UndoManager* undo)
+{
+    const std::vector<Pattern> all = project.getPatterns();
+    const std::vector<Pattern> listed = getListedPatterns (project);
+    const std::ptrdiff_t target = std::find (listed.begin(), listed.end(), pattern) - listed.begin() + offset;
+    if (!juce::isPositiveAndBelow (target, static_cast<std::ptrdiff_t> (listed.size())))
+        return;
+
+    const std::vector<Pattern>::const_iterator from = std::find (all.begin(), all.end(), pattern);
+    const std::vector<Pattern>::const_iterator to = std::find (all.begin(), all.end(), listed[static_cast<size_t> (target)]);
+    movePattern (pattern, static_cast<int> (to - from), undo);
+}
+
+bool isListed (const Pattern& pattern) { return !static_cast<bool> (Pattern (pattern).getTree()[kOnlyInClips]); }
+
+void setListed (Pattern pattern, bool shouldBeListed, juce::UndoManager* undo)
+{
+    if (shouldBeListed)
+    {
+        pattern.getTree().removeProperty (kOnlyInClips, undo);
+    }
+    else
+    {
+        pattern.getTree().setProperty (kOnlyInClips, true, undo);
+    }
+}
+
+std::vector<Pattern> getListedPatterns (const Project& project)
+{
+    std::vector<Pattern> patterns = project.getPatterns();
+    std::erase_if (patterns, [] (const Pattern& pattern) { return !isListed (pattern); });
+    return patterns;
+}
+
+void removeUnusedPatterns (Project& project)
+{
+    const std::vector<Clip> clips = project.getClips();
+    for (const Pattern& pattern : project.getPatterns())
+    {
+        const bool isUsed = std::any_of (clips.begin(), clips.end(), [&pattern] (const Clip& clip)
+                                         { return clip.getKind() == "pattern" && clip.getRefId() == pattern.getId(); });
+        if (!isListed (pattern) && !isUsed)
+        {
+            project.removePattern (pattern.getId(), nullptr);
+        }
+    }
+}
 
 int getMoveOffset (int from, int insertionIndex) { return insertionIndex > from ? insertionIndex - from - 1 : insertionIndex - from; }
 

@@ -21,9 +21,13 @@ struct Preferences
 {
     LanguageChoice language = LanguageChoice::System;
     FollowMode followMode = FollowMode::Centre;
+    std::optional<FollowMode> notesFollowMode;
     bool playsSelectedPanel = true;
     bool hidesInactiveWindows = true;
     bool asksBeforeDeleting = false;
+    bool savesSounds = true;
+    bool loopsFromStartPoint = true;
+    bool slicesOnce = true;
     ScrollOptions scrolling;
     int scalePercent = 100;
     bool spacePauses = false;
@@ -34,9 +38,15 @@ struct Preferences
     bool findsPlugins = true;
     juce::StringArray pluginFolders;
     juce::File projectFolder = getDefaultProjectFolder();
+    juce::StringArray alternativeFolders;
+    bool mergesFolders = false;
     RecordingOptions recording;
 
     static juce::File getDefaultProjectFolder();
+    static bool isFolderAvailable (const juce::File& folder);
+    juce::File getActiveProjectFolder() const;
+    juce::StringArray getProjectFolders() const;
+    juce::File getPluginFolder() const;
 
     static Preferences load (const juce::PropertiesFile& file);
     void store (juce::PropertiesFile& file) const;

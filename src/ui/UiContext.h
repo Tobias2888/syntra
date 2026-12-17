@@ -107,6 +107,8 @@ public:
     std::function<void (const juce::String& channelId)> openInstrument;
     std::function<void()> showPluginSettings;
     std::function<void()> showAudioSettings;
+    std::function<juce::File()> findRecordingFolder;
+    juce::File getRecordingFolder() const;
     std::function<void (const juce::String& automationId)> showAutomation;
     std::function<void (const juce::MessageBoxOptions&, std::function<void (int)>)> showMessage;
     juce::ValueTree noteClipboard;
@@ -114,8 +116,11 @@ public:
     juce::ValueTree noteBlock;
     juce::ValueTree clipBlock;
     FollowMode followMode = FollowMode::Centre;
+    std::optional<FollowMode> notesFollowMode;
     bool playsSelectedPanel = true;
     bool asksBeforeDeleting = false;
+    bool loopsFromStartPoint = true;
+    bool slicesOnce = true;
     ScrollOptions scrolling;
     bool matchesTempo = true;
     StretchOptions stretching;
@@ -126,8 +131,8 @@ public:
     Recording recording;
     AutomationFollower automation;
 
-    Scale getScale() const { return Scale::load (project.getUiState()); }
-    void setScale (const Scale& scale) { scale.store (project.getUiState()); }
+    Scale getScale() const { return Scale::loadForChannel (project.getUiState(), getSelectedChannel().getId()); }
+    void setScale (const Scale& scale, juce::UndoManager* undo = nullptr);
 
 private:
     static constexpr int kMaxMeters = 128;
@@ -154,8 +159,10 @@ private:
     PlayMode getPlayMode() const;
     juce::String getLoopTarget (PlayMode mode) const;
     void sendLoop();
+    void sendLoopRestart();
     juce::int64 getRestartTick (PlayMode mode) const;
     void returnToStart();
+    void updateRecording();
     void adoptEngineLoop();
     void timerCallback() override;
     void mouseDown (const juce::MouseEvent& event) override;
@@ -167,6 +174,7 @@ private:
     std::optional<PlayMode> requestedMode;
     juce::Range<juce::int64> sentLoop;
     juce::Range<juce::int64> seenLoop;
+    juce::int64 sentLoopRestart = 0;
     juce::uint32 loopSentAt = 0;
     std::array<MeterReading, static_cast<size_t> (kMaxMeters)> meters;
     std::set<std::pair<juce::String, int>> notesDown;
@@ -191,6 +199,7 @@ public:
     virtual bool runCommand (EditCommand command);
     virtual bool enterPressed();
     virtual bool escapePressed();
+    virtual bool handleToolKey (const juce::KeyPress&) { return false; }
     virtual void hideKeyCursor() {}
 
 protected:

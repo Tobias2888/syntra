@@ -1,12 +1,17 @@
 #include "ui/Toolbar.h"
 
+#include "ui/AudioInputs.h"
 #include "ui/AutomationTargets.h"
+#include "ui/ChannelActions.h"
+#include "ui/TimeSignature.h"
+
 namespace syntra
 {
 namespace
 {
     constexpr int kButtonSize = 34;
     constexpr int kGap = 12;
+    constexpr int kMenuButtonWidth = 18;
 } // namespace
 
 class ModeSwitch final : public juce::Component, public juce::SettableTooltipClient
@@ -64,6 +69,7 @@ Toolbar::Toolbar (UiContext& c)
     , playButton (Icon::Play, TRANS ("Play or pause"))
     , stopButton (Icon::Stop, TRANS ("Stop and return to the start"))
     , recordButton (Icon::Record, TRANS ("Record") + " (Ctrl+R)")
+    , recordMenuButton (Icon::Expand, TRANS ("Choose what to record"))
     , metronomeButton (Icon::Metronome, TRANS ("Metronome") + " (Ctrl+M)")
     , tempo (c, TRANS ("Tempo"), {10.0, 999.0}, 0.1, 130.0, 1.0)
     , previousPattern (Icon::Previous, TRANS ("Previous pattern") + " (-)")
@@ -83,6 +89,7 @@ Toolbar::Toolbar (UiContext& c)
     stopButton.onClick = [this] { context.rewind(); };
     recordButton.setActiveColour (findColour (themeWarning));
     recordButton.onClick = [this] { context.toggleRecording(); };
+    recordMenuButton.onClick = [this] { showRecordMenu (context, recordMenuButton, recordMenuButton.getLocalBounds()); };
     metronomeButton.onClick = [this] { context.recording.toggleMetronome(); };
     setSpacePauses (false);
 
@@ -95,11 +102,18 @@ Toolbar::Toolbar (UiContext& c)
     attachTarget (context, tempo, [] { return juce::String ("tempo"); });
     attachTarget (context, masterVolume, [] { return juce::String ("master/volume"); });
 
+    signatureButton.setWantsKeyboardFocus (false);
+    signatureButton.setTooltip (TRANS ("Time signature: how many beats a bar has"));
+    signatureButton.onClick = [this]
+    {
+        createTimeSignatureMenu (context).showMenuAsync (
+            juce::PopupMenu::Options().withTargetComponent (signatureButton).withParentComponent (getTopLevelComponent()));
+    };
     patternBox.setWantsKeyboardFocus (false);
     patternBox.setTooltip (TRANS ("Selected pattern"));
     patternBox.onChange = [this]
     {
-        const std::vector<Pattern> patterns = context.project.getPatterns();
+        const std::vector<Pattern> patterns = getListedPatterns (context.project);
         const int index = patternBox.getSelectedItemIndex();
         if (juce::isPositiveAndBelow (index, static_cast<int> (patterns.size())))
         {
@@ -119,10 +133,10 @@ Toolbar::Toolbar (UiContext& c)
         ToggleSweep::add (*button, "panels", [button] { return button->getToggleState(); }, button->onClick);
     }
 
-    for (juce::Component* child :
-         std::initializer_list<juce::Component*>{modeSwitch.get(), &playButton, &stopButton, &recordButton, &metronomeButton, &tempo,
-                                                 &patternBox, &previousPattern, &nextPattern, &browserButton, &playlistButton, &rackButton,
-                                                 &pianoButton, &mixerButton, &instrumentButton, &masterVolume, &masterMeter})
+    for (juce::Component* child : std::initializer_list<juce::Component*>{
+             modeSwitch.get(), &playButton, &stopButton, &recordButton, &recordMenuButton, &metronomeButton, &tempo, &signatureButton,
+             &patternBox, &previousPattern, &nextPattern, &browserButton, &playlistButton, &rackButton, &pianoButton, &mixerButton,
+             &instrumentButton, &masterVolume, &masterMeter})
     {
         addAndMakeVisible (child);
     }
@@ -164,7 +178,7 @@ void Toolbar::setSpacePauses (bool spacePauses)
     const juce::String space = " (" + TRANS ("Space") + ")";
     const juce::String ctrlSpace = " (" + TRANS ("Ctrl+Space") + ")";
     playButton.setTooltip (TRANS ("Play or pause") + (spacePauses ? space : ctrlSpace) + "\n" +
-                           TRANS ("R starts over while it is playing."));
+                           TRANS ("Shift+R starts over while it is playing."));
     stopButton.setTooltip (TRANS ("Stop and return to the start") + (spacePauses ? ctrlSpace : space));
 }
 
@@ -213,12 +227,14 @@ void Toolbar::resized()
     place (playButton, kButtonSize, kButtonSize);
     place (stopButton, kButtonSize, kButtonSize);
     place (recordButton, kButtonSize, kButtonSize);
+    place (recordMenuButton, kMenuButtonWidth, kButtonSize);
     place (metronomeButton, kButtonSize, kButtonSize);
     area.removeFromLeft (kGap);
     positionArea = area.removeFromLeft (124).withSizeKeepingCentre (124, kButtonSize);
     area.removeFromLeft (kGap);
     place (tempo, 62, 28);
     tempoLabelArea = area.removeFromLeft (28);
+    place (signatureButton, 48, 28);
     area.removeFromLeft (kGap);
     place (previousPattern, 24, 28);
     place (patternBox, 150, 28);
@@ -242,8 +258,9 @@ void Toolbar::modelChanged()
 {
     const Pattern selected = context.getSelectedPattern();
     patternBox.clear (juce::dontSendNotification);
+    patternBox.setTextWhenNothingSelected (selected.getName());
     int id = 1;
-    for (const Pattern& pattern : context.project.getPatterns())
+    for (const Pattern& pattern : getListedPatterns (context.project))
     {
         patternBox.addItem (pattern.getName().isEmpty() ? juce::String ("-") : pattern.getName(), id);
         if (pattern == selected)
@@ -253,6 +270,10 @@ void Toolbar::modelChanged()
         ++id;
     }
 
+    signatureButton.setButtonText (formatTimeSignature (context.project));
+    const bool usesMicrophone = hasArmedInsert (context.project);
+    recordButton.setIcon (usesMicrophone ? Icon::Microphone : Icon::Record);
+    recordButton.setTooltip ((usesMicrophone ? TRANS ("Record the microphone") : TRANS ("Record notes")) + " (Ctrl+R)");
     valuesChanged();
 }
 
@@ -296,7 +317,7 @@ void Toolbar::timerCallback()
 
 void Toolbar::stepPattern (int direction)
 {
-    const std::vector<Pattern> patterns = context.project.getPatterns();
+    const std::vector<Pattern> patterns = getListedPatterns (context.project);
     const int index = patternBox.getSelectedItemIndex() + direction;
     if (juce::isPositiveAndBelow (index, static_cast<int> (patterns.size())))
     {

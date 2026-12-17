@@ -26,7 +26,34 @@ void storeProcessorStates (Project& project, EngineFacade& engine)
             }
 }
 
-juce::Result saveProject (Project& project, const juce::File& file, EngineFacade* engine)
+namespace
+{
+    juce::Result writeArchive (const juce::String& xml, const juce::StringArray& sounds, const juce::File& file, SoundStorage storage)
+    {
+        juce::TemporaryFile temp (file);
+        {
+            juce::FileOutputStream out (temp.getFile());
+            if (!out.openedOk())
+                return juce::Result::fail ("Could not write " + temp.getFile().getFullPathName());
+
+            juce::ZipFile::Builder zip;
+            zip.addEntry (std::make_unique<juce::MemoryInputStream> (xml.toRawUTF8(), xml.getNumBytesAsUTF8(), true), 9, "project.xml",
+                          juce::Time::getCurrentTime());
+            addSounds (zip, sounds, file, storage == SoundStorage::InSong);
+            if (!zip.writeToStream (out, nullptr))
+                return juce::Result::fail ("Could not write the project archive");
+            out.flush();
+            if (out.getStatus().failed())
+                return out.getStatus();
+        }
+
+        if (!temp.overwriteTargetFileWithTemporary())
+            return juce::Result::fail ("Could not replace " + file.getFullPathName());
+        return juce::Result::ok();
+    }
+} // namespace
+
+juce::Result saveProject (Project& project, const juce::File& file, EngineFacade* engine, SoundStorage storage)
 {
     if (file.hasFileExtension ("flp"))
         return juce::Result::fail ("SYNTRA does not write FL Studio projects; save as .snt instead");
@@ -40,28 +67,15 @@ juce::Result saveProject (Project& project, const juce::File& file, EngineFacade
     if (!file.getParentDirectory().createDirectory())
         return juce::Result::fail ("Could not create folder " + file.getParentDirectory().getFullPathName());
 
-    juce::TemporaryFile temp (file);
-    {
-        juce::FileOutputStream out (temp.getFile());
-        if (!out.openedOk())
-            return juce::Result::fail ("Could not write " + temp.getFile().getFullPathName());
+    const juce::StringArray sounds = findSoundPaths (project);
+    const juce::Result written = writeArchive (xml, sounds, file, storage);
+    if (written.wasOk() || sounds.isEmpty() || storage == SoundStorage::LinksOnly)
+        return written;
 
-        juce::ZipFile::Builder zip;
-        zip.addEntry (std::make_unique<juce::MemoryInputStream> (xml.toRawUTF8(), xml.getNumBytesAsUTF8(), true), 9, "project.xml",
-                      juce::Time::getCurrentTime());
-        if (!zip.writeToStream (out, nullptr))
-            return juce::Result::fail ("Could not write the project archive");
-        out.flush();
-        if (out.getStatus().failed())
-            return out.getStatus();
-    }
-
-    if (!temp.overwriteTargetFileWithTemporary())
-        return juce::Result::fail ("Could not replace " + file.getFullPathName());
-    return juce::Result::ok();
+    return writeArchive (xml, {}, file, SoundStorage::LinksOnly);
 }
 
-std::unique_ptr<Project> loadProject (const juce::File& file, juce::String& error)
+std::unique_ptr<Project> loadProject (const juce::File& file, juce::String& error, const SoundFinder& findMoved)
 {
     if (!file.existsAsFile())
     {
@@ -103,7 +117,12 @@ std::unique_ptr<Project> loadProject (const juce::File& file, juce::String& erro
         xml = file.loadFileAsString(); // plain XML
     }
 
-    return Project::fromXmlString (xml, error);
+    std::unique_ptr<Project> project = Project::fromXmlString (xml, error);
+    if (project != nullptr)
+    {
+        restoreSounds (*project, zip, findMoved);
+    }
+    return project;
 }
 
 // ---- Autosaver -----------------------------------------------------------------------------------
@@ -136,7 +155,7 @@ juce::File Autosaver::saveIfNeeded()
     if (!dirty)
         return {};
     const auto file = getAutosaveFile();
-    const auto result = saveProject (project, file, engine);
+    const auto result = saveProject (project, file, engine, SoundStorage::LinksOnly);
     if (result.failed())
     {
         DBG ("Autosave failed: " << result.getErrorMessage());

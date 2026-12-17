@@ -3,8 +3,10 @@
 #include "mcp/ToolRegistry.h"
 #include "ui/BrowserPanel.h"
 #include "ui/EffectWindows.h"
+#include "ui/ExportView.h"
 #include "ui/Preferences.h"
 #include "ui/SettingsView.h"
+#include "ui/SongImport.h"
 #include "ui/SongTabs.h"
 #include "ui/Toolbar.h"
 #include "ui/Workspace.h"
@@ -16,7 +18,7 @@ namespace syntra
 class MainComponent final : public juce::Component, public mcp::UiBridge, private juce::MenuBarModel
 {
 public:
-    static constexpr int kMenuHeight = 26;
+    static constexpr int kMenuHeight = 36;
 
     MainComponent (Project& project, EngineFacade& engine);
     ~MainComponent() override;
@@ -25,8 +27,12 @@ public:
     {
         std::function<void()> newProject;
         std::function<void()> open;
+        std::function<juce::StringArray()> getRecentSongs;
+        std::function<void (const juce::File&)> openRecent;
         std::function<void()> save;
         std::function<void()> saveAs;
+        std::function<void()> import;
+        std::function<juce::String()> getSongName;
         std::function<void()> openDemo;
         std::function<void()> chooseCover;
         std::function<void()> closeSong;
@@ -40,6 +46,9 @@ public:
     std::function<void (const Preferences&)> onPreferencesChanged;
     void setPreferences (const Preferences& newPreferences);
     void showSettings (SettingsView::Page page = SettingsView::Page::General);
+    void showExport();
+    void importFile (const juce::File& file);
+    void showImportResult (const ImportResult& result);
 
     std::function<void()> onActivated;
     void setSongTabs (SongTabs& tabs);
@@ -87,6 +96,7 @@ private:
     bool handleArrow (const juce::KeyPress& key);
     bool handleShortcut (const juce::KeyPress& key);
     void updatePanelButtons();
+    void importSound (const juce::File& file);
     void undo (bool redo);
     void renameSelection();
 
@@ -100,6 +110,8 @@ private:
     std::map<int, juce::String> heldKeys;
     bool restartHeld = false;
     Preferences preferences;
+    ExportChoices exportChoices;
     juce::Component::SafePointer<juce::DialogWindow> settingsWindow;
+    juce::Component::SafePointer<juce::DialogWindow> exportWindow;
 };
 } // namespace syntra

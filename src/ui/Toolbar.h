@@ -37,8 +37,10 @@ private:
     IconButton playButton;
     IconButton stopButton;
     IconButton recordButton;
+    IconButton recordMenuButton;
     IconButton metronomeButton;
     ValueBox tempo;
+    juce::TextButton signatureButton;
     juce::ComboBox patternBox;
     IconButton previousPattern;
     IconButton nextPattern;

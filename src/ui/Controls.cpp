@@ -48,8 +48,13 @@ void ParameterSlider::showValue (double value)
 
 juce::String ParameterSlider::getTooltip()
 {
-    const juce::String value = editName + " (" + getTextFromValue (getValue()) + ")";
-    return hint.isEmpty() ? value : value + "\n" + hint;
+    juce::StringArray lines{editName + " (" + getTextFromValue (getValue()) + ")", hint};
+    if (onMenu != nullptr)
+    {
+        lines.add (TRANS ("Right click resets, Ctrl+right click shows more"));
+    }
+    lines.removeEmptyStrings();
+    return lines.joinIntoString ("\n");
 }
 
 void ParameterSlider::mouseDown (const juce::MouseEvent& event)
@@ -78,7 +83,7 @@ void ParameterSlider::mouseDown (const juce::MouseEvent& event)
     }
     if (dragging || !isEnabled())
         return;
-    if (onMenu != nullptr)
+    if (event.mods.isCtrlDown() && onMenu != nullptr)
     {
         onMenu();
         return;
@@ -389,7 +394,13 @@ NameEditor::NameEditor()
     setIndents (4, 2);
     onReturnKey = [this] { finish (true); };
     onEscapeKey = [this] { finish (false); };
-    onFocusLost = [this] { finish (true); };
+    onFocusLost = [this]
+    {
+        if (!hasKeyboardFocus (true))
+        {
+            finish (true);
+        }
+    };
 }
 
 void NameEditor::open (juce::Rectangle<int> area, const juce::String& name, std::function<void (const juce::String&)> newOnRename)

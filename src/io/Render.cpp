@@ -2,12 +2,18 @@
 
 #include "engine/Engine.h"
 #include "engine/Sequence.h"
+#include "io/InstrumentWarmUp.h"
 
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <juce_dsp/juce_dsp.h>
 
 namespace syntra::io
 {
+namespace
+{
+    constexpr int kWaitMs = 10;
+}
+
 juce::var AudioStats::toVar() const
 {
     auto* o = new juce::DynamicObject();
@@ -33,100 +39,215 @@ juce::int64 renderLengthTicks (const Project& project, const RenderOptions& opti
     return juce::jmax ((juce::int64) 0, end - juce::jmax ((juce::int64) 0, options.startTick));
 }
 
-juce::Result renderToBuffer (const Project& source, const RenderOptions& options, juce::AudioBuffer<float>& out)
+OfflineRender::OfflineRender (const Project& source, const RenderOptions& o) : project (source.getStateCopy()), options (o)
 {
-    Project project (source.getStateCopy());
+    result = prepare();
+    finished = result.failed();
+}
+
+OfflineRender::~OfflineRender() = default;
+
+juce::Result OfflineRender::prepare()
+{
     if (options.mode == PlayMode::Pattern && options.patternId.isNotEmpty())
     {
         if (!project.findPattern (options.patternId).isValid())
             return juce::Result::fail ("Unknown pattern id: " + options.patternId);
+
         project.setCurrentPattern (options.patternId);
     }
 
-    const auto ticks = renderLengthTicks (project, options);
+    const juce::int64 ticks = renderLengthTicks (project, options);
     if (ticks <= 0 && options.tailSeconds <= 0.0)
         return juce::Result::fail ("Nothing to render");
 
-    Engine engine (project.getState(), project.getUndoManager(), {false, options.sampleRate, Engine::kInternalBlockSize});
-    engine.setPlayMode (options.mode);
-    if (options.mode == PlayMode::Song && options.startTick > 0)
-        engine.setPositionTicks (options.startTick);
-    engine.play();
+    for (const Automation& automation : project.getAutomations())
+    {
+        if (automation.getTarget() != "tempo" || options.mode == PlayMode::Pattern)
+            continue;
 
-    const auto maxSamples = (juce::int64) (options.sampleRate * 60 * 60);
-    const int tailSamples = (int) std::ceil (options.tailSeconds * options.sampleRate);
-    constexpr int block = 512;
-    juce::AudioBuffer<float> scratch (2, block);
+        for (const Clip& clip : project.getClips())
+        {
+            followsTempo = followsTempo || (clip.getKind() == "automation" && clip.getRefId() == automation.getId());
+        }
+    }
 
-    // Tempo automation makes the length depend on the tempo curve: then follow the transport until it reaches
-    // the end; otherwise compute the exact length from the constant tempo.
-    bool tempoAutomated = false;
-    for (auto& a : project.getAutomations())
-        if (a.getTarget() == "tempo")
-            for (auto& c : project.getClips())
-                tempoAutomated |= c.getKind() == "automation" && c.getRefId() == a.getId();
-
-    if (!tempoAutomated || options.mode == PlayMode::Pattern)
+    maxSamples = static_cast<juce::int64> (options.sampleRate * 60 * 60);
+    tailLeft = static_cast<int> (std::ceil (options.tailSeconds * options.sampleRate));
+    if (!followsTempo)
     {
         const double samplesPerTick = options.sampleRate * 60.0 / (project.getBpm() * kPpq);
-        const auto musical = (juce::int64) std::ceil ((double) ticks * samplesPerTick);
-        const auto numSamples = musical + tailSamples;
+        const juce::int64 numMusical = static_cast<juce::int64> (std::ceil (static_cast<double> (ticks) * samplesPerTick));
+        const juce::int64 numSamples = numMusical + tailLeft;
+        musicalSamples = juce::jmax ((juce::int64) 0, numMusical - 1);
         if (numSamples <= 0)
             return juce::Result::fail ("Nothing to render");
         if (numSamples > maxSamples)
             return juce::Result::fail ("Render longer than one hour");
 
-        out.setSize (2, (int) numSamples);
-        out.clear();
-        bool stopped = false;
-        for (juce::int64 pos = 0; pos < numSamples;)
-        {
-            // stop exactly at the end of the musical part so the tail does not loop back to the start
-            if (!stopped && pos >= musical)
-            {
-                engine.stop();
-                stopped = true;
-            }
-            const auto limit = stopped ? numSamples : musical;
-            const int n = (int) juce::jmin ((juce::int64) block, limit - pos);
-            juce::AudioBuffer<float> view (scratch.getArrayOfWritePointers(), 2, n);
-            engine.renderOffline (view);
-            for (int ch = 0; ch < 2; ++ch)
-                out.copyFrom (ch, (int) pos, view, ch, 0, n);
-            pos += n;
-        }
-        return juce::Result::ok();
+        audio.setSize (2, static_cast<int> (numSamples));
+        audio.clear();
     }
 
-    const auto endTick = juce::jmax ((juce::int64) 0, options.startTick) + ticks;
-    std::vector<float> left, right;
-    auto append = [&] (int n)
+    const EngineOptions engineOptions{false, options.sampleRate, Engine::kInternalBlockSize, true};
+    engine = std::make_unique<Engine> (project.getState(), project.getUndoManager(), engineOptions);
+    engine->setPlayMode (options.mode);
+    startTick = juce::jmax ((juce::int64) 0, options.startTick);
+    endTick = startTick + ticks;
+    if (options.mode == PlayMode::Song && startTick > 0)
     {
-        juce::AudioBuffer<float> view (scratch.getArrayOfWritePointers(), 2, n);
-        engine.renderOffline (view);
-        left.insert (left.end(), view.getReadPointer (0), view.getReadPointer (0) + n);
-        right.insert (right.end(), view.getReadPointer (1), view.getReadPointer (1) + n);
-    };
-
-    auto last = engine.getTransportState().tick;
-    for (;;)
-    {
-        append (block);
-        const auto now = engine.getTransportState().tick;
-        if (now >= endTick || now < last) // reached the end (or wrapped to the loop start)
-            break;
-        last = now;
-        if ((juce::int64) left.size() > maxSamples)
-            return juce::Result::fail ("Render longer than one hour");
+        engine->setPositionTicks (startTick);
     }
-    engine.stop();
-    for (int done = 0; done < tailSamples; done += block)
-        append (juce::jmin (block, tailSamples - done));
-
-    out.setSize (2, (int) left.size());
-    out.copyFrom (0, 0, left.data(), (int) left.size());
-    out.copyFrom (1, 0, right.data(), (int) right.size());
+    lastTick = startTick;
+    const juce::String patternId = options.mode == PlayMode::Pattern ? project.getCurrentPattern().getId() : juce::String();
+    warmUp = std::make_unique<InstrumentWarmUp> (project, *engine, options.sampleRate, patternId);
     return juce::Result::ok();
+}
+
+void OfflineRender::start()
+{
+    warmUp = nullptr;
+    engine->play();
+    lastTick = engine->getTransportState().tick;
+}
+
+bool OfflineRender::isWaiting() const { return warmUp != nullptr && warmUp->isWaiting(); }
+
+double OfflineRender::getProgress() const
+{
+    if (finished)
+        return 1.0;
+    if (!followsTempo)
+        return static_cast<double> (position) / juce::jmax (1, audio.getNumSamples());
+
+    return juce::jlimit (
+        0.0, 1.0, static_cast<double> (lastTick - startTick) / static_cast<double> (juce::jmax ((juce::int64) 1, endTick - startTick)));
+}
+
+void OfflineRender::advance()
+{
+    if (finished)
+        return;
+
+    if (warmUp != nullptr && !warmUp->isFinished())
+    {
+        warmUp->advance();
+        return;
+    }
+    if (warmUp != nullptr)
+    {
+        start();
+    }
+
+    if (followsTempo)
+    {
+        advanceWithTempo();
+    }
+    else
+    {
+        advanceFixed();
+    }
+}
+
+void OfflineRender::advanceFixed()
+{
+    if (!stopped && position >= musicalSamples)
+    {
+        engine->stop();
+        stopped = true;
+    }
+
+    const juce::int64 limit = stopped ? audio.getNumSamples() : musicalSamples;
+    const int numSamples = static_cast<int> (juce::jmin ((juce::int64) kBlockSize, limit - position));
+    juce::AudioBuffer<float> view (scratch.getArrayOfWritePointers(), 2, numSamples);
+    engine->renderOffline (view);
+    for (int channel = 0; channel < 2; ++channel)
+    {
+        audio.copyFrom (channel, static_cast<int> (position), view, channel, 0, numSamples);
+    }
+    position += numSamples;
+    finished = position >= audio.getNumSamples();
+}
+
+void OfflineRender::appendBlock (int numSamples)
+{
+    juce::AudioBuffer<float> view (scratch.getArrayOfWritePointers(), 2, numSamples);
+    engine->renderOffline (view);
+    left.insert (left.end(), view.getReadPointer (0), view.getReadPointer (0) + numSamples);
+    right.insert (right.end(), view.getReadPointer (1), view.getReadPointer (1) + numSamples);
+}
+
+int OfflineRender::getSamplesBeforeEnd() const
+{
+    const double ticksPerSample = engine->getTransportState().bpm / 60.0 * kPpq / options.sampleRate;
+    const double samplesLeft = static_cast<double> (endTick - lastTick - 1) / ticksPerSample;
+    return static_cast<int> (juce::jlimit (0.0, static_cast<double> (kBlockSize), samplesLeft / 2.0));
+}
+
+void OfflineRender::advanceWithTempo()
+{
+    if (!stopped)
+    {
+        const int numSamples = getSamplesBeforeEnd();
+        if (numSamples > 0)
+        {
+            appendBlock (numSamples);
+            lastTick = engine->getTransportState().tick;
+            if (static_cast<juce::int64> (left.size()) > maxSamples)
+            {
+                fail ("Render longer than one hour");
+            }
+            return;
+        }
+
+        engine->stop();
+        stopped = true;
+        lastTick = endTick;
+    }
+    else
+    {
+        const int numSamples = juce::jmin (kBlockSize, tailLeft);
+        appendBlock (numSamples);
+        tailLeft -= numSamples;
+    }
+
+    if (tailLeft <= 0)
+    {
+        finishWithTempo();
+    }
+}
+
+void OfflineRender::finishWithTempo()
+{
+    const int numSamples = static_cast<int> (left.size());
+    audio.setSize (2, numSamples);
+    audio.copyFrom (0, 0, left.data(), numSamples);
+    audio.copyFrom (1, 0, right.data(), numSamples);
+    finished = true;
+}
+
+void OfflineRender::fail (const juce::String& message)
+{
+    result = juce::Result::fail (message);
+    finished = true;
+}
+
+juce::Result renderToBuffer (const Project& source, const RenderOptions& options, juce::AudioBuffer<float>& out)
+{
+    OfflineRender render (source, options);
+    while (!render.isFinished())
+    {
+        render.advance();
+        if (render.isWaiting())
+        {
+            juce::Thread::sleep (kWaitMs);
+        }
+    }
+    if (render.getResult().wasOk())
+    {
+        out = std::move (render.getAudio());
+    }
+    return render.getResult();
 }
 
 juce::Result renderToWavFile (const Project& project, const RenderOptions& options, const juce::File& wav, AudioStats* stats)

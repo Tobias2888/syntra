@@ -14,6 +14,7 @@ struct FlpImportResult
     juce::String flVersion;
     int numChannels = 0, numPatterns = 0, numNotes = 0, numClips = 0;
     juce::StringArray log; // replaced or skipped parts, for the user
+    juce::StringArray missingFiles;
 };
 
 /** A new project from an .flp file; nullptr and `error` on failure. */

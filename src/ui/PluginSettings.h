@@ -28,6 +28,7 @@ private:
     void refresh();
     void toggleSearch();
     void chooseFolder();
+    void chooseInstaller();
     void changed();
     juce::String getStatus() const;
 
@@ -44,9 +45,13 @@ private:
     std::unique_ptr<FolderRows> folderRows;
     juce::ListBox folderList;
     juce::TextButton addButton;
+    juce::TextButton openButton;
+    juce::TextButton installButton;
     std::unique_ptr<juce::FileChooser> chooser;
     juce::Rectangle<int> introArea;
     juce::Rectangle<int> statusArea;
+    juce::Rectangle<int> ownFolderArea;
+    juce::Rectangle<int> windowsArea;
     juce::Rectangle<int> folderTitleArea;
 };
 } // namespace syntra

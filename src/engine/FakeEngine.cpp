@@ -19,9 +19,11 @@ namespace
 
         void play() override
         {
+            stopAtLoopEnd();
             if (playing)
                 return;
             playing = true;
+            recordingEnd = -1;
             startMs = juce::Time::getMillisecondCounterHiRes();
             startTick = tick;
         }
@@ -48,11 +50,13 @@ namespace
             loopEnd = e;
         }
 
+        void setLoopRestart (int64_t t) override { loopRestart = t; }
         void setRecordArmed (bool b) override { recordArmed = b; }
         void setMetronome (bool) override {}
 
         TransportState getTransportState() const override
         {
+            stopAtLoopEnd();
             TransportState s;
             s.playing = playing;
             s.recording = playing && recordArmed;
@@ -61,6 +65,7 @@ namespace
             s.mode = mode;
             s.loopStart = loopStart;
             s.loopEnd = loopEnd;
+            s.recordingEnd = recordingEnd;
             return s;
         }
 
@@ -124,14 +129,32 @@ namespace
     private:
         double bpm() const { return Project (project).getBpm(); }
 
+        int64_t unloopedTick() const
+        {
+            const double elapsedSec = (juce::Time::getMillisecondCounterHiRes() - startMs) * 0.001;
+            return startTick + (int64_t) (elapsedSec * bpm() / 60.0 * kPpq);
+        }
+
+        void stopAtLoopEnd() const
+        {
+            if (!playing || !recordArmed || loopEnd <= loopStart || unloopedTick() < loopEnd)
+                return;
+
+            playing = false;
+            recordingEnd = loopEnd;
+            tick = loopStart;
+        }
+
         int64_t currentTick() const
         {
             if (!playing)
                 return tick;
-            const double elapsedSec = (juce::Time::getMillisecondCounterHiRes() - startMs) * 0.001;
-            auto t = startTick + (int64_t) (elapsedSec * bpm() / 60.0 * kPpq);
+            int64_t t = unloopedTick();
             if (loopEnd > loopStart && t >= loopEnd)
-                t = loopStart + (t - loopStart) % (loopEnd - loopStart);
+            {
+                const int64_t restart = loopRestart > loopStart && loopRestart < loopEnd ? loopRestart : loopStart;
+                t = restart + (t - loopEnd) % (loopEnd - restart);
+            }
             return t;
         }
 
@@ -144,9 +167,12 @@ namespace
         juce::ValueTree project;
         juce::AudioDeviceManager deviceManager;
         std::map<juce::String, Entry> processors;
-        bool playing = false, recordArmed = false;
+        mutable bool playing = false;
+        bool recordArmed = false;
         PlayMode mode = PlayMode::Pattern;
-        int64_t tick = 0, startTick = 0, loopStart = 0, loopEnd = 0;
+        mutable int64_t tick = 0;
+        mutable int64_t recordingEnd = -1;
+        int64_t startTick = 0, loopStart = 0, loopEnd = 0, loopRestart = 0;
         double startMs = 0.0;
     };
 } // namespace

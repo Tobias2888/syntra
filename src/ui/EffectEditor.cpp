@@ -2,6 +2,7 @@
 
 #include "fx/Effects.h"
 #include "ui/EffectSpecs.h"
+#include "ui/PluginLibrary.h"
 #include "ui/ProcessorEdit.h"
 
 namespace syntra
@@ -24,6 +25,15 @@ EffectEditor::EffectEditor (UiContext& c, int insert, int slot)
     , power (TRANS ("Effect on or off"), themeMeter)
     , previousPreset (Icon::Previous, TRANS ("Previous preset"))
     , nextPreset (Icon::Next, TRANS ("Next preset"))
+    , ownPresets (c, *this,
+                  {[this] { return findSlot().getProcessorType(); }, [this] { return getProcessorName (findSlot().getProcessorType()); },
+                   [this] { return captureProcessor (context, place); },
+                   [this] (const juce::XmlElement& preset)
+                   {
+                       applyProcessor (context, place, preset);
+                       refresh();
+                   },
+                   [this] { return juce::Rectangle<int> (kMargin + 32, 6, 257, kHeaderHeight - 12); }, true})
     , mix (c, TRANS ("Effect mix"), {0.0, 1.0}, 1.0)
     , controls (c, *this)
 {
@@ -369,6 +379,7 @@ std::vector<KeyTarget> EffectEditor::getKeyTargets()
         targets.push_back (makeKeyTarget (*this, presetBox));
         targets.push_back (makeKeyTarget (*this, nextPreset));
     }
+    targets.push_back (makeKeyTarget (*this, ownPresets.getButton()));
     if (mix.isVisible())
     {
         targets.push_back (makeKeyTarget (*this, mix));
@@ -413,6 +424,8 @@ void EffectEditor::resized()
     presetBox.setBounds (header.removeFromLeft (200).withSizeKeepingCentre (200, 26));
     header.removeFromLeft (3);
     nextPreset.setBounds (header.removeFromLeft (24).withSizeKeepingCentre (24, 26));
+    header.removeFromLeft (6);
+    ownPresets.getButton().setBounds (header.removeFromLeft (24).withSizeKeepingCentre (24, 26));
     mix.setBounds (header.removeFromRight (34).withSizeKeepingCentre (34, 34));
     mixLabel.setBounds (header.removeFromRight (60));
 

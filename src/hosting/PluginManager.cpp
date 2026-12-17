@@ -38,6 +38,14 @@ void PluginManager::loadLv2Bundle (const juce::String& bundlePath)
         }
 }
 
+juce::StringArray PluginManager::getEnvironment (const juce::String& fileOrIdentifier) const
+{
+    if (windowsPlugins.isBridge (fileOrIdentifier))
+        return windowsPlugins.getEnvironment();
+
+    return pluginDocuments.getEnvironment (fileOrIdentifier);
+}
+
 juce::String PluginManager::processorTypeFor (const juce::PluginDescription& d)
 {
     return "plugin:" + d.pluginFormatName + ":" + d.fileOrIdentifier + ":" + juce::String (d.uniqueId);
@@ -69,6 +77,8 @@ juce::File PluginManager::getScannerExecutable() const
 
 PluginManager::ScanResult PluginManager::scanFile (const juce::String& formatName, const juce::String& fileOrIdentifier, int timeoutMs)
 {
+    const juce::StringArray environment = getEnvironment (fileOrIdentifier);
+    const ScopedEnvironment scope (environment);
     ScanResult result;
     const auto exe = getScannerExecutable();
 
@@ -116,7 +126,14 @@ PluginManager::ScanResult PluginManager::scanFile (const juce::String& formatNam
     // its output, so a plugin that hangs (licence dialog, network check) cannot block the scan.
     juce::TemporaryFile resultFile (".xml");
     juce::ChildProcess child;
-    if (!child.start (juce::StringArray{exe.getFullPathName(), formatName, fileOrIdentifier, resultFile.getFile().getFullPathName()}, 0))
+    juce::StringArray command;
+    if (!environment.isEmpty())
+    {
+        command.add ("env");
+        command.addArray (environment);
+    }
+    command.addArray (juce::StringArray{exe.getFullPathName(), formatName, fileOrIdentifier, resultFile.getFile().getFullPathName()});
+    if (!child.start (command, 0))
     {
         result.error = "Could not start " + exe.getFullPathName();
         return result;
@@ -151,6 +168,62 @@ PluginManager::ScanResult PluginManager::scanFile (const juce::String& formatNam
     return result;
 }
 
+juce::StringArray PluginManager::findPluginFiles (juce::AudioPluginFormat& format, const juce::StringArray& extraFolders)
+{
+    juce::FileSearchPath paths = format.getDefaultLocationsToSearch();
+    for (const juce::String& folder : extraFolders)
+    {
+        paths.add (juce::File (folder));
+    }
+    windowsPlugins.addInstallFolders (paths, format.getName());
+    paths.removeRedundantPaths();
+
+    const juce::StringArray files = format.searchPathsForPlugins (paths, true, true);
+    return windowsPlugins.replaceWithBridges (files, format.getName());
+}
+
+bool PluginManager::hasWindowsPlugins (const juce::StringArray& extraFolders)
+{
+    for (juce::AudioPluginFormat* format : formatManager.getFormats())
+    {
+        if (format->getName() == "LV2")
+            continue;
+
+        juce::FileSearchPath paths = format->getDefaultLocationsToSearch();
+        for (const juce::String& folder : extraFolders)
+        {
+            paths.add (juce::File (folder));
+        }
+        windowsPlugins.addInstallFolders (paths, format->getName());
+        for (const juce::String& file : format->searchPathsForPlugins (paths, true, true))
+        {
+            if (WindowsPlugins::findWindowsBinary (juce::File (file)) != juce::File())
+                return true;
+        }
+    }
+
+    return false;
+}
+
+bool PluginManager::isWindowsPlugin (const juce::String& processorType) const
+{
+    juce::String format, file;
+    int uid = 0;
+    return parseProcessorType (processorType, format, file, uid) && windowsPlugins.isBridge (file);
+}
+
+void PluginManager::removeMissingPlugins()
+{
+    windowsPlugins.removeStaleBridges();
+    for (const juce::PluginDescription& plugin : knownPlugins.getTypes())
+    {
+        if (plugin.pluginFormatName == "LV2" || juce::File (plugin.fileOrIdentifier).exists())
+            continue;
+
+        knownPlugins.removeType (plugin);
+    }
+}
+
 int PluginManager::scanAll (const juce::StringArray& extraFolders, std::function<void (int, int, const juce::String&)> progress)
 {
     struct Job
@@ -159,12 +232,10 @@ int PluginManager::scanAll (const juce::StringArray& extraFolders, std::function
         juce::String file;
     };
     std::vector<Job> jobs;
+    removeMissingPlugins();
     for (auto* format : formatManager.getFormats())
     {
-        auto paths = format->getDefaultLocationsToSearch();
-        for (auto& f : extraFolders)
-            paths.add (juce::File (f));
-        for (auto& file : format->searchPathsForPlugins (paths, true, true))
+        for (auto& file : findPluginFiles (*format, extraFolders))
             if (!knownPlugins.isListingUpToDate (file, *format) && !knownPlugins.getBlacklistedFiles().contains (file))
                 jobs.push_back ({format, file});
     }
@@ -199,6 +270,12 @@ std::unique_ptr<juce::AudioPluginInstance> PluginManager::createInstance (const 
         return nullptr;
     }
 
+    if (!windowsPlugins.canLoad (file))
+    {
+        error = "Plugin not found: " + file;
+        return nullptr;
+    }
+
     auto find = [&]() -> std::optional<juce::PluginDescription>
     {
         for (auto& d : knownPlugins.getTypes())
@@ -221,6 +298,7 @@ std::unique_ptr<juce::AudioPluginInstance> PluginManager::createInstance (const 
         return nullptr;
     }
 
+    const ScopedEnvironment environment (getEnvironment (file));
     if (formatName == "LV2")
         if (auto it = lv2Bundles.find (file); it != lv2Bundles.end())
             loadLv2Bundle (it->second); // make sure the bundle is known to the LV2 world

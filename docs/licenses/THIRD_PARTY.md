@@ -13,6 +13,31 @@ Licenses last verified against the upstream projects on 2026-12-15.
 - Attribution: Copyright (c) 2016 The Inter Project Authors (https://github.com/rsms/inter)
 - Notes: Regular and SemiBold, in resources/fonts/.
 
+## Built into the program
+
+### Bravura
+
+- License: [OFL-1.1](https://github.com/rism-digital/verovio/blob/version-6.4.1/fonts/README.md)
+- Homepage: <https://github.com/steinbergmedia/bravura>
+- Source: <https://github.com/rism-digital/verovio/tree/version-6.4.1/fonts/Bravura>
+- Attribution: Designed by Daniel Spreadbury (Steinberg)
+- Notes: Only the table of symbol names, as shipped with Verovio 6.4.1.
+
+### Leipzig
+
+- License: [OFL-1.1](https://github.com/rism-digital/verovio/blob/version-6.4.1/fonts/README.md)
+- Homepage: <https://github.com/rism-digital/leipzig>
+- Source: <https://github.com/rism-digital/verovio/tree/version-6.4.1/fonts/Leipzig>
+- Attribution: Created by Etienne Darbellay, Jean-Francois Marti, Laurent Pugin, and Klaus Rettinghaus
+- Notes: Music symbols in sheet music, as shipped with Verovio 6.4.1.
+
+### Verovio 6.4.1
+
+- License: [LGPL-3.0-or-later](https://github.com/rism-digital/verovio/blob/version-6.4.1/COPYING.LESSER)
+- Homepage: <https://www.verovio.org/>
+- Source: <https://github.com/rism-digital/verovio/tree/version-6.4.1>
+- Notes: Engraves the sheet music. Unmodified, linked statically.
+
 ## Core content (always in the installer)
 
 ### FluidR3 GM 3.1
@@ -225,6 +250,22 @@ Licenses last verified against the upstream projects on 2026-12-15.
 - Homepage: <https://versilian-studios.com/vsco-community/>
 - Attribution: VSCO 2: Community Edition by Versilian Studios / Sam Gossner and Ivy Audio / Simon Dalzell
 - Notes: Strings, brass, woodwinds and percussion with SFZ mappings, pinned to a commit of the SFZ branch. Credit is requested, not required.
+
+### Wine 9.21
+
+- License: [LGPL-2.1-or-later](https://gitlab.winehq.org/wine/wine/-/blob/wine-9.21/LICENSE)
+- Homepage: <https://www.winehq.org/>
+- Source: <https://gitlab.winehq.org/wine/wine/-/tree/wine-9.21>
+- Attribution: Copyright (c) 1993-2024 the Wine project authors. Build by Kron4ek (https://github.com/Kron4ek/Wine-Builds)
+- Notes: Runs Windows plugins on Linux, downloaded when needed. Keep 9.21: yabridge 5.1.1 loses the mouse from 9.22 on. SYNTRA completes WaitForVBlank in dxgi.dll after unpacking (src/content/WindowsRuntime.cpp), the offsets belong to this exact file.
+
+### yabridge 5.1.1
+
+- License: [GPL-3.0-or-later](https://github.com/robbert-vdh/yabridge/blob/5.1.1/COPYING)
+- Homepage: <https://github.com/robbert-vdh/yabridge>
+- Source: <https://github.com/robbert-vdh/yabridge/tree/5.1.1>
+- Attribution: Copyright (c) 2020-2024 Robbert van der Helm
+- Notes: Connects Windows plugins to Linux hosts, downloaded together with Wine.
 
 ## Open source without a usable official binary (not shipped yet)
 

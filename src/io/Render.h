@@ -4,6 +4,16 @@
 #include "engine/EngineFacade.h"
 #include "model/Model.h"
 
+namespace syntra
+{
+class Engine;
+}
+
+namespace syntra::io
+{
+class InstrumentWarmUp;
+}
+
 namespace syntra::io
 {
 struct RenderOptions
@@ -30,6 +40,52 @@ struct AudioStats
     float peakDb() const { return juce::Decibels::gainToDecibels (peak, -100.0f); }
     float rmsDb() const { return juce::Decibels::gainToDecibels (rms, -100.0f); }
     juce::var toVar() const;
+};
+
+class OfflineRender final
+{
+public:
+    OfflineRender (const Project& source, const RenderOptions& options);
+    ~OfflineRender();
+
+    const juce::Result& getResult() const noexcept { return result; }
+    bool isFinished() const noexcept { return finished; }
+    bool isWaiting() const;
+    double getProgress() const;
+    void advance();
+    juce::AudioBuffer<float>& getAudio() noexcept { return audio; }
+
+private:
+    juce::Result prepare();
+    void start();
+    void advanceFixed();
+    void advanceWithTempo();
+    void appendBlock (int numSamples);
+    int getSamplesBeforeEnd() const;
+    void finishWithTempo();
+    void fail (const juce::String& message);
+
+    static constexpr int kBlockSize = 512;
+
+    Project project;
+    RenderOptions options;
+    juce::AudioBuffer<float> audio;
+    juce::AudioBuffer<float> scratch{2, kBlockSize};
+    std::unique_ptr<Engine> engine;
+    std::unique_ptr<InstrumentWarmUp> warmUp;
+    juce::int64 startTick = 0;
+    juce::int64 endTick = 0;
+    juce::int64 lastTick = 0;
+    juce::int64 maxSamples = 0;
+    juce::int64 musicalSamples = 0;
+    juce::int64 position = 0;
+    int tailLeft = 0;
+    bool followsTempo = false;
+    bool stopped = false;
+    bool finished = false;
+    std::vector<float> left;
+    std::vector<float> right;
+    juce::Result result = juce::Result::ok();
 };
 
 /** Renders the project into `out` (resized to stereo and the right length). The project is

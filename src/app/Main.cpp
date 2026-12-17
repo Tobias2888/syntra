@@ -4,6 +4,7 @@
 #include "engine/ProcessorRegistry.h"
 #include "hosting/PluginManager.h"
 #include "instruments/Instruments.h"
+#include "instruments/MovedSounds.h"
 #include "io/AppSettings.h"
 #include "io/ProjectFile.h"
 #include "mcp/McpServer.h"
@@ -11,17 +12,23 @@
 #include "ui/AboutView.h"
 #include "ui/Assets.h"
 #include "ui/ChangeTracker.h"
+#include "ui/ChannelActions.h"
 #include "ui/CoverImage.h"
 #include "ui/DemoProject.h"
+#include "ui/FolderMerge.h"
 #include "ui/HorizontalScroll.h"
 #include "ui/Localisation.h"
 #include "ui/MainComponent.h"
 #include "ui/PluginLibrary.h"
+#include "ui/SongOpener.h"
+#include "ui/ProjectLibrary.h"
+#include "ui/SongImport.h"
 #include "ui/StartPage.h"
 #include "ui/SyntraLookAndFeel.h"
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
+#include <cstdlib>
 #include <iostream>
 
 namespace syntra
@@ -148,7 +155,7 @@ public:
         juce::StringArray projects;
         for (const juce::String& path : files)
         {
-            if (path.endsWithIgnoreCase (io::kProjectExtension))
+            if (path.endsWithIgnoreCase (io::kProjectExtension) || isImportedSong (juce::File (path)))
             {
                 projects.add (path);
             }
@@ -209,6 +216,58 @@ struct Song
     }
 };
 
+class InstanceLock
+{
+public:
+    InstanceLock()
+    {
+        const juce::String user = juce::String::toHexString (juce::SystemStats::getLogonName().hashCode64());
+        for (int i = 0; i < kNumSlots; ++i)
+        {
+            slots.push_back (std::make_unique<juce::InterProcessLock> ("SYNTRA-" + user + "-" + juce::String (i)));
+        }
+        for (size_t i = 0; i < slots.size() && !ownSlot.has_value(); ++i)
+        {
+            if (slots[i]->enter (0))
+            {
+                ownSlot = i;
+            }
+        }
+    }
+
+    ~InstanceLock()
+    {
+        if (ownSlot.has_value())
+        {
+            slots[*ownSlot]->exit();
+        }
+    }
+
+    bool isOnlyInstance() const
+    {
+        if (!ownSlot.has_value())
+            return false;
+
+        for (size_t i = 0; i < slots.size(); ++i)
+        {
+            if (i == *ownSlot)
+                continue;
+            if (!slots[i]->enter (0))
+                return false;
+
+            slots[i]->exit();
+        }
+
+        return true;
+    }
+
+private:
+    static constexpr int kNumSlots = 16;
+
+    std::vector<std::unique_ptr<juce::InterProcessLock>> slots;
+    std::optional<size_t> ownSlot;
+};
+
 class SyntraApplication final : public juce::JUCEApplication, public mcp::Host
 {
 public:
@@ -218,6 +277,9 @@ public:
 
     void initialise (const juce::String& commandLine) override
     {
+#if JUCE_LINUX
+        setenv ("GTK_USE_PORTAL", "1", 0);
+#endif
         setLanguage (getSystemLanguage());
         lookAndFeel = std::make_unique<SyntraLookAndFeel>();
         juce::LookAndFeel::setDefaultLookAndFeel (lookAndFeel.get());
@@ -244,6 +306,47 @@ public:
         juce::Desktop::getInstance().setGlobalScaleFactor (static_cast<float> (preferences.scalePercent) / 100.0f);
         PluginManager::getInstance().loadFrom (*settings); // known plugins (scan results)
         horizontalScroll = std::make_unique<HorizontalScroll>();
+        instanceLock = std::make_unique<InstanceLock>();
+        setProjectFolders (preferences.getProjectFolders());
+
+        const juce::File file = juce::File::getCurrentWorkingDirectory().getChildFile (commandLine.unquoted().trim());
+        std::vector<FileMove> moves;
+        if (preferences.mergesFolders && instanceLock->isOnlyInstance())
+        {
+            moves = planFolderMerge (preferences.projectFolder, preferences.alternativeFolders);
+        }
+        if (moves.empty())
+        {
+            showMainWindow (file);
+            return;
+        }
+
+        merger = std::make_unique<FolderMerger> (std::move (moves));
+        merger->onFinished = [this, file] (const std::vector<FileMove>& moved, int numFailed)
+        { later ([this, file, moved, numFailed] { finishMerge (file, moved, numFailed); }); };
+        merger->launchThread();
+    }
+
+    void finishMerge (juce::File file, const std::vector<FileMove>& moved, int numFailed)
+    {
+        merger = nullptr;
+        ProjectLibrary library (settings->getProperties());
+        for (const FileMove& move : moved)
+        {
+            library.rename (move.source.getFullPathName(), move.target.getFullPathName());
+            file = file == move.source ? move.target : file;
+        }
+
+        showMainWindow (file);
+        if (numFailed > 0)
+        {
+            showError (TRANS ("Some files could not be moved"),
+                       TRANS ("They are still in the alternative folders. SYNTRA tries again the next time it starts."));
+        }
+    }
+
+    void showMainWindow (const juce::File& file)
+    {
         mainWindow = std::make_unique<MainWindow> ("SYNTRA");
         createShell();
         updateView();
@@ -253,10 +356,9 @@ public:
         mainWindow->focusContent();
         findPlugins();
 
-        const juce::String path = commandLine.unquoted().trim();
-        if (path.endsWithIgnoreCase (io::kProjectExtension))
+        if (file.hasFileExtension (io::kProjectExtension) || isImportedSong (file))
         {
-            openProject (juce::File::getCurrentWorkingDirectory().getChildFile (path));
+            openProject (file);
         }
 
         startMcpServer();
@@ -265,6 +367,8 @@ public:
 
     void shutdown() override
     {
+        merger = nullptr;
+        songOpener.stop();
         if (settings != nullptr)
         {
             PluginLibrary::getInstance().shutDown();
@@ -287,6 +391,7 @@ public:
             settings->save();
         }
         settings = nullptr;
+        instanceLock = nullptr;
         juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
         lookAndFeel = nullptr;
     }
@@ -304,11 +409,17 @@ public:
 
     void setProjectFile (const juce::File& file) override { markSaved (getServedSong(), file); }
 
-    juce::File getExportFolder() const override { return preferences.projectFolder.getChildFile ("Exports"); }
+    juce::File getExportFolder() const override { return preferences.getActiveProjectFolder().getChildFile (kExportsFolder); }
 
     juce::Array<juce::File> getAllowedFolders() const override
     {
-        return {preferences.projectFolder, juce::File::getSpecialLocation (juce::File::userMusicDirectory)};
+        juce::Array<juce::File> folders{preferences.projectFolder, juce::File::getSpecialLocation (juce::File::userMusicDirectory)};
+        for (const juce::String& folder : preferences.alternativeFolders)
+        {
+            folders.add (juce::File (folder));
+        }
+
+        return folders;
     }
 
     juce::String replaceProject (std::unique_ptr<Project> newProject, const juce::File& file) override
@@ -381,6 +492,7 @@ private:
         const std::optional<int> replacedId =
             active != nullptr && active->untouched && !active->changes->hasChanges() && !isEmpty ? activeId : std::nullopt;
         activateSong (std::nullopt, false);
+        relinkMovedSounds (*project);
 
         std::unique_ptr<Song> song = std::make_unique<Song>();
         song->id = nextSongId++;
@@ -444,6 +556,9 @@ private:
     {
         std::unique_ptr<SongShell> created = std::make_unique<SongShell> (settings->getProperties());
         shell = created.get();
+        songOpener.load = [this] (const juce::File& file) { return loadSong (file); };
+        songOpener.finish = [this] (std::unique_ptr<Project> project, const juce::File& file) { addSong (std::move (project), file); };
+        songOpener.showLoading = [this] (const juce::File& file, const juce::String& text) { showLoading (file, text); };
         shell->startPage.onNew = [this] { later ([this] { newSong(); }); };
         shell->startPage.onOpen = [this] { later ([this] { chooseProject(); }); };
         shell->startPage.onDemo = [this] { later ([this] { openDemo(); }); };
@@ -452,7 +567,7 @@ private:
         {
             for (const juce::String& path : paths)
             {
-                later ([this, path] { openProject (juce::File (path)); });
+                later ([this, path] { openDroppedFile (juce::File (path)); });
             }
         };
         shell->startPage.onOpenProject = [this] (const juce::File& file) { later ([this, file] { openProject (file); }); };
@@ -662,6 +777,8 @@ private:
     void findPlugins()
     {
         PluginLibrary& library = PluginLibrary::getInstance();
+        library.findPluginFolder = [this] { return preferences.getPluginFolder(); };
+        library.getPluginFolder();
         library.onFinished = [this]
         {
             PluginManager::getInstance().saveTo (*settings);
@@ -678,7 +795,7 @@ private:
         Engine* engine = dynamic_cast<Engine*> (song.engine.get());
         if (engine != nullptr)
         {
-            engine->setRecordingFolder (preferences.projectFolder.getChildFile ("Recordings"));
+            engine->setRecordingFolder ([this] { return preferences.getActiveProjectFolder().getChildFile (kRecordingsFolder); });
         }
     }
 
@@ -687,6 +804,8 @@ private:
         const Preferences previous = std::exchange (preferences, changed);
         preferences.store (settings->getProperties());
         settings->save();
+        setProjectFolders (preferences.getProjectFolders());
+        PluginLibrary::getInstance().getPluginFolder();
         for (const std::unique_ptr<Song>& song : songs)
         {
             updateRecordingFolder (*song);
@@ -757,8 +876,16 @@ private:
         MainComponent::FileActions actions;
         actions.newProject = [this] { later ([this] { newSong(); }); };
         actions.open = [this] { later ([this] { chooseProject(); }); };
+        actions.getRecentSongs = [this] { return ProjectLibrary (settings->getProperties()).getRecents(); };
+        actions.openRecent = [this] (const juce::File& file) { later ([this, file] { openProject (file); }); };
         actions.save = [this, id] { save (id, {}); };
         actions.saveAs = [this, id] { saveAs (id, {}); };
+        actions.import = [this, id] { chooseImport (id); };
+        actions.getSongName = [this, id]
+        {
+            const Song* song = findSong (id);
+            return song != nullptr ? song->getName() : juce::String();
+        };
         actions.openDemo = [this] { later ([this] { openDemo(); }); };
         actions.chooseCover = [this, id] { chooseCover (id); };
         actions.closeSong = [this, id] { later ([this, id] { closeSong (id); }); };
@@ -869,7 +996,7 @@ private:
         }
 
         juce::String error;
-        const std::unique_ptr<Project> stored = io::loadProject (file, error);
+        const std::unique_ptr<Project> stored = io::loadProject (file, error, findMovedSound);
         if (stored == nullptr)
         {
             showError (TRANS ("Could not open the project"), error);
@@ -878,7 +1005,7 @@ private:
         if (!applyCover (*stored, image, nullptr))
             return;
 
-        const juce::Result result = io::saveProject (*stored, file);
+        const juce::Result result = io::saveProject (*stored, file, nullptr, getSoundStorage());
         if (result.failed())
         {
             showError (TRANS ("Could not save the project"), result.getErrorMessage());
@@ -916,7 +1043,8 @@ private:
 
     void chooseProject()
     {
-        chooser = std::make_unique<juce::FileChooser> (TRANS ("Open project"), getStartFolder(), getProjectWildcard());
+        chooser =
+            std::make_unique<juce::FileChooser> (TRANS ("Open project"), getStartFolder(), getProjectWildcard() + ";" + getSongWildcard());
         chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
                               [this] (const juce::FileChooser& result)
                               {
@@ -927,8 +1055,66 @@ private:
                               });
     }
 
+    void chooseImport (int id)
+    {
+        chooser = std::make_unique<juce::FileChooser> (TRANS ("Import"), getStartFolder(), getImportWildcard());
+        chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                              [this, id] (const juce::FileChooser& result)
+                              {
+                                  if (result.getResult().existsAsFile())
+                                  {
+                                      importInto (id, result.getResult());
+                                  }
+                              });
+    }
+
+    void openDroppedFile (const juce::File& file)
+    {
+        if (isImportedSong (file) && activeId.has_value())
+        {
+            importInto (*activeId, file);
+            return;
+        }
+
+        openProject (file);
+    }
+
+    void importInto (int id, const juce::File& file)
+    {
+        Song* song = findSong (id);
+        if (song == nullptr)
+            return;
+        if (findImportKind (file) == ImportKind::FlStudio)
+        {
+            openImported (file);
+            return;
+        }
+
+        song->untouched = false;
+        song->content->importFile (file);
+    }
+
+    void openImported (const juce::File& file)
+    {
+        ImportResult result;
+        std::unique_ptr<Project> imported = importSong (file, result);
+        if (imported == nullptr)
+        {
+            showError (TRANS ("Could not import the file"), result.result.getErrorMessage());
+            return;
+        }
+
+        addSong (std::move (imported), {}).content->showImportResult (result);
+    }
+
     void openProject (const juce::File& file)
     {
+        if (isImportedSong (file))
+        {
+            openImported (file);
+            return;
+        }
+
         const Song* open = findSongWithFile (file);
         if (open != nullptr)
         {
@@ -936,15 +1122,34 @@ private:
             return;
         }
 
+        songOpener.open (file);
+    }
+
+    std::unique_ptr<Project> loadSong (const juce::File& file)
+    {
         juce::String error;
-        std::unique_ptr<Project> loaded = io::loadProject (file, error);
+        std::unique_ptr<Project> loaded = io::loadProject (file, error, findMovedSound);
         if (loaded == nullptr)
         {
             showError (TRANS ("Could not open the project"), error);
-            return;
+            return nullptr;
         }
 
-        addSong (std::move (loaded), file);
+        removeUnusedPatterns (*loaded);
+        return loaded;
+    }
+
+    void showLoading (const juce::File& file, const juce::String& text)
+    {
+        shell->startPage.showLoading (file.getFullPathName(), text);
+        if (file == juce::File())
+        {
+            juce::MouseCursor::hideWaitCursor();
+        }
+        else if (activeId.has_value())
+        {
+            juce::MouseCursor::showWaitCursor();
+        }
     }
 
     const Song* findSongWithFile (const juce::File& file) const
@@ -1001,6 +1206,11 @@ private:
                               });
     }
 
+    io::SoundStorage getSoundStorage() const
+    {
+        return preferences.savesSounds ? io::SoundStorage::InSong : io::SoundStorage::LinksOnly;
+    }
+
     void saveTo (int id, const juce::File& file, const std::function<void()>& onSaved)
     {
         Song* song = findSong (id);
@@ -1014,7 +1224,7 @@ private:
             return;
         }
 
-        const juce::Result result = io::saveProject (*song->project, file, song->engine.get());
+        const juce::Result result = io::saveProject (*song->project, file, song->engine.get(), getSoundStorage());
         if (result.failed())
         {
             showError (TRANS ("Could not save the project"), result.getErrorMessage());
@@ -1031,7 +1241,7 @@ private:
         if (active != nullptr && active->file.getParentDirectory().isDirectory() && active->file != juce::File())
             return active->file.getParentDirectory();
 
-        const juce::File folder = preferences.projectFolder;
+        const juce::File folder = preferences.getActiveProjectFolder();
         return folder.createDirectory().wasOk() ? folder : folder.getParentDirectory();
     }
 
@@ -1105,6 +1315,8 @@ private:
 
     std::unique_ptr<AppSettings> settings;
     Preferences preferences;
+    std::unique_ptr<InstanceLock> instanceLock;
+    std::unique_ptr<FolderMerger> merger;
     std::unique_ptr<SyntraLookAndFeel> lookAndFeel;
     std::unique_ptr<Song> screenshotSong;
     std::unique_ptr<MainWindow> mainWindow;
@@ -1113,6 +1325,7 @@ private:
     std::optional<int> activeId;
     std::optional<int> lastActiveId;
     int nextSongId = 1;
+    SongOpener songOpener;
     juce::Component::SafePointer<juce::DialogWindow> aboutWindow;
     MainComponent::Clipboard clipboard;
     juce::File starterKit;

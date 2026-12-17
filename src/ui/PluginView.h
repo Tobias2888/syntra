@@ -2,6 +2,7 @@
 
 #include "ui/Controls.h"
 #include "ui/ProcessorView.h"
+#include "ui/UserPresets.h"
 
 #include <juce_audio_processors/juce_audio_processors.h>
 
@@ -61,6 +62,7 @@ private:
     LedButton power;
     Knob mix;
     juce::Label mixLabel;
+    PresetMenu ownPresets;
     juce::AudioProcessor* processor = nullptr;
     std::unique_ptr<juce::AudioProcessorEditor> editor;
     juce::String storedState;

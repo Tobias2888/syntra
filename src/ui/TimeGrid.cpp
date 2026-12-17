@@ -89,15 +89,24 @@ void TimeGrid::drawLines (juce::Graphics& g, juce::Rectangle<int> area, const ju
         spacing = spacing < beatTicks ? juce::jmin (beatTicks, spacing * 2) : (spacing < barTicks ? barTicks : spacing * 2);
     }
 
-    const juce::int64 first = xToTick (0.0f) / spacing * spacing;
-    for (juce::int64 tick = first; tickToX (tick) < static_cast<float> (area.getWidth()); tick += spacing)
+    const bool isInsideBar = spacing < barTicks;
+    if (!isInsideBar)
+    {
+        spacing = (spacing + barTicks - 1) / barTicks * barTicks;
+    }
+
+    const juce::int64 start = isInsideBar ? barTicks : spacing;
+    juce::int64 tick = xToTick (0.0f) / start * start;
+    const std::function<juce::int64 (juce::int64)> getNext = [this, isInsideBar, spacing] (juce::int64 current)
+    { return isInsideBar ? juce::jmin (current + spacing, (current / barTicks + 1) * barTicks) : current + spacing; };
+    for (; tickToX (tick) < static_cast<float> (area.getWidth()); tick = getNext (tick))
     {
         const float x = tickToX (tick);
         if (x < 0.0f)
             continue;
 
         const bool isBar = tick % barTicks == 0;
-        const bool isBeat = tick % beatTicks == 0;
+        const bool isBeat = tick % barTicks % beatTicks == 0;
         const juce::Colour strong = colours.findColour (themeGridStrong);
         g.setColour (isBar ? strong : (isBeat ? strong.withAlpha (0.5f) : colours.findColour (themeGrid)));
         g.drawVerticalLine (area.getX() + juce::roundToInt (x), static_cast<float> (area.getY()), static_cast<float> (area.getBottom()));

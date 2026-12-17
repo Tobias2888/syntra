@@ -169,6 +169,22 @@ juce::String SampledInstrument::createState (int bank, int program)
     return encodeProcessorState (instrument);
 }
 
+int SampledInstrument::readBank (const juce::String& state)
+{
+    juce::MemoryBlock data;
+    if (!data.fromBase64Encoding (state))
+        return 0;
+
+    const std::unique_ptr<juce::XmlElement> xml = getXmlFromBinary (data.getData(), static_cast<int> (data.getSize()));
+    const juce::ValueTree tree = xml != nullptr ? juce::ValueTree::fromXml (*xml) : juce::ValueTree();
+    for (const juce::ValueTree& child : tree)
+    {
+        if (child.hasProperty ("bank"))
+            return child.getProperty ("bank");
+    }
+    return tree.getProperty ("bank", 0);
+}
+
 void SampledInstrument::setProgram (int newBank, int newProgram)
 {
     bank = newBank;

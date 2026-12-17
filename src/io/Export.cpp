@@ -191,65 +191,111 @@ juce::Result writeAudioFile (const juce::AudioBuffer<float>& buffer, double samp
     return writeWithJuce (buffer, sampleRate, options, file);
 }
 
+std::vector<ExportPart> planExport (const Project& project, const ExportOptions& options, const juce::File& target)
+{
+    const juce::String extension = extensionFor (options.format);
+    if (!options.stems)
+        return {{target.hasFileExtension (extension.substring (1)) ? target : target.withFileExtension (extension), std::nullopt}};
+
+    std::set<int> inserts;
+    for (const Channel& channel : project.getChannels())
+    {
+        if (!channel.isMuted())
+        {
+            inserts.insert (channel.getMixerInsert());
+        }
+    }
+    for (const Clip& clip : project.getClips())
+    {
+        if (clip.getKind() == "audio" && !clip.isMuted())
+        {
+            inserts.insert (clip.getMixerInsert());
+        }
+    }
+
+    const juce::String base = target.getParentDirectory().getChildFile (target.getFileNameWithoutExtension()).getFullPathName();
+    std::vector<ExportPart> parts;
+    std::set<juce::String> usedNames;
+    for (const int index : inserts)
+    {
+        juce::String name = index == 0 ? juce::String ("Master") : project.getInsert (index).getName();
+        if (name.isEmpty())
+        {
+            name = "Insert " + juce::String (index);
+        }
+        name = juce::File::createLegalFileName (name);
+        if (!usedNames.insert (name.toLowerCase()).second)
+        {
+            name << " (" << index << ")";
+            usedNames.insert (name.toLowerCase());
+        }
+        parts.push_back ({juce::File (base + " - " + name + extension), index});
+    }
+    return parts;
+}
+
+std::unique_ptr<Project> createExportProject (const Project& project, const ExportPart& part)
+{
+    std::unique_ptr<Project> copy = std::make_unique<Project> (project.getStateCopy());
+    if (!part.insert.has_value())
+        return copy;
+
+    for (Channel& channel : copy->getChannels())
+    {
+        if (channel.getMixerInsert() != *part.insert)
+        {
+            channel.setMuted (true, nullptr);
+        }
+    }
+    for (Clip& clip : copy->getClips())
+    {
+        if (clip.getKind() == "audio" && clip.getMixerInsert() != *part.insert)
+        {
+            clip.setMuted (true, nullptr);
+        }
+    }
+    return copy;
+}
+
+juce::Result finishExport (juce::AudioBuffer<float>& audio, const ExportOptions& options, const ExportPart& part, ExportResult& result)
+{
+    if (options.normalize)
+    {
+        normalize (audio, options.normalizeDb);
+    }
+
+    const juce::Result written = writeAudioFile (audio, options.render.sampleRate, options, part.file);
+    if (written.failed())
+        return written;
+
+    if (result.files.empty())
+    {
+        result.stats = analyse (audio, options.render.sampleRate);
+    }
+    result.files.push_back (part.file);
+    return juce::Result::ok();
+}
+
 juce::Result exportAudio (const Project& project, const ExportOptions& options, const juce::File& target, ExportResult* result)
 {
     ExportResult local;
-    auto& out = result != nullptr ? *result : local;
-    out = {};
-
-    auto exportOne = [&] (const Project& source, const juce::File& file) -> juce::Result
+    ExportResult& written = result != nullptr ? *result : local;
+    written = {};
+    for (const ExportPart& part : planExport (project, options, target))
     {
-        juce::AudioBuffer<float> buffer;
-        if (auto r = renderToBuffer (source, options.render, buffer); r.failed())
-            return r;
-        if (options.normalize)
-            normalize (buffer, options.normalizeDb);
-        if (auto r = writeAudioFile (buffer, options.render.sampleRate, options, file); r.failed())
-            return r;
-        if (out.files.empty())
-            out.stats = analyse (buffer, options.render.sampleRate);
-        out.files.push_back (file);
-        return juce::Result::ok();
-    };
+        juce::AudioBuffer<float> audio;
+        const juce::Result rendered = renderToBuffer (*createExportProject (project, part), options.render, audio);
+        if (rendered.failed())
+            return rendered;
 
-    const auto ext = extensionFor (options.format);
-    if (!options.stems)
-        return exportOne (project, target.hasFileExtension (ext.substring (1)) ? target : target.withFileExtension (ext));
-
-    // Stems: one render per insert that channels or audio clips feed, with everything else muted. Each stem goes
-    // through its whole mixer path, master effects included, so the stems add up to the mix (apart from effects
-    // that react to the level, like compressors).
-    std::set<int> inserts;
-    for (auto& ch : project.getChannels())
-        if (!ch.isMuted())
-            inserts.insert (ch.getMixerInsert());
-    for (auto& clip : project.getClips())
-        if (clip.getKind() == "audio" && !clip.isMuted())
-            inserts.insert (clip.getMixerInsert());
-
-    const auto base = target.getParentDirectory().getChildFile (target.getFileNameWithoutExtension());
-    for (int index : inserts)
-    {
-        juce::String error;
-        auto copy = Project::fromXmlString (project.toXmlString(), error);
-        if (copy == nullptr)
-            return juce::Result::fail (error);
-        for (auto& ch : copy->getChannels())
-            if (ch.getMixerInsert() != index)
-                ch.setMuted (true, nullptr);
-        for (auto& clip : copy->getClips())
-            if (clip.getKind() == "audio" && clip.getMixerInsert() != index)
-                clip.setMuted (true, nullptr);
-
-        auto name = index == 0 ? juce::String ("Master") : project.getInsert (index).getName();
-        if (name.isEmpty())
-            name = "Insert " + juce::String (index);
-        name = juce::File::createLegalFileName (name);
-        if (auto r = exportOne (*copy, juce::File (base.getFullPathName() + " - " + name + ext)); r.failed())
-            return r;
+        const juce::Result finished = finishExport (audio, options, part, written);
+        if (finished.failed())
+            return finished;
     }
-    if (out.files.empty())
+
+    if (written.files.empty())
         return juce::Result::fail ("Nothing to export: no unmuted channels or audio clips");
+
     return juce::Result::ok();
 }
 } // namespace syntra::io

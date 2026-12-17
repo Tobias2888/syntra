@@ -187,6 +187,16 @@ InstrumentPanel::InstrumentPanel (UiContext& c)
     , controls (c, *this)
     , previousPreset (Icon::Previous, TRANS ("Previous preset"))
     , nextPreset (Icon::Next, TRANS ("Next preset"))
+    , ownPresets (
+          c, *this,
+          {[this] { return context.project.findChannel (channelId).getProcessorType(); },
+           [this] { return context.project.findChannel (channelId).getName(); }, [this] { return captureProcessor (context, {channelId}); },
+           [this] (const juce::XmlElement& preset)
+           {
+               applyProcessor (context, {channelId}, preset);
+               refresh();
+           },
+           [this] { return getLocalBounds().removeFromTop (kHeaderHeight).reduced (8, 5).withTrimmedRight (28).removeFromRight (230); }})
     , keyboard (keyboardState, juce::MidiKeyboardComponent::horizontalKeyboard)
 {
     setOpaque (true);
@@ -286,6 +296,7 @@ void InstrumentPanel::timerCallback()
     {
         rebuild();
     }
+    ownPresets.getButton().setVisible (context.engine.getChannelProcessor (channelId) != nullptr);
 
     refresh();
 }
@@ -304,6 +315,7 @@ void InstrumentPanel::rebuild()
     {
         child->setVisible (presets != nullptr);
     }
+    ownPresets.getButton().setVisible (context.engine.getChannelProcessor (channelId) != nullptr);
 
     BuiltinProcessor* processor = getProcessor();
     if (processor == nullptr)
@@ -414,6 +426,10 @@ std::vector<KeyTarget> InstrumentPanel::getKeyTargets()
         targets.push_back (makeKeyTarget (*this, previousPreset));
         targets.push_back (makeKeyTarget (*this, nextPreset));
     }
+    if (ownPresets.getButton().isVisible())
+    {
+        targets.push_back (makeKeyTarget (*this, ownPresets.getButton()));
+    }
     controls.addKeyTargets (*this, targets);
 
     return targets;
@@ -491,7 +507,7 @@ void InstrumentPanel::paint (juce::Graphics& g)
     g.drawText (channel.getName(), header.removeFromLeft (nameWidth), juce::Justification::centredLeft);
     g.setFont (juce::FontOptions (12.0f));
     g.setColour (findColour (themeTextDim));
-    const int right = presetBox.isVisible() ? previousPreset.getX() - 6 : header.getRight();
+    const int right = presetBox.isVisible() ? previousPreset.getX() - 6 : ownPresets.getButton().getX() - 6;
     g.drawText (getProcessorName (channel.getProcessorType()), header.withRight (juce::jmax (header.getX(), right)),
                 juce::Justification::centredLeft);
 }
@@ -500,6 +516,8 @@ void InstrumentPanel::resized()
 {
     juce::Rectangle<int> area = getLocalBounds();
     juce::Rectangle<int> header = area.removeFromTop (kHeaderHeight).reduced (8, 4);
+    ownPresets.getButton().setBounds (header.removeFromRight (24));
+    header.removeFromRight (3);
     nextPreset.setBounds (header.removeFromRight (24));
     header.removeFromRight (3);
     presetBox.setBounds (header.removeFromRight (juce::jmin (170, header.getWidth() / 2)));

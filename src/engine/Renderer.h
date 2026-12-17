@@ -117,6 +117,7 @@ struct RenderSnapshot
     CompiledSequence patternSequence;  // current pattern (pattern mode)
     CompiledSequence songSequence;     // playlist (song mode)
     juce::int64 liveChannelHash = 0;   // channel that live MIDI input plays (selected channel)
+    bool replacesWhileRecording = false;
     int outputLatency = 0;             // samples between the sequencer and the output (plugin delay compensation)
 
     struct AutomationRender
@@ -176,6 +177,7 @@ struct EngineCommand
         Stop,
         SetPosition,
         SetLoop,
+        SetLoopRestart,
         SetMode,
         StopPreview
     };
@@ -204,6 +206,7 @@ class Renderer
 public:
     static constexpr int kMaxInserts = 128;
     static constexpr int kMaxActiveNotes = 1024;
+    static constexpr juce::uint64 kNoRun = ~(juce::uint64) 0;
 
     Renderer();
     ~Renderer();
@@ -253,6 +256,15 @@ public:
 
     // ---- any thread ----------------------------------------------------------------------------
     TransportState getTransportState() const noexcept;
+
+    struct Run
+    {
+        juce::int64 start = -1;
+        juce::int64 position = -1;
+    };
+
+    Run getRun() const noexcept;
+    juce::int64 getPlayId() const noexcept { return playId.load(); }
     MeterReading readMeter (int insert) const noexcept;
     bool isOutputActive() const noexcept { return outputActive.load(); }
 
@@ -260,6 +272,11 @@ private:
     void swapInPendingSnapshot() noexcept;
     void processChunk (float* const* output, int numOutputChannels, int offset, int numSamples) noexcept;
     void scheduleSequence (int numSamples) noexcept;
+    void storeRun() noexcept;
+    void forgetRun() noexcept;
+    void releaseSequenceNotes (int sample) noexcept;
+    void stopRecordingAt (juce::int64 regionStart, juce::int64 regionEnd) noexcept;
+    bool isReplaced (const RenderSnapshot& snapshot, juce::int64 channelHash) const noexcept;
     void addSongPiece (double startTick, int sample, int numSamples) noexcept;
     void renderAudioClips (double ticksPerSample) noexcept;
     void applyClipLevels (RenderSnapshot::ChannelRender& channel, juce::AudioBuffer<float>& audio, bool startsNotes) noexcept;
@@ -273,8 +290,8 @@ private:
     void carryOverState (RenderSnapshot& from, RenderSnapshot& to) noexcept;
     void sendNoteValue (RenderSnapshot::ChannelRender& channel, const SeqEvent& event, int controller, int value, int sample) noexcept;
     void sendNoteStretch (RenderSnapshot::ChannelRender& channel, const SeqEvent& event, int sample) noexcept;
-    void continueAt (RenderSnapshot& snapshot, const SeqEvent& event) noexcept;
-    void startNotesInside (const RenderSnapshot* from, RenderSnapshot& to, bool onlyRecordings) noexcept;
+    void continueAt (RenderSnapshot& snapshot, const SeqEvent& event, int sample = 0) noexcept;
+    void startNotesInside (const RenderSnapshot* from, RenderSnapshot& to, bool onlyRecordings, int sample = 0) noexcept;
     const SeqEvent* findReplacement (const RenderSnapshot& from, const RenderSnapshot& to, int oldChannel, int newChannel,
                                      int replaced) const noexcept;
     bool isSequenceNoteDown (juce::int64 channelHash, int key, int midiChannel0, int ignored = -1) const noexcept;
@@ -313,6 +330,13 @@ private:
     std::atomic<double> bpm{130.0};
     std::atomic<int> mode{0};
     std::atomic<juce::int64> loopStart{0}, loopEnd{0};
+    juce::int64 loopRestart = 0;
+    std::atomic<juce::int64> recordingEnd{-1};
+    std::atomic<juce::int64> playId{0};
+    std::atomic<juce::uint64> run{kNoRun};
+    double runStart = -1.0;
+    double runEnd = -1.0;
+    bool endedInBlock = false;
     std::atomic<bool> outputActive{false};
     double playPos = 0.0;       // ticks, audio thread only
     float lastMainGain = -1.0f; // audio thread only

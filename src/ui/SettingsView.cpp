@@ -1,5 +1,7 @@
 #include "ui/SettingsView.h"
 
+#include "ui/FolderList.h"
+#include "ui/OptionsPage.h"
 #include "ui/PluginSettings.h"
 #include "ui/Theme.h"
 
@@ -9,22 +11,24 @@ namespace syntra
 {
 namespace
 {
+    constexpr int kSameAsFollowId = 100;
+
+    void addFollowItems (juce::ComboBox& box)
+    {
+        box.addItem (TRANS ("Keep the playhead centred"), static_cast<int> (FollowMode::Centre) + 1);
+        box.addItem (TRANS ("Keep the playhead near the beginning"), static_cast<int> (FollowMode::Start) + 1);
+        box.addItem (TRANS ("Scroll when it gets near the edge"), static_cast<int> (FollowMode::Edge) + 1);
+        box.addItem (TRANS ("Turn the page at the edge"), static_cast<int> (FollowMode::Page) + 1);
+        box.addItem (TRANS ("Do not follow"), static_cast<int> (FollowMode::Off) + 1);
+    }
+
     constexpr int kNavigationWidth = 160;
     constexpr int kNavigationRowHeight = 34;
     constexpr int kHeaderHeight = 52;
     constexpr int kMargin = 20;
     constexpr int kResetWidth = 170;
     constexpr int kChooseWidth = 100;
-    constexpr int kRowHeight = 30;
-    constexpr int kHeadingHeight = 38;
-    constexpr int kSwitchIndent = 50;
     constexpr int kMaxInputs = 64;
-    constexpr float kSwitchWidth = 36.0f;
-    constexpr float kSwitchHeight = 20.0f;
-    constexpr int kRowGap = 14;
-    constexpr int kLabelWidth = 170;
-    constexpr int kHintLines = 3;
-    constexpr int kHintLineHeight = 16;
     constexpr std::array<int, 4> kQuantizeTicks{0, kPpq, kPpq / 2, kPpq / 4};
     constexpr std::array<int, 8> kScales{80, 90, 100, 110, 125, 150, 175, 200};
 } // namespace
@@ -58,140 +62,31 @@ public:
     }
 };
 
-class SettingsView::SwitchButton final : public juce::ToggleButton
+class SettingsView::ScrollPage final : public juce::Viewport
 {
 public:
-    using ToggleButton::ToggleButton;
-
-    void paintButton (juce::Graphics& g, bool highlighted, bool) override
+    explicit ScrollPage (std::unique_ptr<OptionsPage> page) : options (*page)
     {
-        const bool on = getToggleState();
-        const juce::Rectangle<float> track = getLocalBounds()
-                                                 .toFloat()
-                                                 .withTrimmedLeft (4.0f)
-                                                 .removeFromLeft (kSwitchWidth)
-                                                 .withSizeKeepingCentre (kSwitchWidth, kSwitchHeight);
-        g.setColour (findColour (on ? themeAccent : themeControl).brighter (highlighted ? 0.1f : 0.0f));
-        g.fillRoundedRectangle (track, kSwitchHeight * 0.5f);
-        g.setColour (findColour (on ? themeAccent : themeOutline));
-        g.drawRoundedRectangle (track, kSwitchHeight * 0.5f, 1.0f);
-
-        const juce::Rectangle<float> end = on ? track.withLeft (track.getRight() - kSwitchHeight) : track.withWidth (kSwitchHeight);
-        g.setColour (findColour (on ? themeAccentText : themeTextDim));
-        g.fillEllipse (end.reduced (3.5f));
-        g.setColour (findColour (themeText));
-        g.setFont (juce::FontOptions (15.0f));
-        g.drawText (getButtonText(), getLocalBounds().withTrimmedLeft (kSwitchIndent), juce::Justification::centredLeft);
-    }
-};
-
-class SettingsView::OptionsPage final : public juce::Component
-{
-public:
-    juce::ComboBox& addChoice (const juce::String& label, const juce::String& hint)
-    {
-        std::unique_ptr<juce::ComboBox> box = std::make_unique<juce::ComboBox> (label);
-        juce::ComboBox& reference = *box;
-        addRow (label, hint, std::move (box));
-        return reference;
-    }
-
-    juce::ToggleButton& addSwitch (const juce::String& label, const juce::String& hint)
-    {
-        std::unique_ptr<juce::ToggleButton> button = std::make_unique<juce::ToggleButton> (label);
-        juce::ToggleButton& reference = *button;
-        addRow ({}, hint, std::move (button));
-        return reference;
-    }
-
-    juce::ToggleButton& addMainSwitch (const juce::String& label, const juce::String& hint)
-    {
-        std::unique_ptr<SwitchButton> button = std::make_unique<SwitchButton> (label);
-        juce::ToggleButton& reference = *button;
-        addRow ({}, hint, std::move (button));
-        rows.back().hintX = kSwitchIndent;
-        return reference;
-    }
-
-    juce::ToggleButton& addSubSwitch (const juce::String& label)
-    {
-        juce::ToggleButton& button = addSwitch (label, {});
-        rows.back().indent = kSwitchIndent - 4;
-        rows.back().gap = 0;
-        return button;
-    }
-
-    void addHeading (const juce::String& title) { nextHeading = title; }
-
-    void addField (const juce::String& label, const juce::String& hint, std::unique_ptr<juce::Component> field)
-    {
-        addRow (label, hint, std::move (field));
-    }
-
-    void paint (juce::Graphics& g) override
-    {
-        for (const Row& row : rows)
-        {
-            const juce::Rectangle<int> control = row.control->getBounds();
-            if (row.heading.isNotEmpty())
-            {
-                const juce::Rectangle<int> title (0, control.getY() - kHeadingHeight, getWidth(), kHeadingHeight);
-                g.setColour (findColour (themeOutline));
-                g.fillRect (title.withHeight (1));
-                g.setColour (findColour (themeText));
-                g.setFont (juce::FontOptions (15.0f, juce::Font::bold));
-                g.drawText (row.heading, title.withTrimmedTop (4), juce::Justification::centredLeft);
-            }
-            g.setFont (juce::FontOptions (14.0f));
-            g.setColour (findColour (themeText));
-            g.drawText (row.label, 0, control.getY(), kLabelWidth, control.getHeight(), juce::Justification::centredLeft);
-            g.setFont (juce::FontOptions (12.0f));
-            g.setColour (findColour (themeTextDim));
-            g.drawFittedText (row.hint, getHintArea (row), juce::Justification::topLeft, 3, 1.0f);
-        }
+        setViewedComponent (page.release(), true);
+        setScrollBarsShown (true, false);
+        options.onHeightChanged = [this] { resized(); };
     }
 
     void resized() override
     {
-        int y = 0;
-        for (const Row& row : rows)
+        const juce::Point<int> position = getViewPosition();
+        Viewport::resized();
+        options.setSize (getWidth(), getHeight());
+        if (options.getNeededHeight() > getHeight())
         {
-            const int x = row.label.isEmpty() ? row.indent : kLabelWidth;
-            y += row.heading.isEmpty() ? 0 : kHeadingHeight;
-            row.control->setBounds (x, y, getWidth() - x, kRowHeight);
-            y = getHintArea (row).getBottom() + row.gap;
+            options.setSize (getWidth() - getScrollBarThickness() - OptionsPage::kRowGap, getHeight());
+            options.setSize (options.getWidth(), options.getNeededHeight());
         }
+        setViewPosition (position);
     }
 
 private:
-    struct Row
-    {
-        juce::String label;
-        juce::String hint;
-        std::unique_ptr<juce::Component> control;
-        juce::String heading;
-        int indent = 0;
-        int hintX = kRowHeight;
-        int gap = kRowGap;
-    };
-
-    juce::Rectangle<int> getHintArea (const Row& row) const
-    {
-        const int x = row.label.isEmpty() ? row.hintX : kLabelWidth;
-        const int width = getWidth() - x;
-        const int textWidth = juce::GlyphArrangement::getStringWidthInt (juce::FontOptions (12.0f), row.hint) * 11 / 10;
-        const int height = juce::jmin (kHintLines, textWidth / juce::jmax (1, width) + 1) * kHintLineHeight;
-        return {x, row.control->getBottom() + (row.hint.isEmpty() ? 0 : 4), width, row.hint.isEmpty() ? 0 : height};
-    }
-
-    void addRow (const juce::String& label, const juce::String& hint, std::unique_ptr<juce::Component> control)
-    {
-        addAndMakeVisible (*control);
-        rows.push_back ({label, hint, std::move (control), std::exchange (nextHeading, {})});
-    }
-
-    std::vector<Row> rows;
-    juce::String nextHeading;
+    OptionsPage& options;
 };
 
 class SettingsView::FolderField final : public juce::Component
@@ -201,8 +96,7 @@ public:
     {
         button.setWantsKeyboardFocus (false);
         button.onClick = [this] { choose(); };
-        path.setText (folder.getFullPathName(), juce::dontSendNotification);
-        path.setTooltip (folder.getFullPathName());
+        showFolder();
         path.setMinimumHorizontalScale (0.8f);
         addAndMakeVisible (path);
         addAndMakeVisible (button);
@@ -218,6 +112,15 @@ public:
     }
 
 private:
+    void showFolder()
+    {
+        const juce::String name = folder.getFullPathName();
+        const bool found = Preferences::isFolderAvailable (folder);
+        path.setText (found ? name : TRANS ("Not available") + ": " + name, juce::dontSendNotification);
+        path.setColour (juce::Label::textColourId, path.findColour (found ? themeText : themeWarning));
+        path.setTooltip (name);
+    }
+
     void choose()
     {
         const juce::File start = folder.isDirectory() ? folder : folder.getParentDirectory();
@@ -230,8 +133,7 @@ private:
                                       return;
 
                                   folder = selected;
-                                  path.setText (folder.getFullPathName(), juce::dontSendNotification);
-                                  path.setTooltip (folder.getFullPathName());
+                                  showFolder();
                                   juce::NullCheckedInvocation::invoke (onChanged, folder);
                               });
     }
@@ -283,15 +185,24 @@ std::unique_ptr<juce::Component> SettingsView::createGeneralPage()
     };
 
     juce::ComboBox& follow = page->addChoice (TRANS ("Follow playhead"), TRANS ("How the view moves along while something is playing."));
-    follow.addItem (TRANS ("Keep the playhead centred"), static_cast<int> (FollowMode::Centre) + 1);
-    follow.addItem (TRANS ("Keep the playhead near the beginning"), static_cast<int> (FollowMode::Start) + 1);
-    follow.addItem (TRANS ("Scroll when it gets near the edge"), static_cast<int> (FollowMode::Edge) + 1);
-    follow.addItem (TRANS ("Turn the page at the edge"), static_cast<int> (FollowMode::Page) + 1);
-    follow.addItem (TRANS ("Do not follow"), static_cast<int> (FollowMode::Off) + 1);
+    addFollowItems (follow);
     follow.setSelectedId (static_cast<int> (preferences.followMode) + 1, juce::dontSendNotification);
     follow.onChange = [this, &follow]
     {
         preferences.followMode = static_cast<FollowMode> (follow.getSelectedId() - 1);
+        changed();
+    };
+
+    juce::ComboBox& notesFollow =
+        page->addChoice (TRANS ("Playhead in the notes view"), TRANS ("How the notes view of the playlist moves along while the song is playing."));
+    notesFollow.addItem (TRANS ("Same as \"Follow playhead\""), kSameAsFollowId);
+    addFollowItems (notesFollow);
+    const std::optional<FollowMode> notesMode = preferences.notesFollowMode;
+    notesFollow.setSelectedId (notesMode.has_value() ? static_cast<int> (*notesMode) + 1 : kSameAsFollowId, juce::dontSendNotification);
+    notesFollow.onChange = [this, &notesFollow]
+    {
+        const int id = notesFollow.getSelectedId();
+        preferences.notesFollowMode = id == kSameAsFollowId ? std::nullopt : std::optional<FollowMode> (static_cast<FollowMode> (id - 1));
         changed();
     };
 
@@ -306,11 +217,20 @@ std::unique_ptr<juce::Component> SettingsView::createGeneralPage()
         changed();
     };
 
+    bindSwitch (page->addSwitch (TRANS ("Repeat from the start point"),
+                                 TRANS ("When playback reaches the end, it continues at the start point you placed on the timeline.")),
+                preferences.loopsFromStartPoint);
+    bindSwitch (page->addSwitch (TRANS ("Leave the slice tool after a cut"),
+                                 TRANS ("Switches back to the tool you used before. Turn it off to make many cuts in a row.")),
+                preferences.slicesOnce);
     bindSwitch (page->addSwitch (TRANS ("Hide the windows of other songs"),
                                  TRANS ("Undocked windows only show up while the tab of their song is selected.")),
                 preferences.hidesInactiveWindows);
     bindSwitch (page->addSwitch (TRANS ("Ask before deleting channels and patterns"), TRANS ("Ctrl+Z brings them back either way.")),
                 preferences.asksBeforeDeleting);
+    bindSwitch (page->addSwitch (TRANS ("Save sounds inside the song"),
+                                 TRANS ("The song also works on other computers, but the file gets bigger.")),
+                preferences.savesSounds);
 
     juce::ComboBox& space = page->addChoice (TRANS ("Space bar"), TRANS ("Stop jumps back to the start, pause stays where it is."));
     space.addItem (TRANS ("Space stops, Ctrl+Space pauses"), 1);
@@ -323,13 +243,32 @@ std::unique_ptr<juce::Component> SettingsView::createGeneralPage()
     };
 
     std::unique_ptr<FolderField> folder = std::make_unique<FolderField> (preferences.projectFolder);
-    folder->onChanged = [this] (const juce::File& selected)
+    std::unique_ptr<FolderList> alternatives = std::make_unique<FolderList> (preferences.alternativeFolders);
+    FolderList& list = *alternatives;
+    list.showStatus (preferences.getActiveProjectFolder());
+    folder->onChanged = [this, &list] (const juce::File& selected)
     {
         preferences.projectFolder = selected;
+        list.showStatus (preferences.getActiveProjectFolder());
         changed();
     };
+    list.onChanged = [this, &list, &options = *page] (const juce::StringArray& folders)
+    {
+        preferences.alternativeFolders = folders;
+        list.showStatus (preferences.getActiveProjectFolder());
+        options.setHeight (list, list.getNeededHeight());
+        changed();
+    };
+    page->addHeading (TRANS ("Project folders"));
     page->addField (TRANS ("Project folder"), TRANS ("New projects and exports are saved here. Existing files are not moved."),
                     std::move (folder));
+    page->addField (TRANS ("Alternative folders"),
+                    TRANS ("If the project folder is missing, for example on an unplugged drive, the first available folder is used. Drag to reorder."),
+                    std::move (alternatives));
+    page->setHeight (list, list.getNeededHeight());
+    bindSwitch (page->addSwitch (TRANS ("Merge to main folder once available"),
+                                 TRANS ("When SYNTRA starts, songs, recordings and exports from the alternative folders are moved to the project folder. Files that already exist there are skipped.")),
+                preferences.mergesFolders);
 
     page->addHeading (TRANS ("Scrolling"));
     juce::ToggleButton& scrolls =
@@ -356,7 +295,7 @@ std::unique_ptr<juce::Component> SettingsView::createGeneralPage()
         changed();
     };
     enableKinds();
-    return page;
+    return std::make_unique<ScrollPage> (std::move (page));
 }
 
 void SettingsView::bindSwitch (juce::ToggleButton& button, bool& value)
@@ -401,7 +340,7 @@ std::unique_ptr<juce::Component> SettingsView::createRecordingPage()
                 recording.playsOtherChannels);
     bindSwitch (page->addSwitch (TRANS ("The record button starts right away"), TRANS ("Otherwise recording begins when you press play.")),
                 recording.startsPlaying);
-    bindSwitch (page->addSwitch (TRANS ("Replace existing notes"), TRANS ("Otherwise new notes are added to the ones already there.")),
+    bindSwitch (page->addSwitch (TRANS ("Replace existing notes"), TRANS ("The playhead removes old notes as it passes them. Otherwise new notes are added to the ones already there.")),
                 recording.replacesNotes);
     return page;
 }
@@ -445,12 +384,18 @@ void SettingsView::resetPage (Page page)
     case Page::General:
         preferences.language = defaults.language;
         preferences.followMode = defaults.followMode;
+        preferences.notesFollowMode = defaults.notesFollowMode;
         preferences.playsSelectedPanel = defaults.playsSelectedPanel;
         preferences.hidesInactiveWindows = defaults.hidesInactiveWindows;
         preferences.asksBeforeDeleting = defaults.asksBeforeDeleting;
+        preferences.savesSounds = defaults.savesSounds;
+        preferences.loopsFromStartPoint = defaults.loopsFromStartPoint;
+        preferences.slicesOnce = defaults.slicesOnce;
         preferences.scrolling = defaults.scrolling;
         preferences.spacePauses = defaults.spacePauses;
         preferences.projectFolder = defaults.projectFolder;
+        preferences.alternativeFolders = defaults.alternativeFolders;
+        preferences.mergesFolders = defaults.mergesFolders;
         replacePage (page, createGeneralPage());
         break;
     case Page::Recording:

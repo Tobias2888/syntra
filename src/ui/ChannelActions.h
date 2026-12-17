@@ -30,9 +30,16 @@ std::vector<Channel> getPatternChannels (const Project& project, const Pattern& 
 bool isInPattern (const Pattern& pattern, const juce::String& channelId);
 bool isInOtherPattern (const Project& project, const Pattern& pattern, const juce::String& channelId);
 void addToPattern (Pattern pattern, const juce::String& channelId, juce::UndoManager* undo);
+void copyToPattern (const Pattern& source, const juce::String& sourceChannelId, Pattern target, const juce::String& targetChannelId,
+                    juce::UndoManager* undo);
 void removeFromPattern (Pattern pattern, const juce::String& channelId, juce::UndoManager* undo);
 void placeChannel (const Project& project, const Pattern& pattern, const Channel& channel, int index, juce::UndoManager* undo);
 void movePattern (Pattern pattern, int offset, juce::UndoManager* undo);
+void moveListedPattern (const Project& project, const Pattern& pattern, int offset, juce::UndoManager* undo);
+bool isListed (const Pattern& pattern);
+void setListed (Pattern pattern, bool shouldBeListed, juce::UndoManager* undo);
+std::vector<Pattern> getListedPatterns (const Project& project);
+void removeUnusedPatterns (Project& project);
 int getMoveOffset (int from, int insertionIndex);
 int findFreeInsert (const Project& project);
 } // namespace syntra

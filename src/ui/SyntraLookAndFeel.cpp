@@ -7,6 +7,18 @@ namespace syntra
 namespace
 {
     constexpr float kCornerSize = 4.0f;
+    constexpr float kMenuFontHeight = 17.0f;
+    constexpr int kMenuItemHeight = 32;
+    constexpr int kMenuSeparatorHeight = 11;
+    constexpr int kMenuHeaderHeight = 28;
+    constexpr int kMenuTextIndent = 30;
+    constexpr int kMenuPadding = 12;
+    constexpr int kMenuInset = 5;
+    constexpr int kMenuIconWidth = 40;
+    constexpr float kMenuHintHeight = 14.0f;
+    constexpr float kMenuCorner = 8.0f;
+    constexpr float kMenuItemCorner = 5.0f;
+    constexpr float kMenuOpacity = 0.995f;
 } // namespace
 
 SyntraLookAndFeel::SyntraLookAndFeel (const Theme& theme)
@@ -46,9 +58,10 @@ void SyntraLookAndFeel::applyTheme (const Theme& theme)
     setColour (juce::TreeView::selectedItemBackgroundColourId, theme.get (themeControl));
     setColour (juce::TextEditor::backgroundColourId, theme.get (themeCanvas));
     setColour (juce::TextEditor::outlineColourId, outline);
-    setColour (juce::PopupMenu::backgroundColourId, theme.get (themePanelHeader));
-    setColour (juce::PopupMenu::highlightedBackgroundColourId, accent);
-    setColour (juce::PopupMenu::highlightedTextColourId, accentText);
+    setColour (juce::TextEditor::highlightedTextColourId, text);
+    setColour (juce::PopupMenu::backgroundColourId, theme.get (themePanelHeader).withAlpha (kMenuOpacity));
+    setColour (juce::PopupMenu::highlightedBackgroundColourId, text.withAlpha (0.12f));
+    setColour (juce::PopupMenu::highlightedTextColourId, text);
     setColour (juce::TooltipWindow::backgroundColourId, theme.get (themePanelHeader));
     setColour (juce::TooltipWindow::outlineColourId, outline);
     setColour (juce::TooltipWindow::textColourId, text);
@@ -193,7 +206,7 @@ void SyntraLookAndFeel::drawTreeviewPlusMinusBox (juce::Graphics& g, const juce:
     g.strokePath (arrow, juce::PathStrokeType (1.5f), rotation.translated (area.getCentre()));
 }
 
-juce::Font SyntraLookAndFeel::getMenuBarFont (juce::MenuBarComponent&, int, const juce::String&) { return juce::FontOptions (14.0f); }
+juce::Font SyntraLookAndFeel::getMenuBarFont (juce::MenuBarComponent&, int, const juce::String&) { return juce::FontOptions (kMenuFontHeight); }
 
 void SyntraLookAndFeel::drawCallOutBoxBackground (juce::CallOutBox& box, juce::Graphics& g, const juce::Path& path, juce::Image&)
 {
@@ -204,7 +217,114 @@ void SyntraLookAndFeel::drawCallOutBoxBackground (juce::CallOutBox& box, juce::G
     g.strokePath (path, juce::PathStrokeType (1.2f));
 }
 
-juce::Font SyntraLookAndFeel::getPopupMenuFont() { return juce::FontOptions (14.0f); }
+juce::Font SyntraLookAndFeel::getPopupMenuFont() { return juce::FontOptions (kMenuFontHeight); }
+
+void SyntraLookAndFeel::getIdealPopupMenuItemSize (const juce::String& text, bool isSeparator, int standardHeight, int& idealWidth,
+                                                   int& idealHeight)
+{
+    LookAndFeel_V4::getIdealPopupMenuItemSize (text, isSeparator, juce::jmax (standardHeight, kMenuItemHeight), idealWidth, idealHeight);
+    idealHeight = isSeparator ? kMenuSeparatorHeight : idealHeight;
+}
+
+void SyntraLookAndFeel::getIdealPopupMenuSectionHeaderSizeWithOptions (const juce::String& text, int, int& idealWidth, int& idealHeight,
+                                                                       const juce::PopupMenu::Options&)
+{
+    const juce::Font font (juce::FontOptions (kMenuHintHeight, juce::Font::bold));
+    idealWidth = juce::GlyphArrangement::getStringWidthInt (font, text) + kMenuPadding * 2;
+    idealHeight = kMenuHeaderHeight;
+}
+
+void SyntraLookAndFeel::drawPopupMenuBackground (juce::Graphics& g, int width, int height)
+{
+    const juce::Rectangle<float> area (static_cast<float> (width), static_cast<float> (height));
+    const juce::Colour background = findColour (juce::PopupMenu::backgroundColourId).withAlpha (1.0f);
+    if (!juce::Desktop::canUseSemiTransparentWindows())
+    {
+        g.fillAll (background);
+    }
+
+    g.setColour (background);
+    g.fillRoundedRectangle (area, kMenuCorner);
+    g.setColour (findColour (themeText).withAlpha (0.16f));
+    g.drawRoundedRectangle (area.reduced (0.5f), kMenuCorner, 1.0f);
+}
+
+void SyntraLookAndFeel::drawResizableFrame (juce::Graphics& g, int width, int height, const juce::BorderSize<int>& border)
+{
+    if (border == juce::BorderSize<int> (getPopupMenuBorderSize()))
+        return;
+
+    LookAndFeel_V4::drawResizableFrame (g, width, height, border);
+}
+
+void SyntraLookAndFeel::drawPopupMenuSectionHeader (juce::Graphics& g, const juce::Rectangle<int>& area, const juce::String& name)
+{
+    g.setFont (juce::FontOptions (kMenuHintHeight, juce::Font::bold));
+    g.setColour (findColour (themeTextDim));
+    g.drawText (name, area.reduced (kMenuPadding, 0), juce::Justification::centredLeft);
+}
+
+void SyntraLookAndFeel::drawPopupMenuItem (juce::Graphics& g, const juce::Rectangle<int>& area, bool isSeparator, bool isActive,
+                                           bool isHighlighted, bool isTicked, bool hasSubMenu, const juce::String& text,
+                                           const juce::String& shortcut, const juce::Drawable* icon, const juce::Colour* textColour)
+{
+    const juce::Rectangle<int> inner = area.reduced (kMenuInset, 0);
+    if (isSeparator)
+    {
+        g.setColour (findColour (themeText).withAlpha (0.12f));
+        g.fillRect (inner.withSizeKeepingCentre (inner.getWidth() - kMenuInset * 2, 1));
+        return;
+    }
+
+    if (isHighlighted && isActive)
+    {
+        g.setColour (findColour (juce::PopupMenu::highlightedBackgroundColourId));
+        g.fillRoundedRectangle (inner.toFloat(), kMenuItemCorner);
+    }
+
+    const float alpha = isActive ? 1.0f : 0.4f;
+    juce::Rectangle<int> row = inner.withTrimmedRight (kMenuPadding);
+    const juce::Rectangle<float> gutter = row.withWidth (kMenuTextIndent).toFloat();
+    if (isTicked)
+    {
+        const juce::Point<float> centre = gutter.getCentre();
+        juce::Path tick;
+        tick.startNewSubPath (centre.translated (-4.5f, 0.5f));
+        tick.lineTo (centre.translated (-1.5f, 3.5f));
+        tick.lineTo (centre.translated (4.5f, -3.5f));
+        g.setColour (findColour (themeAccent).withMultipliedAlpha (alpha));
+        g.strokePath (tick, juce::PathStrokeType (2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    }
+    if (icon != nullptr)
+    {
+        const juce::Rectangle<float> iconArea = row.withTrimmedLeft (kMenuPadding).withWidth (kMenuIconWidth).toFloat();
+        icon->drawWithin (g, iconArea, juce::RectanglePlacement::centred | juce::RectanglePlacement::onlyReduceInSize, alpha);
+    }
+    row.removeFromLeft (icon != nullptr ? kMenuPadding * 2 + kMenuIconWidth : kMenuTextIndent);
+
+    if (hasSubMenu)
+    {
+        const juce::Point<float> centre = row.removeFromRight (kMenuPadding).toFloat().getCentre();
+        juce::Path arrow;
+        arrow.startNewSubPath (centre.translated (-1.0f, -4.0f));
+        arrow.lineTo (centre.translated (3.0f, 0.0f));
+        arrow.lineTo (centre.translated (-1.0f, 4.0f));
+        g.setColour (findColour (themeTextDim).withMultipliedAlpha (alpha));
+        g.strokePath (arrow, juce::PathStrokeType (1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    }
+    if (shortcut.isNotEmpty())
+    {
+        const juce::Font font{juce::FontOptions (kMenuHintHeight)};
+        g.setFont (font);
+        g.setColour (findColour (themeTextDim).withMultipliedAlpha (alpha));
+        g.drawText (shortcut, row.removeFromRight (juce::GlyphArrangement::getStringWidthInt (font, shortcut) + 1),
+                    juce::Justification::centredRight);
+    }
+
+    g.setFont (getPopupMenuFont());
+    g.setColour ((textColour != nullptr ? *textColour : findColour (themeText)).withMultipliedAlpha (alpha));
+    g.drawFittedText (text, row, juce::Justification::centredLeft, 1);
+}
 
 juce::Font SyntraLookAndFeel::getComboBoxFont (juce::ComboBox&) { return juce::FontOptions (13.0f); }
 

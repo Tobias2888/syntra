@@ -24,9 +24,9 @@ CACHE_PATH: Path = ROOT / "content" / "cache"
 CREDITS_PATH: Path = ROOT / "docs" / "licenses" / "THIRD_PARTY.md"
 
 SCHEMA_VERSION: int = 1
-KINDS: tuple[str, ...] = ("instrument", "effect", "samples", "font")
+KINDS: tuple[str, ...] = ("instrument", "effect", "samples", "font", "library")
 PLATFORMS: tuple[str, ...] = ("any", "linux-x64", "windows-x64", "macos")
-DELIVERIES: tuple[str, ...] = ("repository", "core", "bundle", "optional", "source", "vendor")
+DELIVERIES: tuple[str, ...] = ("repository", "program", "core", "bundle", "optional", "source", "vendor")
 INSTALLER_DELIVERIES: tuple[str, ...] = ("core", "bundle")
 REQUIRED_FIELDS: dict[str, type] = {
     "id": str,
@@ -44,6 +44,7 @@ REQUIRED_FIELDS: dict[str, type] = {
 OPTIONAL_FIELDS: tuple[str, ...] = ("sourceUrl", "sourceLicense", "attribution", "notes", "rolling")
 DELIVERY_TITLES: dict[str, str] = {
     "repository": "Part of the SYNTRA repository",
+    "program": "Built into the program",
     "core": "Core content (always in the installer)",
     "bundle": "Bundled plugins (in the installer, where a build exists for the OS)",
     "optional": "Optional downloads (Content Manager)",
@@ -119,7 +120,7 @@ def validate_entry(entry: Entry) -> list[str]:
 
     if entry["redistributable"] == (entry["delivery"] == "vendor"):
         errors.append(f"{entry_id}: delivery 'vendor' is required exactly when redistributable is false")
-    if entry["delivery"] in ("repository", "source", "vendor") and entry["downloads"]:
+    if entry["delivery"] in ("repository", "program", "source", "vendor") and entry["downloads"]:
         errors.append(f"{entry_id}: delivery {entry['delivery']!r} must not list downloads")
     if entry["delivery"] in ("core", "bundle", "optional") and not entry["downloads"]:
         errors.append(f"{entry_id}: delivery {entry['delivery']!r} needs downloads")

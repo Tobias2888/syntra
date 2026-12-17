@@ -155,6 +155,8 @@ namespace
     }
 } // namespace
 
+juce::String findFreeName (const Project& project, const juce::String& name) { return createUniqueName (project, name); }
+
 bool canMakeUnique (UiContext& context, const std::vector<Clip>& clips)
 {
     const std::vector<Clip> all = context.project.getClips();

@@ -1,11 +1,17 @@
 #include "ui/MainComponent.h"
 
+#include "instruments/MovedSounds.h"
+#include "ui/Assets.h"
+#include "ui/AutomationTargets.h"
 #include "ui/ChannelRack.h"
 #include "ui/CoverImage.h"
 #include "ui/InstrumentPanel.h"
+#include "ui/InstrumentSounds.h"
 #include "ui/MixerView.h"
+#include "ui/NameText.h"
 #include "ui/PianoRoll.h"
 #include "ui/PlaylistView.h"
+#include "ui/ProjectLibrary.h"
 #include "ui/SettingsView.h"
 
 namespace syntra
@@ -21,6 +27,8 @@ namespace
         menuOpen,
         menuSave,
         menuSaveAs,
+        menuImport,
+        menuExport,
         menuDemo,
         menuChooseCover,
         menuRemoveCover,
@@ -105,6 +113,7 @@ MainComponent::MainComponent (Project& project, EngineFacade& engine)
     context.openEffect = [this] (int insert, int slot) { effectWindows.open ({{}, insert, slot}); };
     context.openInstrument = [this] (const juce::String& channelId) { effectWindows.open ({channelId}); };
     context.showPluginSettings = [this] { showSettings (SettingsView::Page::Plugins); };
+    context.findRecordingFolder = [this] { return preferences.getActiveProjectFolder().getChildFile (kRecordingsFolder); };
     context.showAudioSettings = [this] { showSettings (SettingsView::Page::Audio); };
     context.showAutomation = [this] (const juce::String& automationId)
     {
@@ -131,6 +140,7 @@ MainComponent::MainComponent (Project& project, EngineFacade& engine)
 
 MainComponent::~MainComponent()
 {
+    exportWindow.deleteAndZero();
     settingsWindow.deleteAndZero();
     if (mcp::getUiBridge() == this)
     {
@@ -333,7 +343,7 @@ bool MainComponent::handleShortcut (const juce::KeyPress& key)
         }
         return true;
     }
-    if (!mods.isAnyModifierKeyDown() && isLetter (key, 'R'))
+    if (mods.isShiftDown() && !mods.isCommandDown() && !mods.isAltDown() && isLetter (key, 'R'))
         return restartPlayback (key);
     if (mods.isCommandDown() && isLetter (key, 'R'))
     {
@@ -350,6 +360,9 @@ bool MainComponent::handleShortcut (const juce::KeyPress& key)
         toolbar.togglePlayMode();
         return true;
     }
+    ModelView* activeView = getActiveView();
+    if (activeView != nullptr && activeView->handleToolKey (key))
+        return true;
     if (mods.isAltDown() && isLetter (key, 'S'))
     {
         static_cast<PianoRoll*> (workspace.getContent (PanelId::PianoRoll))->toggleSlideMode();
@@ -374,8 +387,11 @@ bool MainComponent::handleShortcut (const juce::KeyPress& key)
         renameSelection();
         return true;
     }
-    const std::array<std::pair<int, const std::function<void()>*>, 3> fileKeys{
-        {{'N', &fileActions.newProject}, {'O', &fileActions.open}, {'S', mods.isShiftDown() ? &fileActions.saveAs : &fileActions.save}}};
+    const std::array<std::pair<int, const std::function<void()>*>, 4> fileKeys{
+        {{'N', &fileActions.newProject},
+         {'O', &fileActions.open},
+         {'I', &fileActions.import},
+         {'S', mods.isShiftDown() ? &fileActions.saveAs : &fileActions.save}}};
     for (const std::pair<int, const std::function<void()>*>& entry : fileKeys)
     {
         if (mods.isCommandDown() && isLetter (key, entry.first))
@@ -383,6 +399,11 @@ bool MainComponent::handleShortcut (const juce::KeyPress& key)
             juce::NullCheckedInvocation::invoke (*entry.second);
             return true;
         }
+    }
+    if (mods.isCommandDown() && isLetter (key, 'E'))
+    {
+        showExport();
+        return true;
     }
     if (mods.isCommandDown() && isLetter (key, 'W'))
     {
@@ -451,17 +472,22 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
     juce::PopupMenu menu;
     if (index == 0)
     {
-        menu.addItem (menuNew, TRANS ("New") + " (Ctrl+N)", fileActions.newProject != nullptr);
-        menu.addItem (menuOpen, TRANS ("Open...") + " (Ctrl+O)", fileActions.open != nullptr);
+        menu.addItem (createMenuItem (TRANS ("New"), "Ctrl+N").setID (menuNew).setEnabled (fileActions.newProject != nullptr));
+        menu.addItem (createMenuItem (TRANS ("Open..."), "Ctrl+O").setID (menuOpen).setEnabled (fileActions.open != nullptr));
+        const juce::StringArray recents = fileActions.getRecentSongs != nullptr ? fileActions.getRecentSongs() : juce::StringArray();
+        menu.addSubMenu (TRANS ("Open recent"), createRecentMenu (recents, fileActions.openRecent), !recents.isEmpty());
         menu.addItem (menuDemo, TRANS ("Open demo project"), fileActions.openDemo != nullptr);
         menu.addSeparator();
-        menu.addItem (menuSave, TRANS ("Save") + " (Ctrl+S)", fileActions.save != nullptr);
+        menu.addItem (createMenuItem (TRANS ("Save"), "Ctrl+S").setID (menuSave).setEnabled (fileActions.save != nullptr));
         menu.addItem (menuSaveAs, TRANS ("Save as..."), fileActions.saveAs != nullptr);
+        menu.addSeparator();
+        menu.addItem (createMenuItem (TRANS ("Import..."), "Ctrl+I").setID (menuImport).setEnabled (fileActions.import != nullptr));
+        menu.addItem (createMenuItem (TRANS ("Export..."), "Ctrl+E").setID (menuExport));
         menu.addSeparator();
         menu.addItem (menuChooseCover, TRANS ("Choose cover image..."), fileActions.chooseCover != nullptr);
         menu.addItem (menuRemoveCover, TRANS ("Remove cover image"), hasCover (context.project));
         menu.addSeparator();
-        menu.addItem (menuCloseSong, TRANS ("Close song") + " (Ctrl+W)", fileActions.closeSong != nullptr);
+        menu.addItem (createMenuItem (TRANS ("Close song"), "Ctrl+W").setID (menuCloseSong).setEnabled (fileActions.closeSong != nullptr));
         menu.addItem (menuQuit, TRANS ("Quit"));
     }
     if (index == 1)
@@ -470,16 +496,16 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
         menu.addItem (menuUndo, (TRANS ("Undo") + " " + undoManager.getUndoDescription()).trim(), undoManager.canUndo());
         menu.addItem (menuRedo, (TRANS ("Redo") + " " + undoManager.getRedoDescription()).trim(), undoManager.canRedo());
         menu.addSeparator();
-        menu.addItem (menuCut, TRANS ("Cut") + " (Ctrl+X)");
-        menu.addItem (menuCopy, TRANS ("Copy") + " (Ctrl+C)");
-        menu.addItem (menuPaste, TRANS ("Paste") + " (Ctrl+V)");
-        menu.addItem (menuDuplicate, TRANS ("Duplicate") + " (Ctrl+B)");
-        menu.addItem (menuDelete, TRANS ("Delete") + " (" + TRANS ("Del") + ")");
-        menu.addItem (menuSelectAll, TRANS ("Select all") + " (Ctrl+A)");
+        menu.addItem (createMenuItem (TRANS ("Cut"), "Ctrl+X").setID (menuCut));
+        menu.addItem (createMenuItem (TRANS ("Copy"), "Ctrl+C").setID (menuCopy));
+        menu.addItem (createMenuItem (TRANS ("Paste"), "Ctrl+V").setID (menuPaste));
+        menu.addItem (createMenuItem (TRANS ("Duplicate"), "Ctrl+B").setID (menuDuplicate));
+        menu.addItem (createMenuItem (TRANS ("Delete"), TRANS ("Del")).setID (menuDelete));
+        menu.addItem (createMenuItem (TRANS ("Select all"), "Ctrl+A").setID (menuSelectAll));
         menu.addSeparator();
-        menu.addItem (menuRename, TRANS ("Rename") + " (F2)");
+        menu.addItem (createMenuItem (TRANS ("Rename"), "F2").setID (menuRename));
         menu.addSeparator();
-        menu.addItem (menuSettings, TRANS ("Settings...") + " (Ctrl+,)");
+        menu.addItem (createMenuItem (TRANS ("Settings..."), "Ctrl+,").setID (menuSettings));
     }
     if (index == 2)
     {
@@ -524,6 +550,12 @@ void MainComponent::menuItemSelected (int itemId, int)
         return;
     case menuSaveAs:
         juce::NullCheckedInvocation::invoke (fileActions.saveAs);
+        return;
+    case menuImport:
+        juce::NullCheckedInvocation::invoke (fileActions.import);
+        return;
+    case menuExport:
+        showExport();
         return;
     case menuDemo:
         juce::NullCheckedInvocation::invoke (fileActions.openDemo);
@@ -602,12 +634,15 @@ void MainComponent::setPreferences (const Preferences& newPreferences)
 {
     preferences = newPreferences;
     context.followMode = preferences.followMode;
+    context.notesFollowMode = preferences.notesFollowMode;
     context.scrolling = preferences.scrolling;
     context.matchesTempo = preferences.matchesTempo;
     context.stretching = preferences.stretching;
     context.velocityHeight = preferences.velocityHeight;
     context.knowsMonitoring = preferences.knowsMonitoring;
     context.asksBeforeDeleting = preferences.asksBeforeDeleting;
+    context.loopsFromStartPoint = preferences.loopsFromStartPoint;
+    context.slicesOnce = preferences.slicesOnce;
     context.optionsChanged = [this]
     {
         Preferences changed = preferences;
@@ -656,6 +691,83 @@ void MainComponent::showSettings (SettingsView::Page page)
     options.useNativeTitleBar = true;
     options.resizable = false;
     settingsWindow = options.launchAsync();
+}
+
+void MainComponent::showExport()
+{
+    if (exportWindow != nullptr)
+    {
+        exportWindow->toFront (true);
+        return;
+    }
+
+    const juce::String name = fileActions.getSongName != nullptr ? fileActions.getSongName() : context.project.getName();
+    std::unique_ptr<ExportView> view =
+        std::make_unique<ExportView> (context, exportChoices, name, preferences.getActiveProjectFolder().getChildFile ("Exports"));
+    view->onChanged = [this] (const ExportChoices& changed) { exportChoices = changed; };
+
+    juce::DialogWindow::LaunchOptions options;
+    options.content.setOwned (view.release());
+    options.dialogTitle = TRANS ("Export") + " - " + name;
+    options.dialogBackgroundColour = findColour (themePanel);
+    options.componentToCentreAround = this;
+    options.useNativeTitleBar = true;
+    options.resizable = false;
+    exportWindow = options.launchAsync();
+}
+
+void MainComponent::importFile (const juce::File& file)
+{
+    if (findImportKind (file) == ImportKind::Sound)
+    {
+        importSound (file);
+        return;
+    }
+
+    const ImportResult imported = importNotes (context.project, file, context.beginEdit (TRANS ("Import")));
+    if (imported.result.wasOk())
+    {
+        context.selectPattern (imported.patternId);
+        workspace.showPanel (PanelId::ChannelRack);
+    }
+    showImportResult (imported);
+}
+
+void MainComponent::importSound (const juce::File& file)
+{
+    const Asset asset{Asset::Kind::Sound, file.getFullPathName(), file.getFileNameWithoutExtension()};
+    const juce::Range<juce::int64> range (0, getSoundLength (context, file));
+    addAssetClip (context, asset, findFreeTrack (context.project, range), range.getStart(), context.beginEdit (TRANS ("Import")));
+    workspace.showPanel (PanelId::Playlist);
+}
+
+void MainComponent::showImportResult (const ImportResult& imported)
+{
+    const bool failed = imported.result.failed();
+    if (!failed && imported.notices.isEmpty())
+    {
+        if (imported.usesInstruments)
+        {
+            askToDownloadSounds (context);
+        }
+        return;
+    }
+
+    const juce::MessageBoxOptions options =
+        juce::MessageBoxOptions()
+            .withIconType (failed ? juce::MessageBoxIconType::WarningIcon : juce::MessageBoxIconType::InfoIcon)
+            .withTitle (failed ? TRANS ("Could not import the file") : TRANS ("The file was imported"))
+            .withMessage (failed ? imported.result.getErrorMessage() : imported.notices.joinIntoString ("\n\n"))
+            .withButton (juce::MessageBoxButtonOptions (TRANS ("OK"), 0).withRole (juce::MessageBoxButtonRole::cancel));
+    const juce::Component::SafePointer<MainComponent> self (this);
+    context.showMessage (options,
+                         [self, asks = !failed && imported.usesInstruments] (int)
+                         {
+                             if (self != nullptr && asks)
+                             {
+                                 askToDownloadSounds (self->context);
+                             }
+                         });
 }
 
 void MainComponent::renameSelection()

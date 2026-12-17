@@ -4,6 +4,7 @@
 #include "ui/EffectDisplays.h"
 #include "ui/Icons.h"
 #include "ui/ProcessorView.h"
+#include "ui/UserPresets.h"
 
 namespace syntra
 {
@@ -32,6 +33,7 @@ public:
     void refresh();
     void loadPreset (int index);
     int getShownPreset() const { return presetBox.getSelectedItemIndex(); }
+    PresetMenu& getOwnPresets() { return ownPresets; }
     EffectDisplay* getDisplay() const { return display.get(); }
     juce::Component* findControl (const juce::String& parameterId) const { return controls.findControl (parameterId); }
     void setSidechainSource (int sourceInsert);
@@ -66,6 +68,7 @@ private:
     juce::ComboBox presetBox;
     IconButton previousPreset;
     IconButton nextPreset;
+    PresetMenu ownPresets;
     Knob mix;
     juce::Label mixLabel;
     std::unique_ptr<EffectDisplay> display;

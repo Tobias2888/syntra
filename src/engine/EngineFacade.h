@@ -28,6 +28,7 @@ struct TransportState
     PlayMode mode = PlayMode::Pattern;
     int64_t loopStart = 0;
     int64_t loopEnd = 0; // loopEnd <= loopStart means "no loop region"
+    int64_t recordingEnd = -1;
 };
 
 struct ProcessorLoad
@@ -56,6 +57,7 @@ public:
     virtual void setPlayMode (PlayMode) = 0;
     virtual void setPositionTicks (int64_t) = 0;
     virtual void setLoop (int64_t start, int64_t end) = 0;
+    virtual void setLoopRestart (int64_t) {}
     virtual void setRecordArmed (bool) = 0;
     virtual void setMetronome (bool) = 0;
     virtual TransportState getTransportState() const = 0;
@@ -91,6 +93,7 @@ struct EngineOptions
     bool openAudioDevice = true; // false: no device (tests, CLI, headless MCP)
     double offlineSampleRate = 48000.0;
     int offlineBlockSize = 512;
+    bool rendersOffline = false;
 };
 
 /** The real engine. The project tree and undo manager must outlive the engine. */

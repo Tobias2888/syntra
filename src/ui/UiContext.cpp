@@ -1,9 +1,11 @@
 #include "ui/UiContext.h"
 
 #include "content/InstrumentDownload.h"
+#include "instruments/MovedSounds.h"
 #include "ui/AudioInputs.h"
 #include "ui/ChannelActions.h"
 #include "ui/InstrumentSounds.h"
+#include "ui/Transposition.h"
 
 namespace syntra
 {
@@ -84,6 +86,13 @@ void UiContext::selectPattern (const juce::String& id)
 
 void UiContext::selectChannel (const juce::String& id) { project.setSelectedChannel (id); }
 
+void UiContext::setScale (const Scale& scale, juce::UndoManager* undo)
+{
+    const juce::String channelId = getSelectedChannel().getId();
+    rememberKeys (project, channelId, getScale());
+    scale.storeForChannel (project.getUiState(), channelId, undo);
+}
+
 void UiContext::selectInsert (int index) { project.getUiState().setProperty (kSelectedInsert, index, nullptr); }
 
 void UiContext::togglePlay()
@@ -134,7 +143,19 @@ void UiContext::start()
     {
         returnToStart();
     }
+    else if (recording.isArmed() && !getLoop (previous).isEmpty() && !getLoop (previous).contains (engine.getTransportState().tick))
+    {
+        engine.setPositionTicks (getRestartTick (previous));
+    }
     recording.start();
+}
+
+juce::File UiContext::getRecordingFolder() const
+{
+    if (findRecordingFolder != nullptr)
+        return findRecordingFolder();
+
+    return juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("SYNTRA").getChildFile (kRecordingsFolder);
 }
 
 bool UiContext::restart()
@@ -180,15 +201,16 @@ void UiContext::setStartPoint (PlayMode mode, juce::int64 tick)
     if (tick <= 0 || target.isEmpty())
     {
         points.removeChild (entry, nullptr);
-        return;
     }
-    if (entry.isValid())
+    else if (entry.isValid())
     {
         entry.setProperty (kStartTick, tick, nullptr);
-        return;
     }
-
-    points.appendChild ({kStartPoint, {{kLoopTarget, target}, {kStartTick, tick}}}, nullptr);
+    else
+    {
+        points.appendChild ({kStartPoint, {{kLoopTarget, target}, {kStartTick, tick}}}, nullptr);
+    }
+    sendLoopRestart();
 }
 
 void UiContext::rewind()
@@ -203,6 +225,10 @@ void UiContext::toggleRecording()
 {
     recording.setArmed (!recording.isArmed());
     sendLoop();
+    if (recording.isArmed())
+    {
+        checkMicrophone (*this);
+    }
     if (recording.isArmed() && recording.getOptions().startsPlaying && !engine.getTransportState().playing)
     {
         start();
@@ -295,10 +321,22 @@ void UiContext::moveToLoopStart (PlayMode mode)
     }
 }
 
+void UiContext::sendLoopRestart()
+{
+    const juce::int64 restart = loopsFromStartPoint && !recording.isArmed() ? getStartPoint (getPlayMode()) : 0;
+    if (restart == sentLoopRestart)
+        return;
+
+    sentLoopRestart = restart;
+    engine.setLoopRestart (restart);
+}
+
 void UiContext::sendLoop()
 {
+    sendLoopRestart();
     const juce::Range<juce::int64> endless (0, kEndlessTicks);
-    const juce::Range<juce::int64> loop = recording.isArmed() ? endless : getLoop (getPlayMode());
+    const juce::Range<juce::int64> section = getLoop (getPlayMode());
+    const juce::Range<juce::int64> loop = recording.isArmed() && section.isEmpty() ? endless : section;
     if (loop == sentLoop)
         return;
 
@@ -555,13 +593,24 @@ MeterReading UiContext::getMeter (int insert) const
     return meters[static_cast<size_t> (insert)];
 }
 
+void UiContext::updateRecording()
+{
+    const bool wasActive = recording.isActive();
+    recording.update();
+    if (!wasActive || recording.isActive() || engine.getTransportState().recordingEnd < 0)
+        return;
+
+    applySelectedMode();
+    returnToStart();
+}
+
 void UiContext::timerCallback()
 {
     if (requestedMode == engine.getTransportState().mode)
     {
         requestedMode.reset();
     }
-    recording.update();
+    updateRecording();
     automation.update (engine.getTransportState());
     showKeyboardNotes();
     adoptEngineLoop();

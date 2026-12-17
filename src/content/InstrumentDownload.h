@@ -57,4 +57,7 @@ private:
     std::atomic<State> state{State::Idle};
     std::atomic<int> percent{0};
 };
+
+InstrumentDownload::State downloadPackage (const ContentPackage& package, const juce::File& archive,
+                                           const std::function<bool()>& shouldStop, const std::function<void (int)>& showPercent);
 } // namespace syntra

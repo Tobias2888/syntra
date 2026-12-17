@@ -84,7 +84,7 @@ ClipProperties::ClipProperties (UiContext& c, const Clip& newClip)
         return formatLength (std::llround (static_cast<double> (getSoundTicks()) * value), context.getBeatTicks()) + "  (" +
                juce::String (static_cast<double> (getSoundTicks()) * value * 60.0 / (context.project.getBpm() * kPpq), 2) + " s)";
     };
-    time->setHint (TRANS ("Right click to fit it to beats or a tempo."));
+    time->setHint (TRANS ("Can be fitted to beats or a tempo."));
     time->onMenu = [this] { showTimeMenu(); };
     for (ParameterSlider* knob : {length.get(), time.get()})
     {

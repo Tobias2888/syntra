@@ -409,9 +409,14 @@ std::unique_ptr<Project> importFlp (const juce::MemoryBlock& block, const juce::
         if (audioClipChannels.count (iid) > 0 && fl.samplePath.isNotEmpty())
         {
             if (samplePath.isNotEmpty())
+            {
                 audioFileIds[iid] = project->addAudioFile (samplePath, nullptr).getId();
+            }
             else
+            {
                 r.log.add ("Audio file not found, its clips were skipped: " + fl.samplePath);
+                r.missingFiles.addIfNotAlreadyThere (fl.samplePath);
+            }
             continue;
         }
 
@@ -433,7 +438,10 @@ std::unique_ptr<Project> importFlp (const juce::MemoryBlock& block, const juce::
                     juce::AudioProcessor::copyXmlToBinary (*xml, mb);
                 state = mb.toBase64Encoding();
                 if (samplePath.isEmpty())
+                {
                     r.log.add ("Sample not found for \"" + displayName + "\": " + fl.samplePath);
+                    r.missingFiles.addIfNotAlreadyThere (fl.samplePath);
+                }
             }
         }
         else if (fl.internalName.isNotEmpty() || fl.type >= 0)

@@ -97,7 +97,35 @@ TransportState Renderer::getTransportState() const noexcept
     s.mode = mode.load() == 0 ? PlayMode::Pattern : PlayMode::Song;
     s.loopStart = loopStart.load();
     s.loopEnd = loopEnd.load();
+    s.recordingEnd = recordingEnd.load();
     return s;
+}
+
+Renderer::Run Renderer::getRun() const noexcept
+{
+    const juce::uint64 packed = run.load();
+    if (packed == kNoRun)
+        return {};
+
+    return {(juce::int64) (packed >> 32), (juce::int64) (packed & 0xffffffff)};
+}
+
+void Renderer::storeRun() noexcept
+{
+    runEnd = playPos;
+    run.store (((juce::uint64) runStart << 32) | ((juce::uint64) playPos & 0xffffffff));
+}
+
+void Renderer::forgetRun() noexcept
+{
+    runEnd = -1.0;
+    run.store (kNoRun);
+}
+
+bool Renderer::isReplaced (const RenderSnapshot& snapshot, juce::int64 channelHash) const noexcept
+{
+    return snapshot.replacesWhileRecording && snapshot.liveChannelHash == channelHash && mode.load() == 0 && recordArmed.load() &&
+           playing.load();
 }
 
 MeterReading Renderer::readMeter (int insert) const noexcept
@@ -175,11 +203,21 @@ void Renderer::handleCommand (const EngineCommand& c) noexcept
         sendAllNotesOff();
         break;
     case EngineCommand::Type::Play:
-        if (!playing.exchange (true) && current != nullptr)
+        if (playing.load())
+        {
+            playId.store (c.a);
+            break;
+        }
+        forgetRun();
+        recordingEnd.store (-1);
+        playing.store (true);
+        playId.store (c.a);
+        if (current != nullptr)
             startNotesInside (nullptr, *current, true);
         break;
     case EngineCommand::Type::Stop:
         playing.store (false);
+        forgetRun();
         nextPieceTick = -1.0;
         sendAllNotesOff();
         playPos = loopEnd.load() > loopStart.load() ? (double) loopStart.load() : 0.0;
@@ -197,6 +235,9 @@ void Renderer::handleCommand (const EngineCommand& c) noexcept
     case EngineCommand::Type::SetLoop:
         loopStart.store (c.a);
         loopEnd.store (c.b);
+        break;
+    case EngineCommand::Type::SetLoopRestart:
+        loopRestart = c.a;
         break;
     case EngineCommand::Type::StopPreview:
         retirePreview();
@@ -225,6 +266,8 @@ void Renderer::emitEvents (const CompiledSequence& seq, juce::int64 fromTick, ju
         if (!juce::isPositiveAndBelow (e.channel, (int) current->channels.size()))
             continue;
         auto& ch = current->channels[(size_t) e.channel];
+        if (isReplaced (*current, ch.idHash) && !(e.isNoteOff() && isSequenceNoteDown (ch.idHash, e.key, e.status & 0x0f)))
+            continue;
 
         const int sample = juce::jlimit (0, numSamples - 1, sampleBase + (int) std::floor (((double) e.tick - startTick) / ticksPerSample));
         const juce::uint8 data[] = {e.status, e.key, e.velocity};
@@ -403,13 +446,42 @@ void Renderer::applyClipLevels (RenderSnapshot::ChannelRender& channel, juce::Au
     }
 }
 
+void Renderer::releaseSequenceNotes (int sample) noexcept
+{
+    for (int i = 0; i < numActiveNotes; ++i)
+    {
+        for (auto& ch : current->channels)
+        {
+            if (ch.idHash == activeNotes[(size_t) i].channelHash)
+            {
+                const juce::uint8 off[] = {(juce::uint8) (0x80 | activeNotes[(size_t) i].midiChannel0), activeNotes[(size_t) i].key, 0};
+                ch.midi.addEvent (off, 3, sample);
+                break;
+            }
+        }
+    }
+    numActiveNotes = 0;
+}
+
+void Renderer::stopRecordingAt (juce::int64 regionStart, juce::int64 regionEnd) noexcept
+{
+    recordingEnd.store (regionEnd);
+    endedInBlock = true;
+    nextPieceTick = -1.0;
+    runEnd = -1.0;
+    playPos = (double) regionStart;
+    tick.store (regionStart);
+    playing.store (false);
+}
+
 void Renderer::scheduleSequence (int numSamples) noexcept
 {
     const auto& seq = mode.load() == 0 ? current->patternSequence : current->songSequence;
     const double ticksPerSample = current->bpm / 60.0 * kPpq / current->sampleRate;
 
     juce::int64 regionStart = 0, regionEnd = seq.length;
-    if (loopEnd.load() > loopStart.load())
+    const bool hasLoop = loopEnd.load() > loopStart.load();
+    if (hasLoop)
     {
         regionStart = loopStart.load();
         regionEnd = loopEnd.load();
@@ -422,8 +494,12 @@ void Renderer::scheduleSequence (int numSamples) noexcept
         return;
     }
 
+    const bool restartsInside = loopRestart > regionStart && loopRestart < regionEnd;
+    const juce::int64 restart = restartsInside ? loopRestart : regionStart;
     if (playPos < (double) regionStart || playPos >= (double) regionEnd)
         playPos = (double) regionStart;
+    if (playPos != runEnd)
+        runStart = playPos;
 
     double start = playPos;
     double end = start + ticksPerSample * numSamples;
@@ -450,27 +526,27 @@ void Renderer::scheduleSequence (int numSamples) noexcept
         const int pieceStart = sampleBase;
         sampleBase = juce::jlimit (0, numSamples - 1, sampleBase + (int) std::floor (((double) regionEnd - start) / ticksPerSample));
         addSongPiece (start, pieceStart, sampleBase - pieceStart);
-        for (int i = 0; i < numActiveNotes; ++i)
+        releaseSequenceNotes (sampleBase);
+        if (recordArmed.load() && hasLoop)
         {
-            for (auto& ch : current->channels)
-            {
-                if (ch.idHash == activeNotes[(size_t) i].channelHash)
-                {
-                    const juce::uint8 off[] = {(juce::uint8) (0x80 | activeNotes[(size_t) i].midiChannel0), activeNotes[(size_t) i].key, 0};
-                    ch.midi.addEvent (off, 3, sampleBase);
-                    break;
-                }
-            }
+            stopRecordingAt (regionStart, regionEnd);
+            return;
         }
-        numActiveNotes = 0;
 
         const double remaining = end - (double) regionEnd;
-        start = (double) regionStart;
+        start = (double) restart;
         end = start + remaining;
+        if (restartsInside)
+        {
+            playPos = start;
+            startNotesInside (nullptr, *current, true, sampleBase);
+        }
         playPos = end;
+        runStart = start;
     }
 
     tick.store ((juce::int64) playPos);
+    storeRun();
 }
 
 // ---- processing ----------------------------------------------------------------------------------
@@ -589,7 +665,7 @@ void Renderer::sendNoteStretch (RenderSnapshot::ChannelRender& channel, const Se
     channel.midi.addEvent (pitch, 3, sample);
 }
 
-void Renderer::continueAt (RenderSnapshot& snapshot, const SeqEvent& event) noexcept
+void Renderer::continueAt (RenderSnapshot& snapshot, const SeqEvent& event, int sample) noexcept
 {
     const bool isPattern = mode.load() == 0;
     RenderSnapshot::ChannelRender& channel = snapshot.channels[(size_t) event.channel];
@@ -598,8 +674,8 @@ void Renderer::continueAt (RenderSnapshot& snapshot, const SeqEvent& event) noex
         const double seconds = isPattern ? (playPos - (double) event.tick) * 60.0 / (snapshot.bpm * kPpq)
                                          : snapshot.songTime.secondsAt (playPos) - snapshot.songTime.secondsAt ((double) event.tick);
         const int elapsed = (int) juce::jlimit (0.0, (double) (1 << 21) - 1.0, seconds * 1000.0);
-        sendNoteValue (channel, event, kNoteElapsedController, elapsed, 0);
-        sendNoteStretch (channel, event, 0);
+        sendNoteValue (channel, event, kNoteElapsedController, elapsed, sample);
+        sendNoteStretch (channel, event, sample);
     }
 
     const CompiledSequence& sequence = isPattern ? snapshot.patternSequence : snapshot.songSequence;
@@ -614,14 +690,14 @@ void Renderer::continueAt (RenderSnapshot& snapshot, const SeqEvent& event) noex
             continue;
 
         const juce::uint8 data[] = {expression.status, expression.key, expression.velocity};
-        channel.midi.addEvent (data, 3, 0);
+        channel.midi.addEvent (data, 3, sample);
     }
 
     const juce::uint8 on[] = {event.status, event.key, event.velocity};
-    channel.midi.addEvent (on, 3, 0);
+    channel.midi.addEvent (on, 3, sample);
 }
 
-void Renderer::startNotesInside (const RenderSnapshot* from, RenderSnapshot& to, bool onlyRecordings) noexcept
+void Renderer::startNotesInside (const RenderSnapshot* from, RenderSnapshot& to, bool onlyRecordings, int sample) noexcept
 {
     const bool isPattern = mode.load() == 0;
     const CompiledSequence& sequence = isPattern ? to.patternSequence : to.songSequence;
@@ -635,7 +711,7 @@ void Renderer::startNotesInside (const RenderSnapshot* from, RenderSnapshot& to,
 
         const RenderSnapshot::ChannelRender& channel = to.channels[(size_t) event.channel];
         const juce::uint8 midiChannel0 = (juce::uint8) (event.status & 0x0f);
-        if ((onlyRecordings && !channel.startsInsideNotes) || isSequenceNoteDown (channel.idHash, event.key, midiChannel0))
+        if (isReplaced (to, channel.idHash) || (onlyRecordings && !channel.startsInsideNotes) || isSequenceNoteDown (channel.idHash, event.key, midiChannel0))
             continue;
 
         bool isNew = true;
@@ -648,7 +724,7 @@ void Renderer::startNotesInside (const RenderSnapshot* from, RenderSnapshot& to,
         }
         if (isNew)
         {
-            continueAt (to, event);
+            continueAt (to, event, sample);
             activeNotes[(size_t) numActiveNotes++] = {channel.idHash, event.key, midiChannel0, event.tick, event.length, event.stretch};
         }
     }
@@ -822,10 +898,11 @@ void Renderer::process (const float* const* input, int numInputChannels, float* 
         for (int c = 0; c < outs; ++c)
             out[c] = output[c] != nullptr ? output[c] + done : nullptr;
 
+        endedInBlock = false;
         processBlock (out, outs, n);
 
         auto* rec = recorder.load();
-        if (rec != nullptr && numInputs > 0 && playing.load() && recordArmed.load() && mode.load() == 1)
+        if (rec != nullptr && numInputs > 0 && (playing.load() || endedInBlock) && recordArmed.load() && mode.load() == 1)
             rec->write (inputCopy.getArrayOfReadPointers(), numInputs, n, blockStartTick);
         done += n;
     }

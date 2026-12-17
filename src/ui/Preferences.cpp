@@ -6,8 +6,13 @@ namespace
 {
     constexpr const char* kLanguageKey = "language";
     constexpr const char* kFollowModeKey = "followMode";
+    constexpr const char* kNotesFollowModeKey = "notesFollowMode";
+    constexpr int kSameFollowMode = -1;
     constexpr const char* kPlaysSelectedPanelKey = "playsSelectedPanel";
     constexpr const char* kAsksBeforeDeletingKey = "asksBeforeDeleting";
+    constexpr const char* kSavesSoundsKey = "saveSoundsInSongs";
+    constexpr const char* kLoopsFromStartPointKey = "loopsFromStartPoint";
+    constexpr const char* kSlicesOnceKey = "slicesOnce";
     constexpr const char* kHidesWindowsKey = "hideInactiveWindows";
     constexpr const char* kScrollValuesKey = "scrollChangesValues";
     constexpr const char* kScrollNumbersKey = "scrollNumbers";
@@ -23,6 +28,8 @@ namespace
     constexpr const char* kFindsPluginsKey = "findPluginsAtStart";
     constexpr const char* kPluginFoldersKey = "pluginFolders";
     constexpr const char* kProjectFolderKey = "projectFolder";
+    constexpr const char* kAlternativeFoldersKey = "alternativeFolders";
+    constexpr const char* kMergesFoldersKey = "mergeFoldersAtStart";
     constexpr const char* kRecordMetronomeKey = "recordMetronome";
     constexpr const char* kRecordOthersKey = "recordPlaysOthers";
     constexpr const char* kRecordStartsKey = "recordStartsPlaying";
@@ -41,9 +48,17 @@ Preferences Preferences::load (const juce::PropertiesFile& file)
     const int followMode = file.getIntValue (kFollowModeKey, static_cast<int> (result.followMode));
     result.language = static_cast<LanguageChoice> (juce::jlimit (0, static_cast<int> (LanguageChoice::German), language));
     result.followMode = static_cast<FollowMode> (juce::jlimit (0, static_cast<int> (FollowMode::Start), followMode));
+    const int notesFollowMode = file.getIntValue (kNotesFollowModeKey, kSameFollowMode);
+    if (juce::isPositiveAndNotGreaterThan (notesFollowMode, static_cast<int> (FollowMode::Start)))
+    {
+        result.notesFollowMode = static_cast<FollowMode> (notesFollowMode);
+    }
     result.playsSelectedPanel = file.getBoolValue (kPlaysSelectedPanelKey, result.playsSelectedPanel);
     result.hidesInactiveWindows = file.getBoolValue (kHidesWindowsKey, result.hidesInactiveWindows);
     result.asksBeforeDeleting = file.getBoolValue (kAsksBeforeDeletingKey, result.asksBeforeDeleting);
+    result.savesSounds = file.getBoolValue (kSavesSoundsKey, result.savesSounds);
+    result.loopsFromStartPoint = file.getBoolValue (kLoopsFromStartPointKey, result.loopsFromStartPoint);
+    result.slicesOnce = file.getBoolValue (kSlicesOnceKey, result.slicesOnce);
     ScrollOptions& scrolling = result.scrolling;
     scrolling.enabled = file.getBoolValue (kScrollValuesKey, scrolling.enabled);
     scrolling.numbers = file.getBoolValue (kScrollNumbersKey, scrolling.numbers);
@@ -64,6 +79,14 @@ Preferences Preferences::load (const juce::PropertiesFile& file)
     {
         result.projectFolder = juce::File (folder);
     }
+    for (const juce::String& alternative : juce::StringArray::fromLines (file.getValue (kAlternativeFoldersKey)))
+    {
+        if (juce::File::isAbsolutePath (alternative))
+        {
+            result.alternativeFolders.addIfNotAlreadyThere (alternative);
+        }
+    }
+    result.mergesFolders = file.getBoolValue (kMergesFoldersKey, result.mergesFolders);
 
     RecordingOptions& recording = result.recording;
     recording.metronome = file.getBoolValue (kRecordMetronomeKey, recording.metronome);
@@ -80,13 +103,49 @@ juce::File Preferences::getDefaultProjectFolder()
     return juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("SYNTRA");
 }
 
+bool Preferences::isFolderAvailable (const juce::File& folder)
+{
+    if (folder == getDefaultProjectFolder() && !folder.exists())
+        return folder.getParentDirectory().isDirectory();
+
+    return folder.isDirectory() && folder.hasWriteAccess();
+}
+
+juce::File Preferences::getActiveProjectFolder() const
+{
+    if (isFolderAvailable (projectFolder))
+        return projectFolder;
+
+    for (const juce::String& alternative : alternativeFolders)
+    {
+        const juce::File folder (alternative);
+        if (isFolderAvailable (folder))
+            return folder;
+    }
+
+    return projectFolder;
+}
+
+juce::StringArray Preferences::getProjectFolders() const
+{
+    juce::StringArray folders{projectFolder.getFullPathName()};
+    folders.addArray (alternativeFolders);
+    return folders;
+}
+
+juce::File Preferences::getPluginFolder() const { return getActiveProjectFolder().getChildFile ("Plugins"); }
+
 void Preferences::store (juce::PropertiesFile& file) const
 {
     file.setValue (kLanguageKey, static_cast<int> (language));
     file.setValue (kFollowModeKey, static_cast<int> (followMode));
+    file.setValue (kNotesFollowModeKey, notesFollowMode.has_value() ? static_cast<int> (*notesFollowMode) : kSameFollowMode);
     file.setValue (kPlaysSelectedPanelKey, playsSelectedPanel);
     file.setValue (kHidesWindowsKey, hidesInactiveWindows);
     file.setValue (kAsksBeforeDeletingKey, asksBeforeDeleting);
+    file.setValue (kSavesSoundsKey, savesSounds);
+    file.setValue (kLoopsFromStartPointKey, loopsFromStartPoint);
+    file.setValue (kSlicesOnceKey, slicesOnce);
     file.setValue (kScrollValuesKey, scrolling.enabled);
     file.setValue (kScrollNumbersKey, scrolling.numbers);
     file.setValue (kScrollKnobsKey, scrolling.knobs);
@@ -101,6 +160,8 @@ void Preferences::store (juce::PropertiesFile& file) const
     file.setValue (kFindsPluginsKey, findsPlugins);
     file.setValue (kPluginFoldersKey, pluginFolders.joinIntoString ("\n"));
     file.setValue (kProjectFolderKey, projectFolder == getDefaultProjectFolder() ? juce::String() : projectFolder.getFullPathName());
+    file.setValue (kAlternativeFoldersKey, alternativeFolders.joinIntoString ("\n"));
+    file.setValue (kMergesFoldersKey, mergesFolders);
     file.setValue (kRecordMetronomeKey, recording.metronome);
     file.setValue (kRecordOthersKey, recording.playsOtherChannels);
     file.setValue (kRecordStartsKey, recording.startsPlaying);

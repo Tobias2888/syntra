@@ -3,6 +3,8 @@
 
 #include "io/Render.h"
 
+#include <optional>
+
 namespace syntra::io
 {
 enum class ExportFormat
@@ -40,6 +42,16 @@ struct ExportResult
     std::vector<juce::File> files; // the mix, or one file per stem
     AudioStats stats;              // of the mix (or the first stem)
 };
+
+struct ExportPart
+{
+    juce::File file;
+    std::optional<int> insert;
+};
+
+std::vector<ExportPart> planExport (const Project& project, const ExportOptions& options, const juce::File& target);
+std::unique_ptr<Project> createExportProject (const Project& project, const ExportPart& part);
+juce::Result finishExport (juce::AudioBuffer<float>& audio, const ExportOptions& options, const ExportPart& part, ExportResult& result);
 
 /** Renders and writes `target`. With stems, `target` names the folder-and-base name: "<target> - <insert>.<ext>". */
 juce::Result exportAudio (const Project&, const ExportOptions&, const juce::File& target, ExportResult* result = nullptr);

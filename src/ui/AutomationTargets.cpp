@@ -1,6 +1,7 @@
 #include "ui/AutomationTargets.h"
 
 #include "engine/BuiltinProcessor.h"
+#include "ui/NameText.h"
 #include "ui/PluginLibrary.h"
 #include "ui/ProcessorEdit.h"
 
@@ -85,31 +86,6 @@ namespace
                                  const juce::Range<juce::int64> used (clip.getStart(), clip.getStart() + clip.getLength());
                                  return clip.getTrack() == track && used.intersects (range);
                              });
-    }
-
-    int findFreeTrack (const Project& project, juce::Range<juce::int64> range)
-    {
-        const std::vector<Clip> clips = project.getClips();
-        int firstFree = -1;
-        int lastUsed = -1;
-        for (const Clip& clip : clips)
-        {
-            lastUsed = juce::jmax (lastUsed, clip.getTrack());
-        }
-
-        int last = 0;
-        for (const Track& track : project.getTracks())
-        {
-            last = track.getIndex();
-            if (last > lastUsed)
-                return last;
-            if (firstFree < 0 && isTrackFree (clips, last, range))
-            {
-                firstFree = last;
-            }
-        }
-
-        return firstFree >= 0 ? firstFree : last;
     }
 
     juce::Range<juce::int64> getNewClipRange (UiContext& context)
@@ -208,6 +184,31 @@ namespace
         return std::any_of (all.begin(), all.end(), [&target] (const ControllerMapping& mapping) { return mapping.getTarget() == target; });
     }
 } // namespace
+
+int findFreeTrack (const Project& project, juce::Range<juce::int64> range)
+{
+    const std::vector<Clip> clips = project.getClips();
+    int firstFree = -1;
+    int lastUsed = -1;
+    for (const Clip& clip : clips)
+    {
+        lastUsed = juce::jmax (lastUsed, clip.getTrack());
+    }
+
+    int last = 0;
+    for (const Track& track : project.getTracks())
+    {
+        last = track.getIndex();
+        if (last > lastUsed)
+            return last;
+        if (firstFree < 0 && isTrackFree (clips, last, range))
+        {
+            firstFree = last;
+        }
+    }
+
+    return firstFree >= 0 ? firstFree : last;
+}
 
 juce::String createChannelTarget (const juce::String& channelId, const juce::String& what) { return "channel:" + channelId + "/" + what; }
 
@@ -431,7 +432,7 @@ void showTargetMenu (UiContext& context, const juce::String& target, ParameterSl
     };
 
     juce::PopupMenu menu;
-    menu.addItem (TRANS ("Reset") + " (" + TRANS ("Alt+click") + ")", guard ([safe] { safe->reset(); }));
+    menu.addItem (createMenuItem (TRANS ("Reset"), TRANS ("Right click")).setAction (guard ([safe] { safe->reset(); })));
     menu.addSeparator();
     const Automation existing = findPlacedAutomation (context.project, target);
     if (existing.isValid())
@@ -441,13 +442,13 @@ void showTargetMenu (UiContext& context, const juce::String& target, ParameterSl
     }
     else
     {
-        menu.addItem (TRANS ("Automate (change it over time)"), guard (
-                                                                    [&context, target]
-                                                                    {
-                                                                        const juce::String id =
-                                                                            createAutomationClip (context, target).getRefId();
-                                                                        juce::NullCheckedInvocation::invoke (context.showAutomation, id);
-                                                                    }));
+        const std::function<void()> automate = [&context, target]
+        {
+            const juce::String id = createAutomationClip (context, target).getRefId();
+            juce::NullCheckedInvocation::invoke (context.showAutomation, id);
+        };
+        menu.addItem (createMenuItem (TRANS ("Automate"), {}, TRANS ("Draws a curve in the playlist that changes this over time"))
+                          .setAction (guard (automate)));
     }
 
     menu.addSeparator();

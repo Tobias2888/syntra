@@ -89,6 +89,9 @@ TEST_CASE ("Every effect has a window with knobs, a picture, presets and German 
     setLanguage (Language::German);
     for (const juce::String& type : getEffectTypes())
     {
+        if (type.startsWith ("test"))
+            continue;
+
         INFO (type);
         EffectFixture ui (type);
         EffectEditor editor (ui.context, kInsert, 0);

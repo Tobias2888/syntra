@@ -15,6 +15,23 @@ namespace
 
     juce::KnownPluginList& getKnownPlugins() { return PluginManager::getInstance().getKnownPluginList(); }
 
+    WindowsPlugins::Support getWindowsSupport() { return PluginManager::getInstance().getWindowsPlugins().getSupport(); }
+
+    juce::String describeWindowsSupport()
+    {
+        const PluginLibrary& library = PluginLibrary::getInstance();
+        if (getWindowsSupport() == WindowsPlugins::Support::Native)
+            return {};
+        if (getWindowsSupport() == WindowsPlugins::Support::Unavailable)
+            return TRANS ("Windows plugins do not run on this computer.");
+        if (library.hasRuntimeFailed())
+            return TRANS ("Support for Windows plugins could not be downloaded. Try again later.");
+        if (library.canRunWindowsPlugins())
+            return TRANS ("Windows plugins work too. Does yours have a setup file?");
+
+        return TRANS ("To use Windows plugins, install Wine and yabridge.");
+    }
+
     void paintRow (juce::Graphics& g, const juce::Component& colours, int row, int width, int height)
     {
         g.setColour (colours.findColour (themeControl).withAlpha (row % 2 == 0 ? 0.35f : 0.15f));
@@ -100,6 +117,8 @@ PluginSettings::PluginSettings (bool searchesAtStart, const juce::StringArray& e
     , pluginRows (std::make_unique<PluginRows> (*this))
     , folderRows (std::make_unique<FolderRows> (*this))
     , addButton (TRANS ("Add folder") + "...")
+    , openButton (TRANS ("Open folder"))
+    , installButton (TRANS ("Run setup file") + "...")
 {
     searchButton.onClick = [this] { toggleSearch(); };
     retryButton.setTooltip (TRANS ("Searches the plugins once more that could not be loaded"));
@@ -108,7 +127,12 @@ PluginSettings::PluginSettings (bool searchesAtStart, const juce::StringArray& e
     startSwitch.setToggleState (searchesAtStart, juce::dontSendNotification);
     startSwitch.onClick = [this] { changed(); };
     addButton.onClick = [this] { chooseFolder(); };
-    for (juce::Button* button : std::initializer_list<juce::Button*>{&searchButton, &retryButton, &startSwitch, &addButton})
+    openButton.setTooltip (PluginLibrary::getInstance().getPluginFolder().getFullPathName());
+    openButton.onClick = [] { PluginLibrary::getInstance().getPluginFolder().startAsProcess(); };
+    installButton.setTooltip (TRANS ("Installs a Windows plugin from its .exe or .msi file"));
+    installButton.onClick = [this] { chooseInstaller(); };
+    for (juce::Button* button :
+         std::initializer_list<juce::Button*>{&searchButton, &retryButton, &startSwitch, &addButton, &openButton, &installButton})
     {
         button->setWantsKeyboardFocus (false);
         addAndMakeVisible (*button);
@@ -144,11 +168,13 @@ void PluginSettings::refresh()
     numFailed = getKnownPlugins().getBlacklistedFiles().size();
     progress = current.total > 0 ? static_cast<double> (current.done) / current.total : -1.0;
     progressBar.setVisible (library.isScanning());
-    progressBar.setTextToDisplay (current.file.isEmpty()
-                                      ? TRANS ("Looking for plugins...")
-                                      : juce::File::createFileWithoutCheckingPath (current.file).getFileNameWithoutExtension());
+    const juce::String name = juce::File::createFileWithoutCheckingPath (current.file).getFileNameWithoutExtension();
+    const juce::String text = current.file.isEmpty() ? TRANS ("Looking for plugins...") : name;
+    progressBar.setTextToDisplay (current.text.isEmpty() ? text : current.text);
     searchButton.setButtonText (library.isScanning() ? TRANS ("Cancel") : TRANS ("Look for plugins now"));
     retryButton.setVisible (numFailed > 0 && !library.isScanning());
+    installButton.setVisible (library.canRunWindowsPlugins());
+    installButton.setEnabled (!library.isScanning());
     pluginList.updateContent();
     folderList.updateContent();
     repaint();
@@ -177,6 +203,20 @@ void PluginSettings::chooseFolder()
                               {
                                   addFolder (result.getResult().getFullPathName());
                                   PluginLibrary::getInstance().scan (folders);
+                              }
+                          });
+}
+
+void PluginSettings::chooseInstaller()
+{
+    chooser = std::make_unique<juce::FileChooser> (TRANS ("Choose the setup file of a Windows plugin"),
+                                                   PluginLibrary::getInstance().getPluginFolder(), "*.exe;*.msi");
+    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                          [this] (const juce::FileChooser& result)
+                          {
+                              if (result.getResult().existsAsFile())
+                              {
+                                  PluginLibrary::getInstance().install (result.getResult(), folders);
                               }
                           });
 }
@@ -210,11 +250,13 @@ void PluginSettings::paint (juce::Graphics& g)
 {
     g.setFont (juce::FontOptions (13.0f));
     g.setColour (findColour (themeTextDim));
-    g.drawFittedText (TRANS ("Plugins are extra instruments and effects from other makers. SYNTRA loads VST3, LV2 and CLAP, and finds them "
-                             "by itself if they are installed in the usual place."),
+    g.drawFittedText (TRANS ("Plugins are extra instruments and effects from other makers. SYNTRA loads VST3, LV2 and CLAP. Install them "
+                             "as usual or put them into your plugins folder."),
                       introArea, juce::Justification::topLeft, 3);
     g.setColour (findColour (themeText));
     g.drawText (getStatus(), statusArea, juce::Justification::centredLeft);
+    g.drawText (TRANS ("Your plugins folder"), ownFolderArea, juce::Justification::centredLeft);
+    g.drawFittedText (describeWindowsSupport(), windowsArea, juce::Justification::centredLeft, 1);
     g.drawText (TRANS ("Also look in these folders"), folderTitleArea, juce::Justification::centredLeft);
 }
 
@@ -232,6 +274,17 @@ void PluginSettings::resized()
     retryButton.setBounds (status.removeFromRight (120));
     statusArea = status;
     area.removeFromTop (4);
+    juce::Rectangle<int> ownFolder = area.removeFromTop (kButtonHeight);
+    openButton.setBounds (ownFolder.removeFromRight (150));
+    ownFolderArea = ownFolder;
+    area.removeFromTop (4);
+    if (getWindowsSupport() != WindowsPlugins::Support::Native)
+    {
+        juce::Rectangle<int> windows = area.removeFromTop (kButtonHeight);
+        installButton.setBounds (windows.removeFromRight (150));
+        windowsArea = PluginLibrary::getInstance().canRunWindowsPlugins() ? windows : windows.withRight (area.getRight());
+        area.removeFromTop (4);
+    }
 
     folderList.setBounds (area.removeFromBottom (kFolderListHeight));
     area.removeFromBottom (4);

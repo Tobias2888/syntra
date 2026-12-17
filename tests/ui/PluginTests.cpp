@@ -145,3 +145,18 @@ TEST_CASE ("Plugin folders are changed and remembered", "[ui][plugins]")
     CHECK_FALSE (loaded.findsPlugins);
     CHECK (loaded.pluginFolders == preferences.pluginFolders);
 }
+
+TEST_CASE ("The plugins folder is created in the project folder", "[ui][plugins]")
+{
+    const juce::File root = juce::File::createTempFile ("plugin-folder");
+    root.createDirectory();
+    Preferences preferences;
+    preferences.projectFolder = root;
+    PluginLibrary& library = PluginLibrary::getInstance();
+    library.findPluginFolder = [&preferences] { return preferences.getPluginFolder(); };
+    CHECK (library.getPluginFolder() == root.getChildFile ("Plugins"));
+    CHECK (root.getChildFile ("Plugins").isDirectory());
+    library.findPluginFolder = nullptr;
+    CHECK (library.getPluginFolder() == juce::File());
+    root.deleteRecursively();
+}

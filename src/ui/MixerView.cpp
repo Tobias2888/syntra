@@ -7,6 +7,7 @@
 #include "ui/DeletionEffect.h"
 #include "ui/PluginLibrary.h"
 #include "ui/Routing.h"
+#include "ui/UserPresets.h"
 
 namespace syntra
 {
@@ -365,14 +366,25 @@ private:
 class SlotRack final : public juce::Component, public juce::DragAndDropTarget
 {
 public:
-    explicit SlotRack (UiContext& c) : context (c) {}
+    explicit SlotRack (UiContext& c)
+        : context (c)
+        , ownPresets (c, *this,
+                      {[] { return kTrackPresets; }, [this] { return getInsert().getName(); },
+                       [this] { return captureTrack (context, context.getSelectedInsert()); },
+                       [this] (const juce::XmlElement& preset) { applyTrack (context, context.getSelectedInsert(), preset); },
+                       [this] { return juce::Rectangle<int> (4, 4, getWidth() - 36, kRackTitleHeight - 8); }})
+    {
+        ownPresets.getButton().setTooltip (TRANS ("Own presets for mixer tracks: all effects with their settings, volume and panning"));
+    }
+
+    void resized() override { ownPresets.getButton().setBounds (getWidth() - 28, 3, 24, kRackTitleHeight - 7); }
 
     void paint (juce::Graphics& g) override
     {
         const MixerInsert insert = getInsert();
         g.setColour (findColour (themeText));
         g.setFont (juce::FontOptions (13.0f, juce::Font::bold));
-        g.drawText (insert.getName(), 8, 0, getWidth() - 12, kRackTitleHeight, juce::Justification::centredLeft);
+        g.drawText (insert.getName(), 8, 0, getWidth() - 40, kRackTitleHeight, juce::Justification::centredLeft);
 
         for (int i = 0; i < MixerInsert::kNumSlots; ++i)
         {
@@ -398,6 +410,7 @@ public:
 
     void addKeyTargets (juce::Component& owner, std::vector<KeyTarget>& targets)
     {
+        targets.push_back (makeKeyTarget (owner, ownPresets.getButton()));
         for (int i = 0; i < MixerInsert::kNumSlots; ++i)
         {
             const juce::Rectangle<int> row = owner.getLocalArea (this, getSlotBounds (i).reduced (0, 2));
@@ -710,6 +723,7 @@ private:
     std::optional<bool> bypasses;
     int hovered = -1;
     DeletionEffect deletions{*this};
+    PresetMenu ownPresets;
 };
 
 MixerView::MixerView (UiContext& c) : ModelView (c), slots (std::make_unique<SlotRack> (c))

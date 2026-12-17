@@ -186,7 +186,7 @@ Channel addAssetToPattern (UiContext& context, const Asset& asset, const Pattern
     if (!channel.isValid())
         return channel;
 
-    addToPattern (pattern, channel.getId(), undo);
+    copyToPattern (context.getSelectedPattern(), channel.getId(), pattern, channel.getId(), undo);
     if (pattern == context.getSelectedPattern())
     {
         context.selectChannel (channel.getId());
@@ -200,11 +200,11 @@ Pattern addAssetPattern (UiContext& context, const Asset& asset, juce::UndoManag
     if (!channel.isValid())
         return {};
 
-    const size_t count = context.project.getPatterns().size();
+    const size_t count = getListedPatterns (context.project).size();
     Pattern pattern = context.project.addPattern (asset.name, undo);
     pattern.setColour (juce::Colour (kPatternColours[count % kPatternColours.size()]), undo);
     pattern.setLengthTicks (context.getBarTicks(), undo);
-    addToPattern (pattern, channel.getId(), undo);
+    copyToPattern (context.getSelectedPattern(), channel.getId(), pattern, channel.getId(), undo);
     context.selectPattern (pattern.getId());
     return pattern;
 }

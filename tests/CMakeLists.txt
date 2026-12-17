@@ -12,28 +12,38 @@ add_executable(syntra-tests
     mcp/ToolRegistryTests.cpp
     mcp/McpProtocolTests.cpp
     io/IoTests.cpp
+    io/SongSoundsTests.cpp
     io/ExportTests.cpp
     io/MusicXmlTests.cpp
     io/FlpTests.cpp
     content/InstrumentDownloadTests.cpp
+    content/WindowsRuntimeTests.cpp
     instruments/SampledInstrumentTests.cpp
     instruments/SamplerTests.cpp
     instruments/DrumSynthTests.cpp
     instruments/SynthTests.cpp
     ui/AudioInputTests.cpp
+    notation/SheetMusicTests.cpp
     ui/AutomationTests.cpp
     ui/EffectTests.cpp
+    ui/ImportExportTests.cpp
     ui/InstrumentSoundTests.cpp
     ui/KeyboardTests.cpp
     ui/LocalisationTests.cpp
     ui/LookAndFeelTests.cpp
     ui/MetronomeTests.cpp
+    ui/FolderMergeTests.cpp
     ui/PanelTests.cpp
     ui/PluginTests.cpp
     ui/RoutingTests.cpp
     ui/StartPageTests.cpp
+    ui/TimeSignatureTests.cpp
+    ui/ToolTests.cpp
+    ui/UserPresetTests.cpp
     fx/EffectsTests.cpp
-    hosting/HostingTests.cpp)
+    hosting/HostingTests.cpp
+    hosting/PluginDocumentsTests.cpp
+    hosting/WindowsPluginTests.cpp)
 target_link_libraries(syntra-tests PRIVATE syntra-ui syntra-core Catch2::Catch2 syntra-warnings)
 target_compile_definitions(syntra-tests PRIVATE SYNTRA_SOURCE_DIR="${PROJECT_SOURCE_DIR}" SYNTRA_SCANNER_PATH="$<TARGET_FILE:syntra-scanner>")
 add_dependencies(syntra-tests syntra-scanner)

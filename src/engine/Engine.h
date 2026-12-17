@@ -6,6 +6,7 @@
 #include "hosting/PluginManager.h"
 
 #include <map>
+#include <optional>
 #include <set>
 
 namespace syntra
@@ -32,6 +33,7 @@ public:
     void setPlayMode (PlayMode) override;
     void setPositionTicks (int64_t) override;
     void setLoop (int64_t start, int64_t end) override;
+    void setLoopRestart (int64_t) override;
     void setRecordArmed (bool) override;
     void setMetronome (bool) override;
     TransportState getTransportState() const override;
@@ -130,8 +132,23 @@ private:
     };
     void finishRecordedNote (const PendingNote&, int key, juce::int64 offTick);
     std::map<std::pair<juce::int64, int>, PendingNote> pendingRecorded; // (channel hash, key) -> note-on
-    bool takeActive = false, takeHasNotes = false;
-    juce::StringArray takeClearedChannels;
+    bool takeActive = false;
+
+    struct Replacing
+    {
+        Renderer::Run run;
+        juce::int64 sweptTo = -1;
+        juce::int64 playId = 0;
+        std::pair<juce::String, juce::String> current;
+        std::map<std::pair<juce::String, juce::String>, std::vector<Note>> oldNotes;
+    };
+    void beginNoteTake (bool alreadyPlaying);
+    void rememberOldNotes();
+    void continueRecordEdit();
+    void replacePassedNotes();
+    void replaceNote (Note& note, juce::int64 from, juce::int64 to);
+    std::optional<Replacing> replacing;
+    juce::int64 playCount = 0;
 
     juce::ValueTree project;
     juce::UndoManager& undoManager;
@@ -167,8 +184,13 @@ public:
 
     // ---- audio recording (AudioRecording.cpp) ------------------------------------------------------
     /** Where recorded takes are written (default: Music/SYNTRA/Recordings). */
-    void setRecordingFolder (const juce::File& folder) { recordingFolder = folder; }
-    juce::File getRecordingFolder() const { return recordingFolder; }
+    void setRecordingFolder (const juce::File& folder)
+    {
+        recordingFolder = folder;
+        findRecordingFolder = nullptr;
+    }
+    void setRecordingFolder (std::function<juce::File()> findFolder) { findRecordingFolder = std::move (findFolder); }
+    juce::File getRecordingFolder() const { return findRecordingFolder != nullptr ? findRecordingFolder() : recordingFolder; }
     /** Renders offline with `input` as the device input (tests). */
     void renderOffline (juce::AudioBuffer<float>& buffer, const juce::AudioBuffer<float>& input);
     /** Prepares a take while recording is armed and inserts are armed; turns a finished take into audio clips.
@@ -184,6 +206,7 @@ private:
     std::vector<std::pair<int, juce::String>> recorderInserts; // (insert index, inputDevice) the prepared take records
     juce::File recordingFolder =
         juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("SYNTRA").getChildFile ("Recordings");
+    std::function<juce::File()> findRecordingFolder;
     std::atomic<int> recordingLatency{0};
     int outputLatency = 0; // plugin delay compensation of the last snapshot (message thread)
 

@@ -1,6 +1,7 @@
 #include "ui/ChangeTracker.h"
 
 #include "ui/CoverImage.h"
+#include "ui/Scale.h"
 
 namespace syntra
 {
@@ -45,6 +46,8 @@ void ChangeTracker::note (const juce::ValueTree& tree)
             markChanged (true);
             return;
         }
+        if (Scale::isStoredIn (node))
+            break;
         if (node.hasType (ids::UI_STATE))
             return;
     }

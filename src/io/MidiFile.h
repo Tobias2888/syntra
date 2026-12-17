@@ -21,10 +21,14 @@ struct MidiImportOptions
     bool applyTempo = true;     // take tempo and time signature from the file
 };
 
+inline constexpr int kUnknownInstrument = -1;
+inline constexpr int kFirstDrumKit = 128;
+
 struct MidiImportResult
 {
     juce::String patternId;
     juce::StringArray channelIds;
+    std::vector<int> instruments;
     int numNotes = 0;
     double bpm = 0.0;
 };

@@ -5,6 +5,9 @@
 //
 // processorType for plugins: "plugin:<format>:<fileOrIdentifier>:<uniqueId>" (fileOrIdentifier may contain ':').
 
+#include "hosting/PluginDocuments.h"
+#include "hosting/WindowsPlugins.h"
+
 #include <juce_audio_processors/juce_audio_processors.h>
 
 #include <map>
@@ -40,6 +43,12 @@ public:
         skipped. Returns the number of new plugin types. `progress` (may be null) gets (done, total, current file). */
     int scanAll (const juce::StringArray& extraFolders = {}, std::function<void (int, int, const juce::String&)> progress = nullptr);
 
+    juce::StringArray findPluginFiles (juce::AudioPluginFormat& format, const juce::StringArray& extraFolders);
+    bool hasWindowsPlugins (const juce::StringArray& extraFolders);
+    bool isWindowsPlugin (const juce::String& processorType) const;
+    void removeMissingPlugins();
+    const WindowsPlugins& getWindowsPlugins() const noexcept { return windowsPlugins; }
+
     /** Creates a plugin instance for a processorType (message thread). nullptr + error if it cannot be loaded. */
     std::unique_ptr<juce::AudioPluginInstance> createInstance (const juce::String& processorType, juce::String& error);
 
@@ -56,6 +65,7 @@ public:
 
 private:
     PluginManager();
+    juce::StringArray getEnvironment (const juce::String& fileOrIdentifier) const;
 
     /** LV2 plugins are identified by URI; remember which bundle folder each URI came from so it can be loaded
         again even outside the standard LV2 folders. Discovery only reads the bundle's TTL files (no plugin code). */
@@ -64,6 +74,8 @@ private:
     juce::AudioPluginFormatManager formatManager;
     juce::KnownPluginList knownPlugins;
     juce::File scanner;
+    WindowsPlugins windowsPlugins;
+    PluginDocuments pluginDocuments;
     std::map<juce::String, juce::String> lv2Bundles; // URI -> bundle path
     int listVersion = 0;
     static PluginManager* instance;

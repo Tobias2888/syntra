@@ -10,8 +10,11 @@ public:
     Scale() = default;
     Scale (int type, int root);
 
+    static bool isStoredIn (const juce::ValueTree& node);
     static Scale load (const juce::ValueTree& uiState);
-    void store (juce::ValueTree uiState) const;
+    static Scale loadForChannel (const juce::ValueTree& uiState, const juce::String& channelId);
+    void store (juce::ValueTree uiState, juce::UndoManager* undo = nullptr) const;
+    void storeForChannel (juce::ValueTree uiState, const juce::String& channelId, juce::UndoManager* undo = nullptr) const;
 
     static juce::StringArray getTypeNames();
     static juce::StringArray getRootNames();
@@ -19,6 +22,7 @@ public:
     bool isActive() const { return type >= 0; }
     int getType() const { return type; }
     int getRoot() const { return root; }
+    int getStepsAboveMajor() const;
     bool contains (int key) const;
     bool isRoot (int key) const;
     juce::String getName() const;

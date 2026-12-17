@@ -5,6 +5,7 @@ add_library(syntra-core STATIC
     engine/BuiltinProcessor.cpp
     engine/ProcessorRegistry.cpp
     engine/TestToneInstrument.cpp
+    engine/NoteReplacing.cpp
     engine/Pdc.cpp
     engine/Renderer.cpp
     engine/Sequence.cpp
@@ -16,6 +17,8 @@ add_library(syntra-core STATIC
     engine/Engine.cpp
     engine/FakeEngine.cpp
     hosting/PluginManager.cpp
+    hosting/PluginDocuments.cpp
+    hosting/WindowsPlugins.cpp
     hosting/ClapFormat.cpp
     fx/FxCommon.cpp
     fx/EqFilter.cpp
@@ -24,7 +27,9 @@ add_library(syntra-core STATIC
     fx/ColourFx.cpp
     io/AppSettings.cpp
     io/ProjectFile.cpp
+    io/SongSounds.cpp
     io/Export.cpp
+    io/InstrumentWarmUp.cpp
     io/Render.cpp
     io/Flp.cpp
     io/MidiFile.cpp
@@ -44,6 +49,7 @@ add_library(syntra-instruments STATIC
     instruments/InstrumentParameters.cpp
     instruments/Instruments.cpp
     instruments/SampledInstrument.cpp
+    instruments/MovedSounds.cpp
     instruments/Sampler.cpp
     instruments/SoundFont.cpp
     instruments/SoundLibrary.cpp
@@ -68,12 +74,27 @@ juce_add_binary_data(syntra-content
     SOURCES
         ../content/manifest.json)
 
+juce_add_binary_data(syntra-notation-fonts
+    HEADER_NAME "SyntraNotationFonts.h"
+    NAMESPACE syntraNotationFonts
+    SOURCES
+        ${SYNTRA_NOTATION_FONTS})
+
 add_library(syntra-ui STATIC
     content/InstrumentDownload.cpp
+    content/WindowsRuntime.cpp
     content/StarterKit.cpp
+    notation/KeySignatures.cpp
+    notation/PdfDocument.cpp
+    notation/Score.cpp
+    notation/ScoreRhythm.cpp
+    notation/ScoreWriter.cpp
+    notation/SheetMusic.cpp
     ui/AboutView.cpp
     ui/Assets.cpp
     ui/ClipActions.cpp
+    ui/ClipJoin.cpp
+    ui/ClipTools.cpp
     ui/ClipProperties.cpp
     ui/StretchSettings.cpp
     ui/TempoDetection.cpp
@@ -88,12 +109,16 @@ add_library(syntra-ui STATIC
     ui/AutomationFollower.cpp
     ui/AutomationProperties.cpp
     ui/AutomationTargets.cpp
+    ui/CardGrid.cpp
+    ui/CoverCard.cpp
     ui/CoverImage.cpp
     ui/Cursors.cpp
     ui/DeletionEffect.cpp
     ui/DemoProject.cpp
     ui/DockLayout.cpp
     ui/EndlessDrag.cpp
+    ui/ExportJob.cpp
+    ui/ExportView.cpp
     ui/HorizontalScroll.cpp
     ui/Icons.cpp
     ui/InstrumentPanel.cpp
@@ -104,8 +129,17 @@ add_library(syntra-ui STATIC
     ui/LoopBar.cpp
     ui/Metronome.cpp
     ui/MixerView.cpp
+    ui/NameText.cpp
+    ui/NotePitches.cpp
+    ui/NoteStage.cpp
     ui/NoteThumbnail.cpp
+    ui/NoteTools.cpp
+    ui/PianoKeys.cpp
     ui/ObjectActions.cpp
+    ui/FolderList.cpp
+    ui/FolderMerge.cpp
+    ui/OptionsPage.cpp
+    ui/EditTools.cpp
     ui/EffectDisplays.cpp
     ui/EffectSpecs.cpp
     ui/EffectEditor.cpp
@@ -117,7 +151,9 @@ add_library(syntra-ui STATIC
     ui/PluginSettings.cpp
     ui/PluginView.cpp
     ui/PianoRoll.cpp
+    ui/TimeSignature.cpp
     ui/ToggleSweep.cpp
+    ui/UserPresets.cpp
     ui/VelocityLfo.cpp
     ui/PlaylistView.cpp
     ui/Preferences.cpp
@@ -128,16 +164,21 @@ add_library(syntra-ui STATIC
     ui/Routing.cpp
     ui/Scale.cpp
     ui/SettingsView.cpp
+    ui/SongImport.cpp
     ui/SongTabs.cpp
+    ui/SongNotes.cpp
+    ui/SongOpener.cpp
     ui/StartPage.cpp
     ui/SyntraLookAndFeel.cpp
     ui/Theme.cpp
     ui/TimeGrid.cpp
     ui/Toolbar.cpp
+    ui/TransposeBox.cpp
+    ui/Transposition.cpp
     ui/UiContext.cpp
     ui/Workspace.cpp)
 target_include_directories(syntra-ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(syntra-ui PUBLIC syntra-core syntra-instruments PRIVATE syntra-resources syntra-content syntra-warnings)
+target_link_libraries(syntra-ui PUBLIC syntra-core syntra-instruments PRIVATE syntra-resources syntra-content syntra-notation-fonts syntra-verovio syntra-warnings)
 if(UNIX AND NOT APPLE)
     find_package(X11 REQUIRED COMPONENTS Xi Xcursor)
     target_link_libraries(syntra-ui PRIVATE X11::X11 X11::Xi X11::Xcursor)

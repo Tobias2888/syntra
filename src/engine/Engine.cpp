@@ -1,4 +1,5 @@
 #include "engine/Engine.h"
+#include "engine/RecordedNotes.h"
 
 #include "model/Model.h"
 
@@ -61,8 +62,25 @@ Engine::~Engine()
 }
 
 // ---- transport ---------------------------------------------------------------------------------
-void Engine::play() { renderer.pushCommand ({EngineCommand::Type::Play}); }
-void Engine::stop() { renderer.pushCommand ({EngineCommand::Type::Stop}); }
+void Engine::play()
+{
+    replacePassedNotes();
+    EngineCommand c{EngineCommand::Type::Play};
+    c.a = ++playCount;
+    renderer.pushCommand (c);
+    if (!replacing.has_value())
+    {
+        beginNoteTake (false);
+    }
+}
+
+void Engine::stop()
+{
+    replacePassedNotes();
+    replacing.reset();
+    renderer.pushCommand ({EngineCommand::Type::Stop});
+}
+
 void Engine::togglePlay() { getTransportState().playing ? stop() : play(); }
 
 void Engine::setPlayMode (PlayMode m)
@@ -87,10 +105,26 @@ void Engine::setLoop (int64_t start, int64_t end)
     renderer.pushCommand (c);
 }
 
+void Engine::setLoopRestart (int64_t t)
+{
+    EngineCommand c{EngineCommand::Type::SetLoopRestart};
+    c.a = t;
+    renderer.pushCommand (c);
+}
+
 void Engine::setRecordArmed (bool b)
 {
+    if (recordArmed == b)
+        return;
+
+    replacePassedNotes();
+    replacing.reset();
     recordArmed = b;
     renderer.setRecordArmed (b);
+    if (renderer.getTransportState().playing)
+    {
+        beginNoteTake (true);
+    }
 }
 
 void Engine::setMetronome (bool b)
@@ -191,14 +225,13 @@ void Engine::recordAutomationValue (const juce::String& target, float normalized
 
 void Engine::consumeRecordedNotes()
 {
+    replacePassedNotes();
     RecordedEvent e;
     while (renderer.popRecorded (e))
     {
         if (!takeActive)
         {
             takeActive = true;
-            takeHasNotes = false;
-            takeClearedChannels.clear();
         }
 
         const auto type = e.status & 0xf0;
@@ -224,10 +257,11 @@ void Engine::consumeRecordedNotes()
     }
 
     // the take ends when recording stops; notes still held get a short default length
-    if (takeActive && !(renderer.isRecordArmed() && renderer.getTransportState().playing))
+    const TransportState transport = renderer.getTransportState();
+    if (takeActive && !(renderer.isRecordArmed() && transport.playing))
     {
         for (auto& [k, pending] : pendingRecorded)
-            finishRecordedNote (pending, k.second, pending.tick + kPpq / 4);
+            finishRecordedNote (pending, k.second, transport.recordingEnd > pending.tick ? transport.recordingEnd : pending.tick + kPpq / 4);
         pendingRecorded.clear();
         takeActive = false;
     }
@@ -241,25 +275,13 @@ void Engine::finishRecordedNote (const PendingNote& on, int key, juce::int64 off
         return;
     const auto length = juce::jmax ((juce::int64) 1, pattern.getLengthTicks());
 
-    if (!takeHasNotes)
-    {
-        undoManager.beginNewTransaction ("Record");
-        takeHasNotes = true;
-    }
-
+    continueRecordEdit();
     auto list = pattern.getNoteList (on.channelId, true, &undoManager);
-    if (view.isRecordReplaceMode() && !takeClearedChannels.contains (on.channelId))
-    {
-        list.clear (&undoManager);
-        takeClearedChannels.add (on.channelId);
-    }
-
     auto start = ((on.tick % length) + length) % length;
     auto noteLength = offTick - on.tick;
     if (noteLength <= 0)
         noteLength += length; // held across the loop end
-    if (const auto q = view.getRecordQuantize(); q > 0)
-        start = (((start + q / 2) / q) * q) % length;
+    start = quantizeRecorded (start, view.getRecordQuantize(), renderer.getTransportState(), length);
     noteLength = juce::jlimit ((juce::int64) 1, length, noteLength);
 
     list.addNote (start, noteLength, key, on.velocity, &undoManager);
@@ -427,6 +449,7 @@ void Engine::syncEntry (PoolEntry& entry, const juce::String& processorType, con
 
     if (entry.processor != nullptr && entry.preparedRate != rate)
     {
+        entry.processor->setNonRealtime (options.rendersOffline);
         entry.processor->setRateAndBufferSizeDetails (rate, kInternalBlockSize);
         entry.processor->prepareToPlay (rate, kInternalBlockSize);
         entry.preparedRate = rate;
@@ -475,6 +498,7 @@ std::unique_ptr<RenderSnapshot> Engine::buildSnapshot()
     snap->mainGain = faderToGain (view.getMasterVolume());
     if (auto live = view.getSelectedChannel(); live.isValid())
         snap->liveChannelHash = live.getId().hashCode64();
+    snap->replacesWhileRecording = view.isRecordReplaceMode();
     snap->beatsPerBar = juce::jmax (1, view.getTimeSigNumerator());
     snap->beatTicks = (juce::int64) kPpq * 4 / juce::jmax (1, view.getTimeSigDenominator());
 

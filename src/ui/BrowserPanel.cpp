@@ -4,7 +4,9 @@
 #include "engine/ProcessorRegistry.h"
 #include "hosting/PluginManager.h"
 #include "instruments/SoundLibrary.h"
+#include "ui/ChannelActions.h"
 #include "ui/InstrumentSounds.h"
+#include "ui/NameText.h"
 #include "ui/ObjectActions.h"
 #include "ui/PluginLibrary.h"
 #include "ui/Theme.h"
@@ -311,7 +313,7 @@ bool BrowserPanel::runCommand (EditCommand command)
 void BrowserPanel::showDeleteMenu (const juce::String& text, const std::function<void()>& action)
 {
     juce::PopupMenu menu;
-    menu.addItem (text + " (" + TRANS ("Del") + ")", action);
+    menu.addItem (createMenuItem (text, TRANS ("Del")).setAction (action));
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition());
 }
 
@@ -380,7 +382,7 @@ void BrowserPanel::resized()
 juce::String BrowserPanel::describeProject() const
 {
     juce::String description;
-    for (const Pattern& pattern : context.project.getPatterns())
+    for (const Pattern& pattern : getListedPatterns (context.project))
     {
         description << pattern.getId() << pattern.getName() << pattern.getColourValue().toString();
     }
@@ -613,7 +615,7 @@ void BrowserPanel::buildAssets (const juce::String& filter)
 void BrowserPanel::buildProject (const juce::String& filter)
 {
     BrowserItem* patterns = addCategory (*root, TRANS ("Patterns"), findColour (themeAccent));
-    for (const Pattern& pattern : context.project.getPatterns())
+    for (const Pattern& pattern : getListedPatterns (context.project))
     {
         if (!matches (pattern.getName(), filter))
             continue;

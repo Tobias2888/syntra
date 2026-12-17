@@ -1,7 +1,9 @@
 #pragma once
 
 #include "ui/Controls.h"
+#include "ui/EditTools.h"
 #include "ui/Icons.h"
+#include "ui/NoteStage.h"
 #include "ui/PopupBox.h"
 
 namespace syntra
@@ -18,6 +20,15 @@ public:
     void renameSelectedPattern();
     void showAutomation (const juce::String& automationId);
     void toggleStretch();
+    void setShowingNotes (bool shouldShow);
+    bool isShowingNotes() const { return viewButton.getToggleState(); }
+    void toggleMeetingPiano();
+    void togglePiano();
+    ToolStrip& getTools() { return tools; }
+    NoteStage& getStage() { return *stage; }
+    void lightTracks (const TransportState& transport);
+    float getTrackLight (int track) const;
+    bool handleToolKey (const juce::KeyPress& key) override;
     bool arrowPressed (juce::Point<int> direction, const juce::ModifierKeys& mods) override;
     bool runCommand (EditCommand command) override;
     bool enterPressed() override;
@@ -32,6 +43,7 @@ private:
     void modelChanged() override;
     void valuesChanged() override;
     bool showsValue (const juce::ValueTree& tree, const juce::Identifier& property) const override;
+    void showStage (bool showsPiano, bool meetsPiano);
     bool stepPattern (int offset, bool move);
 
     juce::Viewport pickerViewport;
@@ -42,6 +54,11 @@ private:
     IconButton stretchArrow;
     PopupBox stretchBox;
     std::unique_ptr<PlaylistCanvas> canvas;
+    ToolStrip tools;
+    std::unique_ptr<NoteStage> stage;
+    juce::TextButton viewButton;
+    juce::TextButton pianoButton;
+    juce::TextButton meetButton;
     bool pickerKeys = false;
     bool pickerActive = true;
 };

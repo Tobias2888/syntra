@@ -13,7 +13,7 @@ struct RecordingOptions
     bool metronome = true;
     bool playsOtherChannels = true;
     bool startsPlaying = false;
-    bool replacesNotes = false;
+    bool replacesNotes = true;
     int countInBars = 1;
     int quantizeTicks = 0;
 };
@@ -29,6 +29,7 @@ public:
 
     void setArmed (bool shouldRecord);
     bool isArmed() const { return armed; }
+    bool isActive() const { return active; }
 
     void start();
     void cancel();
@@ -94,8 +95,6 @@ private:
     juce::uint32 startTime = 0;
     juce::int64 startTick = 0;
     std::vector<PlayedNote> playedNotes;
-    juce::StringArray replacedChannels;
-    bool hasWritten = false;
     std::optional<Growth> growth;
     std::optional<juce::uint32> trimAt;
 };

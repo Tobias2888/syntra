@@ -18,6 +18,53 @@
       "downloads": []
     },
     {
+      "id": "verovio",
+      "name": "Verovio",
+      "kind": "library",
+      "version": "6.4.1",
+      "homepage": "https://www.verovio.org/",
+      "license": "LGPL-3.0-or-later",
+      "licenseUrl": "https://github.com/rism-digital/verovio/blob/version-6.4.1/COPYING.LESSER",
+      "redistributable": true,
+      "delivery": "program",
+      "linuxAvailable": true,
+      "sourceUrl": "https://github.com/rism-digital/verovio/tree/version-6.4.1",
+      "notes": "Engraves the sheet music. Unmodified, linked statically.",
+      "downloads": []
+    },
+    {
+      "id": "leipzig-font",
+      "name": "Leipzig",
+      "kind": "font",
+      "version": "",
+      "homepage": "https://github.com/rism-digital/leipzig",
+      "license": "OFL-1.1",
+      "licenseUrl": "https://github.com/rism-digital/verovio/blob/version-6.4.1/fonts/README.md",
+      "redistributable": true,
+      "delivery": "program",
+      "linuxAvailable": true,
+      "sourceUrl": "https://github.com/rism-digital/verovio/tree/version-6.4.1/fonts/Leipzig",
+      "attribution": "Created by Etienne Darbellay, Jean-Francois Marti, Laurent Pugin, and Klaus Rettinghaus",
+      "notes": "Music symbols in sheet music, as shipped with Verovio 6.4.1.",
+      "downloads": []
+    },
+    {
+      "id": "bravura-font",
+      "name": "Bravura",
+      "kind": "font",
+      "version": "",
+      "homepage": "https://github.com/steinbergmedia/bravura",
+      "license": "OFL-1.1",
+      "licenseUrl": "https://github.com/rism-digital/verovio/blob/version-6.4.1/fonts/README.md",
+      "redistributable": true,
+      "delivery": "program",
+      "linuxAvailable": true,
+      "sourceUrl": "https://github.com/rism-digital/verovio/tree/version-6.4.1/fonts/Bravura",
+      "attribution": "Designed by Daniel Spreadbury (Steinberg)",
+      "notes": "Only the table of symbol names, as shipped with Verovio 6.4.1.",
+      "downloads": []
+    },
+    {
       "id": "surge-xt",
       "name": "Surge XT",
       "kind": "instrument",
@@ -1090,6 +1137,52 @@
       "linuxAvailable": false,
       "notes": "Distributed through Patreon. No Linux build was found.",
       "downloads": []
+    },
+    {
+      "id": "wine",
+      "name": "Wine",
+      "kind": "library",
+      "version": "9.21",
+      "homepage": "https://www.winehq.org/",
+      "license": "LGPL-2.1-or-later",
+      "licenseUrl": "https://gitlab.winehq.org/wine/wine/-/blob/wine-9.21/LICENSE",
+      "sourceUrl": "https://gitlab.winehq.org/wine/wine/-/tree/wine-9.21",
+      "redistributable": true,
+      "delivery": "optional",
+      "linuxAvailable": true,
+      "attribution": "Copyright (c) 1993-2024 the Wine project authors. Build by Kron4ek (https://github.com/Kron4ek/Wine-Builds)",
+      "notes": "Runs Windows plugins on Linux, downloaded when needed. Keep 9.21: yabridge 5.1.1 loses the mouse from 9.22 on. SYNTRA completes WaitForVBlank in dxgi.dll after unpacking (src/content/WindowsRuntime.cpp), the offsets belong to this exact file.",
+      "downloads": [
+        {
+          "platform": "linux-x64",
+          "url": "https://github.com/Kron4ek/Wine-Builds/releases/download/9.21/wine-9.21-amd64-wow64.tar.xz",
+          "size": 59876724,
+          "sha256": "020f8886750ff658d92ea39e696d2a57d3e8f056f00d8dfe45b65cddee5d6fa5"
+        }
+      ]
+    },
+    {
+      "id": "yabridge",
+      "name": "yabridge",
+      "kind": "library",
+      "version": "5.1.1",
+      "homepage": "https://github.com/robbert-vdh/yabridge",
+      "license": "GPL-3.0-or-later",
+      "licenseUrl": "https://github.com/robbert-vdh/yabridge/blob/5.1.1/COPYING",
+      "sourceUrl": "https://github.com/robbert-vdh/yabridge/tree/5.1.1",
+      "redistributable": true,
+      "delivery": "optional",
+      "linuxAvailable": true,
+      "attribution": "Copyright (c) 2020-2024 Robbert van der Helm",
+      "notes": "Connects Windows plugins to Linux hosts, downloaded together with Wine.",
+      "downloads": [
+        {
+          "platform": "linux-x64",
+          "url": "https://github.com/robbert-vdh/yabridge/releases/download/5.1.1/yabridge-5.1.1.tar.gz",
+          "size": 4351433,
+          "sha256": "d11f0307412b5566b09a75ed4aa191266db56d22f4de4d20e4fbde6296cd1a47"
+        }
+      ]
     }
   ]
 }

@@ -3,6 +3,7 @@
 #include "ui/Cursors.h"
 #include "ui/EditThrottle.h"
 #include "ui/KeyboardCursor.h"
+#include "ui/NameText.h"
 #include "ui/Theme.h"
 
 namespace syntra
@@ -807,9 +808,10 @@ void Workspace::showMenu (PanelId id, juce::Component& button)
     };
 
     juce::PopupMenu menu;
-    menu.addItem ((floating ? TRANS ("Dock") : TRANS ("Undock")) + "   (" + TRANS ("right click") + ")", call (&Workspace::toggleFloating));
-    menu.addItem (TRANS ("Fullscreen") + "   (" + TRANS ("double click") + ")", true, isPanelFullscreen (id),
-                  call (&Workspace::toggleFullscreen));
+    menu.addItem (createMenuItem (floating ? TRANS ("Dock") : TRANS ("Undock"), TRANS ("Right click")).setAction (call (&Workspace::toggleFloating)));
+    menu.addItem (createMenuItem (TRANS ("Fullscreen"), TRANS ("Double click"))
+                      .setTicked (isPanelFullscreen (id))
+                      .setAction (call (&Workspace::toggleFullscreen)));
     menu.addItem (TRANS ("Always on top"), floating, isPanelAlwaysOnTop (id), call (&Workspace::toggleAlwaysOnTop));
     menu.addSeparator();
     menu.addItem (TRANS ("Close"), call (&Workspace::closePanel));

@@ -51,6 +51,7 @@ struct AutomationShapeInfo
     const char* name;
 };
 
+int findFreeTrack (const Project& project, juce::Range<juce::int64> range);
 const std::vector<AutomationShapeInfo>& getAutomationShapes();
 void applyAutomationShape (UiContext& context, Automation automation, juce::Range<juce::int64> range, AutomationShape shape,
                            juce::UndoManager* undo);

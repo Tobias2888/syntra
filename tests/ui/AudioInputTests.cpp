@@ -116,6 +116,61 @@ TEST_CASE ("Recording sound plays the song and shows the take", "[ui][inputs]")
     CHECK (takes.getTakes().empty());
 }
 
+TEST_CASE ("The record menu switches between keyboard and microphone", "[ui][inputs]")
+{
+    InputFixture ui;
+    const int index = findMicrophoneInsert (*ui.project);
+    REQUIRE (index > 0);
+    for (const Channel& channel : ui.project->getChannels())
+    {
+        CHECK (channel.getMixerInsert() != index);
+    }
+
+    int answer = 0;
+    ui.context.showMessage = [&answer] (const juce::MessageBoxOptions&, std::function<void (int)> onResult) { onResult (answer); };
+    setRecordsMicrophone (ui.context, true);
+    CHECK_FALSE (hasArmedInsert (*ui.project));
+
+    answer = 1;
+    ui.context.showMessage = [&answer] (const juce::MessageBoxOptions&, std::function<void (int)> onResult)
+    { onResult (std::exchange (answer, 0)); };
+    setRecordsMicrophone (ui.context, true);
+    CHECK (ui.project->getInsert (index).isArmed());
+    CHECK (ui.project->getInsert (index).getName() == TRANS ("Microphone"));
+    ui.project->getUndoManager().undo();
+    CHECK_FALSE (hasArmedInsert (*ui.project));
+    setRecordsMicrophone (ui.context, true);
+    setRecordsMicrophone (ui.context, true);
+    CHECK (ui.project->getInsert (index).isArmed());
+
+    ui.project->getInsert (index + 1).setArmed (true, nullptr);
+    setRecordsMicrophone (ui.context, false);
+    CHECK_FALSE (hasArmedInsert (*ui.project));
+    CHECK (findMicrophoneInsert (*ui.project) == index);
+
+    toggleInsertArmed (ui.context, 2);
+    CHECK (findMicrophoneInsert (*ui.project) == 2);
+    setRecordsMicrophone (ui.context, false);
+    setRecordsMicrophone (ui.context, true);
+    CHECK (ui.project->getInsert (2).isArmed());
+    CHECK (ui.project->getInsert (2).getName() != TRANS ("Microphone"));
+}
+
+TEST_CASE ("Recording without a microphone says so", "[ui][inputs]")
+{
+    InputFixture ui;
+    int warnings = 0;
+    ui.context.showMessage = [&warnings] (const juce::MessageBoxOptions&, std::function<void (int)>) { ++warnings; };
+    ui.context.toggleRecording();
+    ui.context.toggleRecording();
+    CHECK (warnings == 0);
+    ui.project->getInsert (2).setArmed (true, nullptr);
+    ui.context.toggleRecording();
+    CHECK (warnings == 1);
+    ui.context.toggleRecording();
+    CHECK (warnings == 1);
+}
+
 TEST_CASE ("The headphone hint is remembered", "[ui][inputs]")
 {
     const juce::TemporaryFile file (".settings");

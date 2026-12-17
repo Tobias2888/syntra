@@ -1,6 +1,7 @@
 #pragma once
 // MusicXML import/export (Session A). Partwise MusicXML 4.0; import also reads compressed .mxl files.
 
+#include "io/MidiFile.h"
 #include "model/Model.h"
 
 namespace syntra::io
@@ -14,8 +15,10 @@ struct MusicXmlExportOptions
 
 /** One part per channel that has notes. Overlapping notes become chords, notes that cross a barline or a change of
     the sounding chord are split and tied. Key signature and clef come from the channel's NOTELIST (sheet mode),
-    tempo and time signature from the project. Tuplets are not written (quantized to the grid). */
+    tempo and time signature from the project. Tuplets are not written (quantized to the grid).
+    A file ending in .mxl is written compressed. */
 juce::Result exportMusicXml (const Project&, const MusicXmlExportOptions&, const juce::File& file);
+juce::Result writeScore (const juce::XmlElement& score, const juce::File& file);
 
 struct MusicXmlImportOptions
 {
@@ -27,6 +30,7 @@ struct MusicXmlImportResult
 {
     juce::String patternId;
     juce::StringArray channelIds;
+    std::vector<int> instruments;
     int numNotes = 0;
     juce::StringArray warnings; // things that were skipped (grace notes, timewise scores ...)
     juce::String title;         // work-title (or movement-title) of the score, empty if it has none

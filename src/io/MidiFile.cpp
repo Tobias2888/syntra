@@ -105,7 +105,7 @@ juce::Result importMidiFile (Project& project, const juce::File& file, const Mid
         {
             const auto& m = ev->message;
             if (bpm == 0.0 && m.isTempoMetaEvent() && m.getTempoSecondsPerQuarterNote() > 0.0)
-                bpm = 60.0 / m.getTempoSecondsPerQuarterNote();
+                bpm = std::round (60000.0 / m.getTempoSecondsPerQuarterNote()) / 1000.0;
             if (num == 0 && m.isTimeSignatureMetaEvent())
                 m.getTimeSignatureInfo (num, den);
         }
@@ -115,6 +115,7 @@ juce::Result importMidiFile (Project& project, const juce::File& file, const Mid
     {
         juce::String name;
         int midiChannel = 0;
+        int program = kUnknownInstrument;
         std::vector<std::tuple<juce::int64, juce::int64, int, float, float>> notes; // start, length, key, velocity, release
     };
     std::map<std::pair<int, int>, Group> groups;
@@ -129,14 +130,25 @@ juce::Result importMidiFile (Project& project, const juce::File& file, const Mid
             if (ev->message.isTrackNameEvent() && trackName.isEmpty())
                 trackName = ev->message.getTextFromTextMetaEvent().trim();
 
+        std::map<int, int> channelPrograms;
         for (int i = 0; i < seq.getNumEvents(); ++i)
         {
             const auto* ev = seq.getEventPointer (i);
+            if (ev->message.isProgramChange())
+            {
+                channelPrograms[ev->message.getChannel()] = ev->message.getProgramChangeNumber();
+            }
             if (!ev->message.isNoteOn())
                 continue;
             const int ch = ev->message.getChannel();
             auto& g = groups[{t, splitByChannel ? ch : 0}];
             g.midiChannel = ch;
+            const std::map<int, int>::const_iterator program = channelPrograms.find (ch);
+            if (g.notes.empty())
+            {
+                const int number = program != channelPrograms.end() ? program->second : kUnknownInstrument;
+                g.program = ch == 10 ? kFirstDrumKit + juce::jmax (0, number) : number;
+            }
             if (g.name.isEmpty())
                 g.name = trackName.isNotEmpty() && !splitByChannel ? trackName
                                                                    : (ch == 10 ? juce::String ("Drums") : "MIDI " + juce::String (ch));
@@ -169,6 +181,7 @@ juce::Result importMidiFile (Project& project, const juce::File& file, const Mid
     {
         auto ch = project.addChannel (g.name, processorType, um);
         r.channelIds.add (ch.getId());
+        r.instruments.push_back (g.program);
         auto list = pattern.getNoteList (ch.getId(), true, um);
         for (auto& [start, length, noteKey, velocity, release] : g.notes)
         {

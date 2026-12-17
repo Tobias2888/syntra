@@ -70,19 +70,20 @@ void Engine::updateAudioRecording()
         return;
 
     const auto stamp = juce::Time::getCurrentTime().formatted ("%Y-%m-%d %H-%M-%S");
+    const juce::File folder = getRecordingFolder();
     std::vector<AudioRecorder::Input> inputs;
     for (auto& [index, inputDevice] : armed)
     {
         AudioRecorder::Input input;
         input.insertIndex = index;
         input.channels = InputChannels::parse (inputDevice);
-        input.file = recordingFolder.getChildFile ("Insert " + juce::String (index) + " " + stamp + ".wav").getNonexistentSibling();
+        input.file = folder.getChildFile ("Insert " + juce::String (index) + " " + stamp + ".wav").getNonexistentSibling();
         inputs.push_back (input);
     }
     audioRecorder = std::make_unique<AudioRecorder> (inputs, renderer.getSampleRate(), recorderThread);
     if (!audioRecorder->isValid())
     {
-        DBG ("Audio recording: cannot write to " << recordingFolder.getFullPathName());
+        DBG ("Audio recording: cannot write to " << folder.getFullPathName());
         audioRecorder.reset();
         deleteFiles (inputs);
         return;
@@ -111,7 +112,9 @@ void Engine::finishAudioTake()
 
     Project view (project);
     const double ticksPerSample = view.getBpm() / 60.0 * kPpq / rate;
-    const auto length = juce::jmax ((juce::int64) 1, (juce::int64) std::llround ((double) usable * ticksPerSample));
+    const juce::int64 end = renderer.getTransportState().recordingEnd;
+    const juce::int64 recordedLength = juce::jmax ((juce::int64) 1, (juce::int64) std::llround ((double) usable * ticksPerSample));
+    const juce::int64 length = end > start ? juce::jmin (recordedLength, end - start) : recordedLength;
     undoManager.beginNewTransaction ("Record audio");
     for (auto& input : inputs)
     {

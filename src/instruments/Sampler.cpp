@@ -1,5 +1,7 @@
 #include "instruments/Sampler.h"
 
+#include "instruments/MovedSounds.h"
+
 #include <juce_audio_formats/juce_audio_formats.h>
 
 namespace syntra
@@ -148,7 +150,7 @@ void Sampler::saveExtraState (juce::ValueTree& extra) { extra.setProperty ("file
 void Sampler::loadExtraState (const juce::ValueTree& extra)
 {
     const juce::String path = extra["file"].toString();
-    loadFile (juce::File::isAbsolutePath (path) ? juce::File (path) : juce::File());
+    loadFile (juce::File::isAbsolutePath (path) ? findMovedSound (juce::File (path)) : juce::File());
 }
 
 float Sampler::parameterValue (size_t index) const noexcept { return parameters[index].load(); }

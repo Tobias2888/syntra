@@ -28,6 +28,17 @@ public:
     void drawTreeviewPlusMinusBox (juce::Graphics& g, const juce::Rectangle<float>& area, juce::Colour background, bool open,
                                    bool over) override;
     juce::Font getPopupMenuFont() override;
+    void getIdealPopupMenuItemSize (const juce::String& text, bool isSeparator, int standardHeight, int& idealWidth,
+                                    int& idealHeight) override;
+    void getIdealPopupMenuSectionHeaderSizeWithOptions (const juce::String& text, int standardHeight, int& idealWidth, int& idealHeight,
+                                                        const juce::PopupMenu::Options& options) override;
+    void drawPopupMenuBackground (juce::Graphics& g, int width, int height) override;
+    void drawPopupMenuSectionHeader (juce::Graphics& g, const juce::Rectangle<int>& area, const juce::String& name) override;
+    void drawPopupMenuItem (juce::Graphics& g, const juce::Rectangle<int>& area, bool isSeparator, bool isActive, bool isHighlighted,
+                            bool isTicked, bool hasSubMenu, const juce::String& text, const juce::String& shortcut,
+                            const juce::Drawable* icon, const juce::Colour* textColour) override;
+    int getPopupMenuBorderSize() override { return 6; }
+    void drawResizableFrame (juce::Graphics& g, int width, int height, const juce::BorderSize<int>& border) override;
     void drawCallOutBoxBackground (juce::CallOutBox& box, juce::Graphics& g, const juce::Path& path, juce::Image& cache) override;
     juce::Font getComboBoxFont (juce::ComboBox& box) override;
     juce::Font getTextButtonFont (juce::TextButton& button, int height) override;

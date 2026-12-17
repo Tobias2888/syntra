@@ -122,7 +122,7 @@ void deleteChannel (UiContext& context, const juce::String& channelId)
 void deletePattern (UiContext& context, const juce::String& patternId)
 {
     juce::UndoManager* undo = context.beginEdit (TRANS ("Delete pattern"));
-    juce::String next = findNeighbourId (context.project.getPatterns(), patternId);
+    juce::String next = findNeighbourId (getListedPatterns (context.project), patternId);
     if (next.isEmpty())
     {
         next = context.project.addPattern (TRANS ("Pattern") + " 1", undo).getId();

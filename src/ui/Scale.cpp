@@ -9,27 +9,31 @@ namespace
 {
     const juce::Identifier kScaleType ("scaleType");
     const juce::Identifier kScaleRoot ("scaleRoot");
+    const juce::Identifier kScales ("SCALES");
+    const juce::Identifier kScale ("SCALE");
+    const juce::Identifier kChannel ("channel");
 
     struct ScaleShape
     {
         const char* id;
         const char* name;
         std::vector<int> steps;
+        int stepsAboveMajor = 0;
     };
 
     const std::vector<ScaleShape>& getShapes()
     {
         static const std::vector<ScaleShape> shapes{{"major", NEEDS_TRANS ("Major"), {0, 2, 4, 5, 7, 9, 11}},
-                                                    {"minor", NEEDS_TRANS ("Minor"), {0, 2, 3, 5, 7, 8, 10}},
-                                                    {"harmonicMinor", NEEDS_TRANS ("Harmonic minor"), {0, 2, 3, 5, 7, 8, 11}},
-                                                    {"melodicMinor", NEEDS_TRANS ("Melodic minor"), {0, 2, 3, 5, 7, 9, 11}},
+                                                    {"minor", NEEDS_TRANS ("Minor"), {0, 2, 3, 5, 7, 8, 10}, 9},
+                                                    {"harmonicMinor", NEEDS_TRANS ("Harmonic minor"), {0, 2, 3, 5, 7, 8, 11}, 9},
+                                                    {"melodicMinor", NEEDS_TRANS ("Melodic minor"), {0, 2, 3, 5, 7, 9, 11}, 9},
                                                     {"majorPentatonic", NEEDS_TRANS ("Major pentatonic"), {0, 2, 4, 7, 9}},
-                                                    {"minorPentatonic", NEEDS_TRANS ("Minor pentatonic"), {0, 3, 5, 7, 10}},
-                                                    {"blues", NEEDS_TRANS ("Blues"), {0, 3, 5, 6, 7, 10}},
-                                                    {"dorian", NEEDS_TRANS ("Dorian"), {0, 2, 3, 5, 7, 9, 10}},
-                                                    {"phrygian", NEEDS_TRANS ("Phrygian"), {0, 1, 3, 5, 7, 8, 10}},
-                                                    {"lydian", NEEDS_TRANS ("Lydian"), {0, 2, 4, 6, 7, 9, 11}},
-                                                    {"mixolydian", NEEDS_TRANS ("Mixolydian"), {0, 2, 4, 5, 7, 9, 10}}};
+                                                    {"minorPentatonic", NEEDS_TRANS ("Minor pentatonic"), {0, 3, 5, 7, 10}, 9},
+                                                    {"blues", NEEDS_TRANS ("Blues"), {0, 3, 5, 6, 7, 10}, 9},
+                                                    {"dorian", NEEDS_TRANS ("Dorian"), {0, 2, 3, 5, 7, 9, 10}, 2},
+                                                    {"phrygian", NEEDS_TRANS ("Phrygian"), {0, 1, 3, 5, 7, 8, 10}, 4},
+                                                    {"lydian", NEEDS_TRANS ("Lydian"), {0, 2, 4, 6, 7, 9, 11}, 5},
+                                                    {"mixolydian", NEEDS_TRANS ("Mixolydian"), {0, 2, 4, 5, 7, 9, 10}, 7}};
         return shapes;
     }
 } // namespace
@@ -53,10 +57,33 @@ Scale Scale::load (const juce::ValueTree& uiState)
     return {-1, uiState[kScaleRoot]};
 }
 
-void Scale::store (juce::ValueTree uiState) const
+void Scale::store (juce::ValueTree uiState, juce::UndoManager* undo) const
 {
-    uiState.setProperty (kScaleType, isActive() ? juce::String (getShapes()[static_cast<size_t> (type)].id) : juce::String(), nullptr);
-    uiState.setProperty (kScaleRoot, root, nullptr);
+    uiState.setProperty (kScaleType, isActive() ? juce::String (getShapes()[static_cast<size_t> (type)].id) : juce::String(), undo);
+    uiState.setProperty (kScaleRoot, root, undo);
+}
+
+bool Scale::isStoredIn (const juce::ValueTree& node) { return node.hasType (kScales); }
+
+Scale Scale::loadForChannel (const juce::ValueTree& uiState, const juce::String& channelId)
+{
+    const juce::ValueTree own = uiState.getChildWithName (kScales).getChildWithProperty (kChannel, channelId);
+    return load (own.isValid() ? own : uiState);
+}
+
+void Scale::storeForChannel (juce::ValueTree uiState, const juce::String& channelId, juce::UndoManager* undo) const
+{
+    juce::ValueTree scales = uiState.getOrCreateChildWithName (kScales, nullptr);
+    juce::ValueTree own = scales.getChildWithProperty (kChannel, channelId);
+    if (own.isValid())
+    {
+        store (own, undo);
+        return;
+    }
+
+    own = juce::ValueTree (kScale, {{kChannel, channelId}});
+    store (own);
+    scales.appendChild (own, undo);
 }
 
 juce::StringArray Scale::getTypeNames()
@@ -80,6 +107,8 @@ bool Scale::contains (int key) const
     const std::vector<int>& steps = getShapes()[static_cast<size_t> (type)].steps;
     return std::find (steps.begin(), steps.end(), (key - root + 12) % 12) != steps.end();
 }
+
+int Scale::getStepsAboveMajor() const { return isActive() ? getShapes()[static_cast<size_t> (type)].stepsAboveMajor : 0; }
 
 bool Scale::isRoot (int key) const { return isActive() && (key - root + 12) % 12 == 0; }
 

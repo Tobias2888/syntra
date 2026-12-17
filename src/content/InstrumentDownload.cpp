@@ -171,6 +171,19 @@ InstrumentDownload::State InstrumentDownload::install()
 
 InstrumentDownload::State InstrumentDownload::load (const juce::File& archive)
 {
+    return downloadPackage (
+        package, archive, [this] { return threadShouldExit(); },
+        [this] (int newPercent)
+        {
+            percent = newPercent;
+            sendChangeMessage();
+        });
+}
+
+InstrumentDownload::State downloadPackage (const ContentPackage& package, const juce::File& archive,
+                                           const std::function<bool()>& shouldStop, const std::function<void (int)>& showPercent)
+{
+    using State = InstrumentDownload::State;
     int status = 0;
     const std::unique_ptr<juce::InputStream> input =
         juce::URL (package.url)
@@ -186,9 +199,10 @@ InstrumentDownload::State InstrumentDownload::load (const juce::File& archive)
 
     juce::HeapBlock<char> buffer (kBufferSize);
     juce::int64 done = 0;
+    int percent = 0;
     while (done < package.size)
     {
-        if (threadShouldExit())
+        if (shouldStop())
             return State::Idle;
 
         const int count = input->read (buffer, kBufferSize);
@@ -199,9 +213,9 @@ InstrumentDownload::State InstrumentDownload::load (const juce::File& archive)
 
         done += count;
         const int newPercent = static_cast<int> (done * 100 / package.size);
-        if (percent.exchange (newPercent) != newPercent)
+        if (std::exchange (percent, newPercent) != newPercent)
         {
-            sendChangeMessage();
+            showPercent (newPercent);
         }
     }
     output.flush();

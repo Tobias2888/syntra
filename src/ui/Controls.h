@@ -88,6 +88,7 @@ public:
     NameEditor();
 
     void open (juce::Rectangle<int> area, const juce::String& name, std::function<void (const juce::String&)> newOnRename);
+    void close() { finish (true); }
 
 private:
     void finish (bool accept);

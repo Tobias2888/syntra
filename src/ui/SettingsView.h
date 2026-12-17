@@ -33,8 +33,7 @@ public:
 
 private:
     class NavigationButton;
-    class OptionsPage;
-    class SwitchButton;
+    class ScrollPage;
     class FolderField;
 
     struct Entry

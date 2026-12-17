@@ -27,7 +27,17 @@ enum class Icon
     Folder,
     Star,
     Note,
-    Expand
+    Expand,
+    Transpose,
+    Microphone,
+    Pencil,
+    Brush,
+    Select,
+    Slice,
+    Slip,
+    Mute,
+    Wand,
+    ToPiano
 };
 
 juce::Path createIcon (Icon icon);
