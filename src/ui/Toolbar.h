@@ -2,6 +2,7 @@
 
 #include "ui/Controls.h"
 #include "ui/Icons.h"
+#include "ui/Shortcuts.h"
 
 #include "ui/ToggleSweep.h"
 
@@ -15,10 +16,24 @@ public:
     explicit Toolbar (UiContext& context);
     ~Toolbar() override;
 
+    enum class Section
+    {
+        Transport,
+        PlayMode,
+        Tempo,
+        Patterns,
+        Panels,
+        Volume
+    };
+
     std::function<void (PanelId)> onTogglePanel;
 
+    juce::Rectangle<int> getArea (Section section) const;
+
     void setPanelState (PanelId id, bool open);
-    void setSpacePauses (bool spacePauses);
+    void showShortcuts (bool spacePauses);
+    void setDefaultVolume (int decibels);
+    void setVolumeUndoable (bool canUndo) { canUndoVolume = canUndo; }
     void stepPattern (int direction);
     void togglePlayMode();
 
@@ -26,12 +41,15 @@ public:
     void resized() override;
 
 private:
+    bool canUndoVolume = true;
+
     void modelChanged() override;
     bool showsNotes() const override { return false; }
     void valuesChanged() override;
     void automationMoved() override;
     bool showsValue (const juce::ValueTree& tree, const juce::Identifier& property) const override;
     void timerCallback() override;
+    void showRecordHint();
 
     std::unique_ptr<ModeSwitch> modeSwitch;
     IconButton playButton;

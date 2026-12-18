@@ -3,6 +3,7 @@
 #include "notation/Score.h"
 #include "ui/ExportJob.h"
 #include "ui/OptionsPage.h"
+#include "ui/PrimaryButton.h"
 #include "ui/UiContext.h"
 
 namespace syntra
@@ -102,7 +103,7 @@ private:
     juce::ToggleButton& splitTracks;
     double progress = 0.0;
     juce::ProgressBar progressBar{progress};
-    juce::TextButton exportButton;
+    PrimaryButton exportButton;
     juce::TextButton closeButton;
     juce::TextButton showButton;
     juce::String status;

@@ -17,6 +17,8 @@ enum class PanelChoice
 class PanelWindow final : public juce::Component, public juce::DragAndDropContainer, public juce::SettableTooltipClient
 {
 public:
+    static constexpr int kTitleHeight = 26;
+
     struct Tab
     {
         PanelId id;
@@ -69,6 +71,7 @@ private:
     juce::Path icon;
     juce::Component& content;
     IconButton menuButton;
+    IconButton maximiseButton;
     IconButton closeButton;
     juce::ComponentDragger dragger;
     juce::ComponentBoundsConstrainer constrainer;

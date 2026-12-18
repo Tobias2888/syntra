@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ui/Theme.h"
+
 #include <juce_gui_basics/juce_gui_basics.h>
 
 namespace syntra
@@ -37,7 +39,9 @@ enum class Icon
     Slip,
     Mute,
     Wand,
-    ToPiano
+    ToPiano,
+    Maximise,
+    Restore
 };
 
 juce::Path createIcon (Icon icon);
@@ -48,7 +52,7 @@ public:
     IconButton (Icon icon, const juce::String& tooltip);
 
     void setIcon (Icon icon);
-    void setActiveColour (juce::Colour colour);
+    void setActiveColour (ThemeColour colour);
     void setFramed (bool shouldBeFramed);
 
 private:
@@ -56,7 +60,7 @@ private:
 
     Icon icon;
     juce::Path path;
-    juce::Colour activeColour;
+    ThemeColour activeColour = themeAccent;
     bool framed = true;
 };
 } // namespace syntra

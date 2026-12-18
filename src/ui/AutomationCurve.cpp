@@ -18,6 +18,7 @@ namespace
     constexpr float kFlattestBend = 0.02f;
     constexpr float kSampleWidth = 1.5f;
     constexpr float kSnapSteps = 20.0f;
+    constexpr float kTempoSnapSteps = 56.0f;
 
     float getTensionFor (float proportion)
     {
@@ -118,6 +119,7 @@ void AutomationCurve::paint (juce::Graphics& g, const Automation& automation, co
 
     const std::vector<AutomationPoint> points = automation.getPoints();
     const juce::Colour canvas = colours.findColour (themeCanvas);
+    const juce::Colour text = colours.findColour (themeText);
     for (int i = 0; i < static_cast<int> (points.size()); ++i)
     {
         const AutomationPoint& point = points[static_cast<size_t> (i)];
@@ -138,10 +140,10 @@ void AutomationCurve::paint (juce::Graphics& g, const Automation& automation, co
                 juce::Rectangle<float> (kBendRadius * 2.0f, kBendRadius * 2.0f).withCentre (*bend).expanded (bendLit ? 1.5f : 0.0f);
             g.setColour (canvas);
             g.fillEllipse (ring);
-            g.setColour (bendLit ? juce::Colours::white : colour);
+            g.setColour (bendLit ? text : colour);
             g.drawEllipse (ring, 1.2f);
         }
-        g.setColour (lit ? juce::Colours::white : colour.brighter (0.4f));
+        g.setColour (lit ? text : colour.brighter (0.4f));
         g.fillEllipse (dot);
         g.setColour (canvas);
         g.drawEllipse (dot, 1.0f);
@@ -158,6 +160,7 @@ void AutomationCurve::press (const Automation& target, const View& view, const H
 
     startChange (context);
     automation = target;
+    draggedHighest = view.highest;
     current = hit;
     start = event.position;
     last = event.position;
@@ -174,6 +177,7 @@ void AutomationCurve::addPoint (const Automation& target, const View& view, cons
 {
     startChange (context);
     automation = target;
+    draggedHighest = view.highest;
     start = event.position;
     last = event.position;
     exactTick = juce::jmax (0.0, view.getTick (event.position.x));
@@ -182,6 +186,11 @@ void AutomationCurve::addPoint (const Automation& target, const View& view, cons
     const AutomationPoint added = automation.addPoint (startTick, exactValue, context.continueEdit());
     const std::vector<AutomationPoint> points = automation.getPoints();
     current = {Hit::Kind::Point, static_cast<int> (std::find (points.begin(), points.end(), added) - points.begin())};
+}
+
+float AutomationCurve::getHighest (const Automation& shown) const
+{
+    return isDragging() && shown == automation ? draggedHighest : getHighestShownValue (context, shown);
 }
 
 void AutomationCurve::drag (const View& view, juce::Point<float> position, const juce::ModifierKeys& mods)
@@ -202,9 +211,11 @@ void AutomationCurve::drag (const View& view, juce::Point<float> position, const
 
     const juce::Point<float> delta = position - std::exchange (last, position);
     const double slow = mods.isShiftDown() ? static_cast<double> (kFineFactor) : 1.0;
-    exactValue = juce::jlimit (0.0f, 1.0f, exactValue - delta.y * static_cast<float> (slow) / juce::jmax (1.0f, view.area.getHeight()));
+    const float change = delta.y * static_cast<float> (slow) * view.highest / juce::jmax (1.0f, view.area.getHeight());
+    const float snapSteps = isTempoTarget (automation.getTarget()) ? kTempoSnapSteps : kSnapSteps;
+    exactValue = juce::jlimit (0.0f, view.highest, exactValue - change);
     exactTick += static_cast<double> (delta.x) * slow / view.pixelsPerTick;
-    point.setValue (mods.isCommandDown() ? std::round (exactValue * kSnapSteps) / kSnapSteps : exactValue, undo);
+    point.setValue (mods.isCommandDown() ? std::round (exactValue * snapSteps) / snapSteps : exactValue, undo);
     if (std::abs (position.x - start.x) < kMoveThreshold && point.getTick() == startTick)
         return;
 

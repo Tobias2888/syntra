@@ -1,10 +1,14 @@
 #include "ui/Preferences.h"
 
+#include "io/AppSettings.h"
+
 namespace syntra
 {
 namespace
 {
     constexpr const char* kLanguageKey = "language";
+    constexpr const char* kDefaultVolumeKey = "defaultVolume";
+    constexpr int kLowestDefaultVolume = -24;
     constexpr const char* kFollowModeKey = "followMode";
     constexpr const char* kNotesFollowModeKey = "notesFollowMode";
     constexpr int kSameFollowMode = -1;
@@ -13,12 +17,16 @@ namespace
     constexpr const char* kSavesSoundsKey = "saveSoundsInSongs";
     constexpr const char* kLoopsFromStartPointKey = "loopsFromStartPoint";
     constexpr const char* kSlicesOnceKey = "slicesOnce";
+    constexpr const char* kStretchesTogetherKey = "stretchNotesTogether";
     constexpr const char* kHidesWindowsKey = "hideInactiveWindows";
     constexpr const char* kScrollValuesKey = "scrollChangesValues";
     constexpr const char* kScrollNumbersKey = "scrollNumbers";
     constexpr const char* kScrollKnobsKey = "scrollKnobs";
     constexpr const char* kScrollSlidersKey = "scrollSliders";
     constexpr const char* kScaleKey = "interfaceScale";
+    constexpr const char* kThemeKey = "theme";
+    constexpr const char* kKeymapKey = "keymap";
+    constexpr const char* kIsSetUpKey = "firstStartDone";
     constexpr const char* kSpacePausesKey = "spacePauses";
     constexpr const char* kMatchesTempoKey = "matchesTempo";
     constexpr const char* kStretchSoundsKey = "stretchSounds";
@@ -59,12 +67,18 @@ Preferences Preferences::load (const juce::PropertiesFile& file)
     result.savesSounds = file.getBoolValue (kSavesSoundsKey, result.savesSounds);
     result.loopsFromStartPoint = file.getBoolValue (kLoopsFromStartPointKey, result.loopsFromStartPoint);
     result.slicesOnce = file.getBoolValue (kSlicesOnceKey, result.slicesOnce);
+    result.stretchesTogether = file.getBoolValue (kStretchesTogetherKey, result.stretchesTogether);
     ScrollOptions& scrolling = result.scrolling;
     scrolling.enabled = file.getBoolValue (kScrollValuesKey, scrolling.enabled);
     scrolling.numbers = file.getBoolValue (kScrollNumbersKey, scrolling.numbers);
     scrolling.knobs = file.getBoolValue (kScrollKnobsKey, scrolling.knobs);
     scrolling.sliders = file.getBoolValue (kScrollSlidersKey, scrolling.sliders);
     result.scalePercent = juce::jlimit (kSmallestScale, kLargestScale, file.getIntValue (kScaleKey, result.scalePercent));
+    result.theme = file.getValue (kThemeKey, result.theme);
+    const int keymap = file.getIntValue (kKeymapKey, static_cast<int> (result.keymap));
+    result.keymap = static_cast<Keymap> (juce::jlimit (0, static_cast<int> (Keymap::FlStudio), keymap));
+    result.isSetUp = file.getBoolValue (kIsSetUpKey, result.isSetUp);
+    result.defaultVolume = juce::jlimit (kLowestDefaultVolume, 0, file.getIntValue (kDefaultVolumeKey, result.defaultVolume));
     result.spacePauses = file.getBoolValue (kSpacePausesKey, result.spacePauses);
     result.matchesTempo = file.getBoolValue (kMatchesTempoKey, result.matchesTempo);
     result.stretching.sounds = file.getValue (kStretchSoundsKey, result.stretching.sounds);
@@ -87,6 +101,7 @@ Preferences Preferences::load (const juce::PropertiesFile& file)
         }
     }
     result.mergesFolders = file.getBoolValue (kMergesFoldersKey, result.mergesFolders);
+    result.runsMcp = file.getBoolValue (AppSettings::kMcpEnabledKey, result.runsMcp);
 
     RecordingOptions& recording = result.recording;
     recording.metronome = file.getBoolValue (kRecordMetronomeKey, recording.metronome);
@@ -146,11 +161,16 @@ void Preferences::store (juce::PropertiesFile& file) const
     file.setValue (kSavesSoundsKey, savesSounds);
     file.setValue (kLoopsFromStartPointKey, loopsFromStartPoint);
     file.setValue (kSlicesOnceKey, slicesOnce);
+    file.setValue (kStretchesTogetherKey, stretchesTogether);
     file.setValue (kScrollValuesKey, scrolling.enabled);
     file.setValue (kScrollNumbersKey, scrolling.numbers);
     file.setValue (kScrollKnobsKey, scrolling.knobs);
     file.setValue (kScrollSlidersKey, scrolling.sliders);
     file.setValue (kScaleKey, scalePercent);
+    file.setValue (kThemeKey, theme);
+    file.setValue (kKeymapKey, static_cast<int> (keymap));
+    file.setValue (kIsSetUpKey, isSetUp);
+    file.setValue (kDefaultVolumeKey, defaultVolume);
     file.setValue (kSpacePausesKey, spacePauses);
     file.setValue (kMatchesTempoKey, matchesTempo);
     file.setValue (kStretchSoundsKey, stretching.sounds);
@@ -162,6 +182,7 @@ void Preferences::store (juce::PropertiesFile& file) const
     file.setValue (kProjectFolderKey, projectFolder == getDefaultProjectFolder() ? juce::String() : projectFolder.getFullPathName());
     file.setValue (kAlternativeFoldersKey, alternativeFolders.joinIntoString ("\n"));
     file.setValue (kMergesFoldersKey, mergesFolders);
+    file.setValue (AppSettings::kMcpEnabledKey, runsMcp);
     file.setValue (kRecordMetronomeKey, recording.metronome);
     file.setValue (kRecordOthersKey, recording.playsOtherChannels);
     file.setValue (kRecordStartsKey, recording.startsPlaying);

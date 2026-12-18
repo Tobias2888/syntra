@@ -3,6 +3,7 @@
 #include "ui/Localisation.h"
 #include "ui/Recording.h"
 #include "ui/ScrollOptions.h"
+#include "ui/Shortcuts.h"
 #include "ui/StretchOptions.h"
 #include "ui/TimeGrid.h"
 
@@ -28,9 +29,14 @@ struct Preferences
     bool savesSounds = true;
     bool loopsFromStartPoint = true;
     bool slicesOnce = true;
+    bool stretchesTogether = true;
     ScrollOptions scrolling;
     int scalePercent = 100;
-    bool spacePauses = false;
+    juce::String theme = "dark";
+    Keymap keymap = Keymap::Modern;
+    int defaultVolume = -4;
+    bool isSetUp = false;
+    bool spacePauses = true;
     bool matchesTempo = true;
     StretchOptions stretching;
     int velocityHeight = 72;
@@ -41,6 +47,7 @@ struct Preferences
     juce::StringArray alternativeFolders;
     bool mergesFolders = false;
     RecordingOptions recording;
+    bool runsMcp = false;
 
     static juce::File getDefaultProjectFolder();
     static bool isFolderAvailable (const juce::File& folder);

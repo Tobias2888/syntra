@@ -44,8 +44,8 @@ void AppSettings::setAudioDeviceState (const juce::XmlElement* xml)
     props->setValue ("audioDeviceState", &state);
 }
 
-bool AppSettings::isMcpEnabled() const { return props->getBoolValue ("mcpEnabled", true); }
-void AppSettings::setMcpEnabled (bool b) { props->setValue ("mcpEnabled", b); }
+bool AppSettings::isMcpEnabled() const { return props->getBoolValue (kMcpEnabledKey, false); }
+void AppSettings::setMcpEnabled (bool b) { props->setValue (kMcpEnabledKey, b); }
 int AppSettings::getMcpPort() const { return juce::jlimit (1024, 65535, props->getIntValue ("mcpPort", kDefaultMcpPort)); }
 void AppSettings::setMcpPort (int port) { props->setValue ("mcpPort", juce::jlimit (1024, 65535, port)); }
 

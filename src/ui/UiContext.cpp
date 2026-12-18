@@ -22,6 +22,8 @@ namespace
     const juce::Identifier kLoopTarget ("target");
     const juce::Identifier kLoopStart ("start");
     const juce::Identifier kLoopEnd ("end");
+    constexpr double kSkipSeconds = 5.0;
+    constexpr juce::int64 kFewestSkips = 4;
     constexpr juce::uint32 kLoopSettleMs = 500;
     constexpr int kMeterRate = 30;
     constexpr float kMeterDecay = 0.86f;
@@ -106,6 +108,14 @@ void UiContext::togglePlay()
     start();
 }
 
+void UiContext::playFromStart (PlayMode mode)
+{
+    stop();
+    setPlayMode (mode);
+    rewind();
+    start();
+}
+
 void UiContext::togglePause()
 {
     if (recording.isCountingIn())
@@ -132,6 +142,7 @@ void UiContext::togglePause()
 
 void UiContext::start()
 {
+    ++numStarts;
     if (recording.isArmed() && hasArmedInsert (project))
     {
         setPlayMode (PlayMode::Song);
@@ -219,6 +230,38 @@ void UiContext::rewind()
     const bool isAtPoint = !transport.playing && !recording.isCountingIn() && transport.tick == getRestartTick (getPlayMode());
     stop();
     engine.setPositionTicks (isAtPoint ? getLoop (getPlayMode()).getStart() : getRestartTick (getPlayMode()));
+}
+
+juce::int64 UiContext::skip (int direction)
+{
+    const TransportState transport = engine.getTransportState();
+    if (recording.isCountingIn() || (recording.isArmed() && transport.playing))
+        return transport.tick;
+
+    const PlayMode mode = getPlayMode();
+    const juce::int64 jump = std::llround (kSkipSeconds * transport.bpm / 60.0 * kPpq);
+    const juce::Range<juce::int64> range = getPlayingRange (mode);
+    if (range.isEmpty())
+    {
+        juce::int64 end = transport.tick;
+        for (const Clip& clip : project.getClips())
+        {
+            end = juce::jmax (end, clip.getStart() + clip.getLength());
+        }
+        const juce::int64 target = juce::jlimit (static_cast<juce::int64> (0), end, transport.tick + direction * jump);
+        engine.setPositionTicks (target);
+        return target;
+    }
+
+    const std::array<juce::int64, 3> steps{jump, getBarTicks(), getBeatTicks()};
+    const auto fits = [&range] (juce::int64 step) { return step * kFewestSkips <= range.getLength(); };
+    const std::array<juce::int64, 3>::const_iterator fitting = std::find_if (steps.begin(), steps.end(), fits);
+    const juce::int64 step = fitting != steps.end() ? *fitting : steps.back();
+    const juce::int64 tick = mode == PlayMode::Pattern ? transport.tick % getSelectedPattern().getLengthTicks() : transport.tick;
+    const juce::int64 reached = juce::jmax (range.getStart(), tick + direction * step);
+    const juce::int64 target = reached >= range.getEnd() ? range.getStart() : reached;
+    engine.setPositionTicks (target);
+    return target;
 }
 
 void UiContext::toggleRecording()

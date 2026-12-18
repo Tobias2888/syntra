@@ -1,0 +1,21 @@
+{
+  "name": "SYNTRA Light",
+  "colours": {
+    "background": "ffd3d9de",
+    "panel": "fff1f4f6",
+    "panelHeader": "ffe2e7eb",
+    "canvas": "ffffffff",
+    "canvasAlt": "fff4f6f8",
+    "grid": "ffdde3e8",
+    "gridStrong": "ffaab5be",
+    "control": "ffd5dce2",
+    "outline": "ffa7b2bb",
+    "text": "ff1c2227",
+    "textDim": "ff5a6670",
+    "accent": "ffd9780a",
+    "accentText": "ffffffff",
+    "meter": "ff2f9e44",
+    "meterHigh": "ffd9a406",
+    "warning": "ffd6303a"
+  }
+}

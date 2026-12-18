@@ -5,6 +5,7 @@
 #include "ui/OptionsPage.h"
 #include "ui/PluginSettings.h"
 #include "ui/Theme.h"
+#include "ui/ThemeSettings.h"
 
 #include <juce_audio_utils/juce_audio_utils.h>
 
@@ -12,6 +13,8 @@ namespace syntra
 {
 namespace
 {
+    constexpr int kLowestVolumeChoice = -24;
+    constexpr int kVolumeChoiceStep = 2;
     constexpr int kSameAsFollowId = 100;
 
     void addFollowItems (juce::ComboBox& box)
@@ -118,9 +121,11 @@ private:
         const juce::String name = folder.getFullPathName();
         const bool found = Preferences::isFolderAvailable (folder);
         path.setText (found ? name : TRANS ("Not available") + ": " + name, juce::dontSendNotification);
-        path.setColour (juce::Label::textColourId, path.findColour (found ? themeText : themeWarning));
+        path.setColour (juce::Label::textColourId, findColour (found ? themeText : themeWarning));
         path.setTooltip (name);
     }
+
+    void lookAndFeelChanged() override { showFolder(); }
 
     void choose()
     {
@@ -145,8 +150,34 @@ private:
     std::unique_ptr<juce::FileChooser> chooser;
 };
 
-SettingsView::SettingsView (juce::AudioDeviceManager& manager, const Preferences& initial)
-    : deviceManager (manager), preferences (initial), resetButton (TRANS ("Reset to default"))
+class SettingsView::CopyField final : public juce::Component
+{
+public:
+    CopyField() : button (TRANS ("Copy"))
+    {
+        button.setWantsKeyboardFocus (false);
+        button.onClick = [this] { juce::SystemClipboard::copyTextToClipboard (text.getText()); };
+        text.setMinimumHorizontalScale (1.0f);
+        addAndMakeVisible (text);
+        addAndMakeVisible (button);
+    }
+
+    void setText (const juce::String& newText) { text.setText (newText, juce::dontSendNotification); }
+
+    void resized() override
+    {
+        juce::Rectangle<int> area = getLocalBounds();
+        button.setBounds (area.removeFromRight (kChooseWidth));
+        text.setBounds (area.withTrimmedRight (8));
+    }
+
+private:
+    juce::Label text;
+    juce::TextButton button;
+};
+
+SettingsView::SettingsView (juce::AudioDeviceManager& manager, const Preferences& initial, std::function<McpAccess()> findAccess)
+    : deviceManager (manager), preferences (initial), findMcpAccess (std::move (findAccess)), resetButton (TRANS ("Reset to default"))
 {
     resetButton.setWantsKeyboardFocus (false);
     resetButton.onClick = [this] { resetPage (currentPage); };
@@ -182,6 +213,20 @@ std::unique_ptr<juce::Component> SettingsView::createGeneralPage()
     language.onChange = [this, &language]
     {
         preferences.language = static_cast<LanguageChoice> (language.getSelectedItemIndex());
+        changed();
+    };
+
+    juce::ComboBox& volume =
+        page->addChoice (TRANS ("Default volume"),
+                         TRANS ("New songs start with this volume. Double-click the volume knob at the top right to return to it."));
+    for (int decibels = 0; decibels >= kLowestVolumeChoice; decibels -= kVolumeChoiceStep)
+    {
+        volume.addItem (juce::String (decibels) + " dB", 1 - decibels);
+    }
+    volume.setSelectedId (1 - preferences.defaultVolume, juce::dontSendNotification);
+    volume.onChange = [this, &volume]
+    {
+        preferences.defaultVolume = 1 - volume.getSelectedId();
         changed();
     };
 
@@ -224,6 +269,10 @@ std::unique_ptr<juce::Component> SettingsView::createGeneralPage()
     bindSwitch (page->addSwitch (TRANS ("Leave the slice tool after a cut"),
                                  TRANS ("Switches back to the tool you used before. Turn it off to make many cuts in a row.")),
                 preferences.slicesOnce);
+    bindSwitch (page->addSwitch (TRANS ("Stretch selected notes together"),
+                                 TRANS ("Pulling the edge of a note squeezes or stretches the whole selection. Turn it off to change the "
+                                        "length of each note on its own. Hold Shift for the other way.")),
+                preferences.stretchesTogether);
     bindSwitch (page->addSwitch (TRANS ("Hide the windows of other songs"),
                                  TRANS ("Undocked windows only show up while the tab of their song is selected.")),
                 preferences.hidesInactiveWindows);
@@ -233,13 +282,26 @@ std::unique_ptr<juce::Component> SettingsView::createGeneralPage()
                                  TRANS ("The song also works on other computers, but the file gets bigger.")),
                 preferences.savesSounds);
 
+    juce::ComboBox& keymap = page->addChoice (
+        TRANS ("Keyboard shortcuts"), TRANS ("Modern works like most other programs. FL Studio keeps the keys you may know from there."));
+    keymap.addItemList ({TRANS ("Modern"), "FL Studio"}, 1);
+    keymap.setSelectedItemIndex (static_cast<int> (preferences.keymap), juce::dontSendNotification);
+
     juce::ComboBox& space = page->addChoice (TRANS ("Space bar"), TRANS ("Stop jumps back to the start, pause stays where it is."));
+    const auto showSpace = [this, &space] { space.setSelectedId (preferences.spacePauses ? 2 : 1, juce::dontSendNotification); };
     space.addItem (TRANS ("Space stops, Ctrl+Space pauses"), 1);
     space.addItem (TRANS ("Space pauses, Ctrl+Space stops"), 2);
-    space.setSelectedId (preferences.spacePauses ? 2 : 1, juce::dontSendNotification);
+    showSpace();
     space.onChange = [this, &space]
     {
         preferences.spacePauses = space.getSelectedId() == 2;
+        changed();
+    };
+    keymap.onChange = [this, &keymap, showSpace]
+    {
+        preferences.keymap = static_cast<Keymap> (keymap.getSelectedItemIndex());
+        preferences.spacePauses = doesSpacePause (preferences.keymap);
+        showSpace();
         changed();
     };
 
@@ -296,6 +358,8 @@ std::unique_ptr<juce::Component> SettingsView::createGeneralPage()
         changed();
     };
     enableKinds();
+
+    addMcpSection (*page);
     return std::make_unique<ScrollPage> (std::move (page));
 }
 
@@ -374,7 +438,55 @@ std::unique_ptr<juce::Component> SettingsView::createGraphicsPage()
         preferences.scalePercent = scale.getSelectedId();
         changed();
     };
-    return page;
+
+    std::unique_ptr<ThemeSettings> themes = std::make_unique<ThemeSettings> (preferences.theme, ThemeLibrary());
+    ThemeSettings& themePicker = *themes;
+    themePicker.onChanged = [this] (const juce::String& id)
+    {
+        preferences.theme = id;
+        changed();
+    };
+    themePicker.onHeightChanged = [&themePicker, &options = *page] { options.setHeight (themePicker, themePicker.getNeededHeight()); };
+    page->addHeading (TRANS ("Themes"));
+    page->addField ({}, {}, std::move (themes));
+    page->setHeight (themePicker, themePicker.getNeededHeight());
+    return std::make_unique<ScrollPage> (std::move (page));
+}
+
+void SettingsView::addMcpSection (OptionsPage& page)
+{
+    page.addHeading ("MCP");
+    juce::ToggleButton& enabled = page.addMainSwitch (TRANS ("Enable MCP"), {});
+    std::unique_ptr<CopyField> addressField = std::make_unique<CopyField>();
+    std::unique_ptr<CopyField> tokenField = std::make_unique<CopyField>();
+    CopyField& address = *addressField;
+    CopyField& token = *tokenField;
+    page.addField (TRANS ("Address"), {}, std::move (addressField));
+    page.addField (TRANS ("Token"), {}, std::move (tokenField));
+
+    const auto showAccess = [this, &page, &enabled, &address, &token]
+    {
+        const McpAccess access = preferences.runsMcp && findMcpAccess != nullptr ? findMcpAccess() : McpAccess();
+        address.setText (access.address);
+        token.setText (access.token);
+        page.setHint (enabled, access.error);
+        page.setShown (address, access.address.isNotEmpty());
+        page.setShown (token, access.token.isNotEmpty());
+    };
+    enabled.setToggleState (preferences.runsMcp, juce::dontSendNotification);
+    enabled.onClick = [this, &enabled, showAccess]
+    {
+        preferences.runsMcp = enabled.getToggleState();
+        changed();
+        showAccess();
+
+        juce::Viewport* scroller = enabled.findParentComponentOfClass<juce::Viewport>();
+        if (preferences.runsMcp && scroller != nullptr)
+        {
+            scroller->setViewPositionProportionately (0.0, 1.0);
+        }
+    };
+    showAccess();
 }
 
 void SettingsView::resetPage (Page page)
@@ -392,11 +504,15 @@ void SettingsView::resetPage (Page page)
         preferences.savesSounds = defaults.savesSounds;
         preferences.loopsFromStartPoint = defaults.loopsFromStartPoint;
         preferences.slicesOnce = defaults.slicesOnce;
+        preferences.stretchesTogether = defaults.stretchesTogether;
         preferences.scrolling = defaults.scrolling;
+        preferences.keymap = defaults.keymap;
+        preferences.defaultVolume = defaults.defaultVolume;
         preferences.spacePauses = defaults.spacePauses;
         preferences.projectFolder = defaults.projectFolder;
         preferences.alternativeFolders = defaults.alternativeFolders;
         preferences.mergesFolders = defaults.mergesFolders;
+        preferences.runsMcp = defaults.runsMcp;
         replacePage (page, createGeneralPage());
         break;
     case Page::Recording:
@@ -413,6 +529,8 @@ void SettingsView::resetPage (Page page)
         break;
     case Page::Graphics:
         preferences.scalePercent = defaults.scalePercent;
+        preferences.theme = defaults.theme;
+        showTheme (ThemeLibrary().find (preferences.theme).theme);
         replacePage (page, createGraphicsPage());
         break;
     }

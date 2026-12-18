@@ -33,6 +33,7 @@ public:
         AutomationCurve::View view;
         view.area = getLocalBounds().toFloat().reduced (kCanvasInset).withTrimmedLeft (kLabelWidth);
         view.overhang = kCanvasInset;
+        view.highest = curve.getHighest (automation);
         view.pixelsPerTick =
             static_cast<double> (view.area.getWidth()) / static_cast<double> (juce::jmax (static_cast<juce::int64> (1), clip.getLength()));
         view.offset = clip.getOffset();
@@ -152,8 +153,9 @@ private:
                 labelEnd = x + 30.0f;
             }
         }
-        for (const float value : {0.0f, 0.25f, 0.5f, 0.75f, 1.0f})
+        for (const float proportion : {0.0f, 0.25f, 0.5f, 0.75f, 1.0f})
         {
+            const float value = proportion * view.highest;
             const float y = view.getY (value);
             g.setColour (findColour (themeGrid));
             g.drawHorizontalLine (juce::roundToInt (y), view.area.getX(), view.area.getRight());
@@ -266,7 +268,7 @@ void AutomationProperties::showShapes()
 {
     const juce::Component::SafePointer<AutomationProperties> self (this);
     juce::PopupMenu menu;
-    for (const AutomationShapeInfo& info : getAutomationShapes())
+    for (const AutomationShapeInfo& info : getAutomationShapes (automation.getTarget()))
     {
         menu.addItem (TRANS (info.name),
                       [self, shape = info.shape]

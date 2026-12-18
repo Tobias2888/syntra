@@ -17,7 +17,8 @@ Get the newest version from the [releases page](https://github.com/Tobias2888/sy
 
 ## Connect an AI assistant (MCP)
 
-While SYNTRA is running it offers an MCP server on `http://127.0.0.1:47800/mcp` (local only, protected by a token).
+Turn on MCP in *Settings → General → MCP*. While SYNTRA is running it then offers an MCP server on
+`http://127.0.0.1:47800/mcp` (local only, protected by a token).
 The easiest way to connect Claude Code is the bridge program, which reads the token from SYNTRA's settings:
 
 ```bash

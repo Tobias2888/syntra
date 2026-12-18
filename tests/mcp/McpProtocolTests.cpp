@@ -12,7 +12,7 @@ using namespace syntra::mcp;
 
 namespace
 {
-class TestHost final : public Host
+class TestHost : public Host
 {
 public:
     TestHost()
@@ -49,6 +49,38 @@ public:
     juce::TemporaryFile exports{"syntra-exports"};
     juce::Array<juce::File> allowed;
 };
+
+class ClosedHost final : public TestHost
+{
+public:
+    Project& getProject() override
+    {
+        ++numForcedProjects;
+        return TestHost::getProject();
+    }
+
+    Project* findOpenProject() override
+    {
+        ++numLookups;
+        return isOpen ? project.get() : nullptr;
+    }
+
+    bool isOpen = false;
+    int numForcedProjects = 0;
+    int numLookups = 0;
+};
+
+bool runWatcher (const ClosedHost& host)
+{
+    const int numLookups = host.numLookups;
+    for (int i = 0; i < 300 && host.numLookups == numLookups; ++i)
+    {
+        juce::Thread::sleep (10);
+        juce::Timer::callPendingTimersSynchronously();
+    }
+
+    return host.numLookups > numLookups;
+}
 
 juce::String meta()
 {
@@ -387,4 +419,20 @@ TEST_CASE ("Notes can be added muted and are listed as muted", "[mcp]")
     auto listed = pattern["channels"][0]["notes"];
     CHECK ((bool) listed[0]["muted"]);
     CHECK_FALSE (listed[1].hasProperty ("muted"));
+}
+
+TEST_CASE ("A running server does not open a project by itself", "[mcp]")
+{
+    ClosedHost host;
+    Server server;
+    REQUIRE (server.start (47923, "t").isEmpty());
+
+    REQUIRE (runWatcher (host));
+    host.isOpen = true;
+    REQUIRE (runWatcher (host));
+    host.isOpen = false;
+    REQUIRE (runWatcher (host));
+    CHECK (host.numForcedProjects == 0);
+
+    server.stop();
 }

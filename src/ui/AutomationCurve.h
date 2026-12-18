@@ -15,14 +15,18 @@ public:
         juce::int64 origin = 0;
         juce::int64 snapTicks = kPpq;
         float overhang = 0.0f;
+        float highest = 1.0f;
 
         float getX (juce::int64 tick) const
         {
             return area.getX() + static_cast<float> (static_cast<double> (tick - offset) * pixelsPerTick);
         }
-        float getY (float value) const { return area.getBottom() - value * area.getHeight(); }
+        float getY (float value) const { return area.getBottom() - value / highest * area.getHeight(); }
         double getTick (float x) const { return static_cast<double> (offset) + static_cast<double> (x - area.getX()) / pixelsPerTick; }
-        float getValue (float y) const { return juce::jlimit (0.0f, 1.0f, (area.getBottom() - y) / juce::jmax (1.0f, area.getHeight())); }
+        float getValue (float y) const
+        {
+            return highest * juce::jlimit (0.0f, 1.0f, (area.getBottom() - y) / juce::jmax (1.0f, area.getHeight()));
+        }
     };
 
     struct Hit
@@ -58,6 +62,7 @@ public:
 
     bool isDragging() const { return static_cast<bool> (current); }
     const Hit& getDragged() const { return current; }
+    float getHighest (const Automation& shown) const;
     juce::String getText (const View& view) const;
 
 private:
@@ -69,5 +74,6 @@ private:
     double exactTick = 0.0;
     juce::int64 startTick = 0;
     float exactValue = 0.0f;
+    float draggedHighest = 1.0f;
 };
 } // namespace syntra

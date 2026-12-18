@@ -96,8 +96,6 @@ ExportView::ExportView (UiContext& c, const ExportChoices& initial, const juce::
     exportButton.onClick = [this] { chooseTarget(); };
     closeButton.onClick = [this] { closeOrCancel(); };
     showButton.onClick = [this] { exportedFile.revealToUser(); };
-    exportButton.setColour (juce::TextButton::buttonColourId, findColour (themeAccent));
-    exportButton.setColour (juce::TextButton::textColourOffId, findColour (themeAccentText));
     for (juce::Component* child : std::initializer_list<juce::Component*>{&options, &exportButton, &closeButton})
     {
         addAndMakeVisible (child);

@@ -129,7 +129,7 @@ private:
     SmoothTick smoothTick;
     double shownTick = 0.0;
     double tickAtPress = 0.0;
-    juce::uint32 followPausedUntil = 0;
+    FollowPause followPause{context};
     std::array<KeyLight, 128> lights;
     std::vector<DrumLane> lanes;
     std::vector<TrackLane> tracks;

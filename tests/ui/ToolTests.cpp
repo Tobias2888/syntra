@@ -299,7 +299,7 @@ TEST_CASE ("Menus keep shortcuts and descriptions out of the names", "[ui][menu]
             shortcuts += iterator.getItem().shortcutKeyDescription.isNotEmpty() ? 1 : 0;
         }
     }
-    CHECK (shortcuts == 14);
+    CHECK (shortcuts == 21);
 }
 
 TEST_CASE ("Ctrl+wheel stretches the steps of the channel rack", "[ui][rack]")

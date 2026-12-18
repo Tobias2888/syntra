@@ -36,8 +36,10 @@ public:
         std::function<void()> openDemo;
         std::function<void()> chooseCover;
         std::function<void()> closeSong;
+        std::function<McpAccess()> findMcpAccess;
         std::function<void()> nextSong;
         std::function<void()> showAbout;
+        std::function<void()> startGuide;
         std::function<void (const juce::MessageBoxOptions&, std::function<void (int)>)> showMessage;
     };
 
@@ -68,6 +70,12 @@ public:
     void setClipboard (const Clipboard& clipboard);
     void resume();
     void suspend();
+
+    UiContext& getContext() { return context; }
+    Toolbar& getToolbar() { return toolbar; }
+    Workspace& getWorkspace() { return workspace; }
+    const Preferences& getPreferences() const { return preferences; }
+    juce::MenuBarComponent& getMenuBar() { return menuBar; }
 
     void setDialogOpen (bool isOpen)
     {

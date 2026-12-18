@@ -24,6 +24,11 @@ juce::int64 TimeGrid::snapDown (juce::int64 tick) const { return tick - tick % s
 
 juce::int64 TimeGrid::snapNearest (juce::int64 tick) const { return snapDown (tick + snapTicks / 2); }
 
+juce::int64 TimeGrid::getNextLine (juce::int64 tick, int direction) const
+{
+    return direction > 0 ? snapDown (tick) + snapTicks : snapDown (juce::jmax (static_cast<juce::int64> (0), tick - 1));
+}
+
 float TimeGrid::lengthToWidth (juce::int64 ticks) const { return static_cast<float> (static_cast<double> (ticks) * pixelsPerTick); }
 
 void TimeGrid::zoom (double factor, float anchorX, double minimum, double maximum)
@@ -124,6 +129,8 @@ void TimeGrid::drawRuler (juce::Graphics& g, juce::Rectangle<int> area, const ju
         spacing *= 2;
     }
 
+    const juce::Graphics::ScopedSaveState state (g);
+    g.reduceClipRegion (area);
     g.setFont (juce::FontOptions (11.0f));
     const juce::int64 first = xToTick (0.0f) / spacing * spacing;
     for (juce::int64 tick = first; tickToX (tick) < static_cast<float> (area.getWidth()); tick += spacing)

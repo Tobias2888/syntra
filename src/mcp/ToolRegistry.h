@@ -77,6 +77,7 @@ struct Host
 {
     virtual ~Host() = default;
     virtual Project& getProject() = 0;
+    virtual Project* findOpenProject() { return &getProject(); }
     virtual EngineFacade& getEngine() = 0;
     /** The file the project was loaded from / last saved to; empty if never saved. */
     virtual juce::File getProjectFile() const = 0;

@@ -358,6 +358,8 @@ void BrowserPanel::showTempoMatching() { tempoButton.setToggleState (context.mat
 
 void BrowserPanel::paint (juce::Graphics& g) { g.fillAll (findColour (themePanel)); }
 
+void BrowserPanel::lookAndFeelChanged() { search.applyColourToAllText (findColour (juce::TextEditor::textColourId)); }
+
 void BrowserPanel::resized()
 {
     juce::Rectangle<int> area = getLocalBounds();

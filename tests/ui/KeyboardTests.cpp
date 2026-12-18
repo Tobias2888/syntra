@@ -12,6 +12,7 @@
 #include "ui/Workspace.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 using namespace syntra;
 
@@ -399,4 +400,102 @@ TEST_CASE ("A cloned pattern has the same notes and its own id", "[ui][delete]")
     CHECK (clone.getLengthTicks() == source.getLengthTicks());
     CHECK (clone.getNoteList (kick.getId(), false, nullptr).getNotes().size() ==
            source.getNoteList (kick.getId(), false, nullptr).getNotes().size());
+}
+
+TEST_CASE ("The arrow keys jump through the song when nothing is selected", "[ui][keyboard]")
+{
+    KeyboardFixture ui;
+    PlaylistView playlist (ui.context);
+    playlist.setSize (900, 460);
+    ui.context.setPlayMode (PlayMode::Song);
+    ui.engine->setPositionTicks (0);
+    const double bpm = ui.engine->getTransportState().bpm;
+    const juce::int64 jump = std::llround (5.0 * bpm / 60.0 * kPpq);
+    const std::vector<Clip> clips = ui.project->getClips();
+    const juce::int64 firstStart = clips.front().getStart();
+
+    playlist.arrowPressed (kRightward, kNone);
+    CHECK (ui.engine->getTransportState().tick == jump);
+    playlist.arrowPressed (kRightward, kNone);
+    CHECK (ui.engine->getTransportState().tick == jump * 2);
+    playlist.arrowPressed (kLeftward, kNone);
+    CHECK (ui.engine->getTransportState().tick == jump);
+    playlist.arrowPressed (kLeftward, kNone);
+    playlist.arrowPressed (kLeftward, kNone);
+    CHECK (ui.engine->getTransportState().tick == 0);
+
+    playlist.enterPressed();
+    playlist.escapePressed();
+    playlist.runCommand (EditCommand::SelectAll);
+    playlist.arrowPressed (kRightward, kNone);
+    CHECK (ui.engine->getTransportState().tick == 0);
+    CHECK (clips.front().getStart() > firstStart);
+}
+
+TEST_CASE ("The arrow keys jump by bars or beats in a short pattern", "[ui][keyboard]")
+{
+    KeyboardFixture ui;
+    const std::vector<Pattern> patterns = ui.project->getPatterns();
+    PianoRoll roll (ui.context);
+    roll.setSize (800, 460);
+    ui.context.setPlayMode (PlayMode::Pattern);
+
+    ui.context.selectPattern (patterns.back().getId());
+    REQUIRE (patterns.back().getLengthTicks() == kPpq * 16);
+    ui.engine->setPositionTicks (0);
+    roll.arrowPressed (kRightward, kNone);
+    CHECK (ui.engine->getTransportState().tick == kPpq * 4);
+
+    ui.context.selectPattern (patterns.front().getId());
+    REQUIRE (patterns.front().getLengthTicks() == kPpq * 4);
+    ui.engine->setPositionTicks (0);
+    roll.arrowPressed (kRightward, kNone);
+    CHECK (ui.engine->getTransportState().tick == kPpq);
+    roll.arrowPressed (kLeftward, kNone);
+    CHECK (ui.engine->getTransportState().tick == 0);
+}
+
+TEST_CASE ("Ctrl+Shift+A releases the selection", "[ui][keyboard]")
+{
+    KeyboardFixture ui;
+    MainComponent main (*ui.project, *ui.engine);
+    main.setSize (1180, 700);
+    const juce::KeyPress selectAll ('a', juce::ModifierKeys::commandModifier, 0);
+    const juce::KeyPress deselectAll ('a', juce::ModifierKeys::commandModifier | juce::ModifierKeys::shiftModifier, 0);
+    const juce::KeyPress cut ('x', juce::ModifierKeys::commandModifier, 0);
+    const size_t clips = ui.project->getClips().size();
+    const char* panel = GENERATE ("playlist", "piano_roll", "channel_rack");
+    main.showPanel (panel);
+    const juce::String wanted (panel);
+    REQUIRE (main.getWorkspace().getActivePanel() ==
+             (wanted == "playlist" ? PanelId::Playlist : (wanted == "piano_roll" ? PanelId::PianoRoll : PanelId::ChannelRack)));
+    const juce::String notes = main.getContext().getSelectedPattern().getTree().toXmlString();
+    INFO (panel);
+    CHECK (main.keyPressed (selectAll));
+    CHECK (main.keyPressed (deselectAll));
+    CHECK_FALSE (main.keyPressed (cut));
+    CHECK (ui.project->getClips().size() == clips);
+    CHECK (main.getContext().getSelectedPattern().getTree().toXmlString() == notes);
+    CHECK (main.keyPressed (selectAll));
+    CHECK (main.keyPressed (cut));
+}
+
+TEST_CASE ("Ctrl and the arrow keys move the selected notes by octaves", "[ui][keyboard]")
+{
+    KeyboardFixture ui;
+    const juce::ModifierKeys control (juce::ModifierKeys::commandModifier);
+    const Channel lead = ui.project->getChannels()[6];
+    ui.context.selectPattern (ui.project->getPatterns()[3].getId());
+    ui.context.selectChannel (lead.getId());
+    PianoRoll roll (ui.context);
+    roll.setSize (700, 400);
+    const int key = ui.getNotes (lead).front().getKey();
+    REQUIRE (roll.runCommand (EditCommand::SelectAll));
+    CHECK (roll.arrowPressed (kUpward, control));
+    CHECK (ui.getNotes (lead).front().getKey() == key + 12);
+    CHECK (roll.arrowPressed (kDownward, control));
+    CHECK (roll.arrowPressed (kDownward, control));
+    CHECK (ui.getNotes (lead).front().getKey() == key - 12);
+    CHECK (roll.arrowPressed (kUpward, kNone));
+    CHECK (ui.getNotes (lead).front().getKey() == key - 11);
 }

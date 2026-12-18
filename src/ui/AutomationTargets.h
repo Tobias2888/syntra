@@ -13,9 +13,12 @@ juce::String describeTarget (UiContext& context, const juce::String& target);
 juce::String formatTargetValue (UiContext& context, const juce::String& target, float value);
 float getTargetValue (UiContext& context, const juce::String& target);
 bool isLoudnessTarget (const juce::String& target);
+bool isTempoTarget (const juce::String& target);
+float getHighestShownValue (UiContext& context, const Automation& automation);
 
 Automation findPlacedAutomation (const Project& project, const juce::String& target);
 Clip createAutomationClip (UiContext& context, const juce::String& target);
+void openAutomation (UiContext& context, const juce::String& target);
 
 class AutomationShapeCurve
 {
@@ -42,7 +45,10 @@ enum class AutomationShape
     RiseAndFall,
     WavePerBeat,
     WavePerBar,
-    Pump
+    Pump,
+    EaseIntoBars,
+    EaseIntoSecondBars,
+    EaseOut
 };
 
 struct AutomationShapeInfo
@@ -53,6 +59,7 @@ struct AutomationShapeInfo
 
 int findFreeTrack (const Project& project, juce::Range<juce::int64> range);
 const std::vector<AutomationShapeInfo>& getAutomationShapes();
+std::vector<AutomationShapeInfo> getAutomationShapes (const juce::String& target);
 void applyAutomationShape (UiContext& context, Automation automation, juce::Range<juce::int64> range, AutomationShape shape,
                            juce::UndoManager* undo);
 

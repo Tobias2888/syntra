@@ -1,0 +1,13 @@
+--- a/modules/juce_gui_basics/native/juce_FileChooser_linux.cpp
++++ b/modules/juce_gui_basics/native/juce_FileChooser_linux.cpp
+@@ -301,8 +301,8 @@
+             return {};
+         };
+ 
+-        const auto filename = zenityVersion < std::array<int, 3> { 4, 1, 2 } ? pre421WorkaroundToEnterStartingDirectory()
+-                                                                             : getFilename();
++        const auto needsWorkaround = zenityVersion >= std::array<int, 3> { 4, 0, 0 } && zenityVersion < std::array<int, 3> { 4, 1, 2 };
++        const auto filename = needsWorkaround ? pre421WorkaroundToEnterStartingDirectory() : getFilename();
+ 
+         if (! filename.isEmpty())
+             args.add ("--filename=" + filename);

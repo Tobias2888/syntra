@@ -56,9 +56,7 @@ AboutView::AboutView() : githubButton ("GitHub"), reportButton (TRANS ("Report a
             window->exitModalState (0);
         }
     };
-    closeButton.setColour (juce::TextButton::buttonColourId, findColour (themeAccent));
-    closeButton.setColour (juce::TextButton::textColourOffId, findColour (themeAccentText));
-    for (juce::TextButton* button : {&githubButton, &reportButton, &closeButton})
+    for (juce::TextButton* button : std::initializer_list<juce::TextButton*>{&githubButton, &reportButton, &closeButton})
     {
         addAndMakeVisible (button);
     }

@@ -239,6 +239,14 @@ juce::Path createIcon (Icon icon)
         addLine (path, 7.0f, 7.0f, 17.0f, 17.0f);
         addLine (path, 17.0f, 7.0f, 7.0f, 17.0f);
         return stroked (path);
+    case Icon::Maximise:
+        path.addRoundedRectangle (6.5f, 6.5f, 11.0f, 11.0f, 1.0f);
+        return stroked (path);
+    case Icon::Restore:
+        path.addRoundedRectangle (5.5f, 9.0f, 9.5f, 9.5f, 1.0f);
+        addLine (path, 9.0f, 5.5f, 18.5f, 5.5f);
+        path.lineTo (18.5f, 15.0f);
+        return stroked (path);
     case Icon::Previous:
         addLine (path, 14.5f, 6.0f, 9.0f, 12.0f);
         path.lineTo (14.5f, 18.0f);
@@ -336,14 +344,14 @@ void IconButton::setIcon (Icon newIcon)
     repaint();
 }
 
-void IconButton::setActiveColour (juce::Colour colour) { activeColour = colour; }
+void IconButton::setActiveColour (ThemeColour colour) { activeColour = colour; }
 
 void IconButton::setFramed (bool shouldBeFramed) { framed = shouldBeFramed; }
 
 void IconButton::paintButton (juce::Graphics& g, bool highlighted, bool down)
 {
     const juce::Rectangle<float> area = getLocalBounds().toFloat().reduced (0.5f);
-    const juce::Colour active = activeColour.isTransparent() ? findColour (themeAccent) : activeColour;
+    const juce::Colour active = findColour (activeColour);
     if (framed || highlighted)
     {
         const juce::Colour base = findColour (themeControl).brighter (down ? 0.2f : (highlighted ? 0.1f : 0.0f));

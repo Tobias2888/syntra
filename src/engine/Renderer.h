@@ -310,7 +310,9 @@ private:
     void sendNoteValue (RenderSnapshot::ChannelRender& channel, const SeqEvent& event, int controller, int value, int sample) noexcept;
     void sendNoteStretch (RenderSnapshot::ChannelRender& channel, const SeqEvent& event, int sample) noexcept;
     void continueAt (RenderSnapshot& snapshot, const SeqEvent& event, int sample = 0) noexcept;
-    void startNotesInside (const RenderSnapshot* from, RenderSnapshot& to, bool onlyRecordings, int sample = 0) noexcept;
+    void startNotesInside (const RenderSnapshot* from, RenderSnapshot& to, bool skipsShortNotes, int sample = 0) noexcept;
+    juce::Range<juce::int64> getRegion (const RenderSnapshot& snapshot) const noexcept;
+    void resumeNotes (int sample = 0) noexcept;
     const SeqEvent* findReplacement (const RenderSnapshot& from, const RenderSnapshot& to, int oldChannel, int newChannel,
                                      int replaced) const noexcept;
     bool isSequenceNoteDown (juce::int64 channelHash, int key, int midiChannel0, int ignored = -1) const noexcept;
