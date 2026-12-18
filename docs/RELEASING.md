@@ -8,16 +8,19 @@
    cmake --preset ci
    cmake --build --preset ci --target syntra syntra-cli syntra-mcp syntra-scanner
    ```
-   - Linux: `scripts/package_linux.sh build/ci dist X.Y.Z sounds` makes `SYNTRA-X.Y.Z-x86_64.AppImage` and
-     `SYNTRA-X.Y.Z-linux-x86_64.tar.gz`. The AppImage only runs on systems with the same or a newer glibc than the build
-     machine, so build on an old distro (Ubuntu 22.04 with g++-12) for a public release.
+   - Linux: `scripts/package_linux.sh build/ci dist X.Y.Z sounds` makes `SYNTRA-X.Y.Z-x86_64.AppImage`,
+     `SYNTRA-X.Y.Z-linux-x86_64.tar.gz`, `syntra_X.Y.Z_amd64.deb` (Debian/Ubuntu) and
+     `syntra-bin-X.Y.Z-1-x86_64.pkg.tar.zst` (Arch, `pacman -U`). Needs `dpkg-deb` and `zstd`; with `bsdtar` installed
+     the Arch package also gets a `.MTREE`. The AppImage and the .deb only run on systems with the same or a newer glibc
+     than the build machine, so build on an old distro (Ubuntu 22.04 with g++-12) for a public release.
      For Arch, fill in `@VERSION@` and `@SHA256@` (of the tar.gz) in `packaging/arch/PKGBUILD.in` and save it as `PKGBUILD`.
    - Windows (MSVC prompt, Inno Setup 6 installed):
      `scripts\package_windows.ps1 -Build build\ci -Out dist -Version X.Y.Z -Sounds sounds -Ffmpeg ffmpeg` makes
      `SYNTRA-X.Y.Z-windows-x64-setup.exe` (English/German, `.snt` file association) and a `.zip`.
    - macOS: `scripts/package_macos.sh build/ci dist X.Y.Z sounds ffmpeg` makes `SYNTRA-X.Y.Z-macos.dmg` (unsigned; the
      README inside explains how to open it past Gatekeeper).
-3. Put the finished packages into one folder, run `sha256sum * > SHA256SUMS.txt` there.
+3. Put the finished packages into one folder (every release contains the AppImage, tar.gz, `.deb`, `.pkg.tar.zst`,
+   `PKGBUILD`, Windows `-setup.exe` and `.zip`, and macOS `.dmg`), run `sha256sum * > SHA256SUMS.txt` there.
 4. Tag main and push the tag (`git tag vX.Y.Z && git push origin vX.Y.Z`), then publish from that folder:
    `gh release create vX.Y.Z --title "SYNTRA X.Y.Z" --generate-notes *`.
 
