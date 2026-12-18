@@ -146,4 +146,16 @@ bool restoreProcessorState (juce::AudioProcessor& p, const juce::String& base64)
     p.setStateInformation (block.getData(), (int) block.getSize());
     return true;
 }
+
+juce::ValueTree readExtraState (const juce::String& base64)
+{
+    juce::MemoryBlock block;
+    if (base64.isEmpty() || !block.fromBase64Encoding (base64))
+        return {};
+    const auto xml = juce::AudioProcessor::getXmlFromBinary (block.getData(), (int) block.getSize());
+    if (xml == nullptr)
+        return {};
+    const auto root = juce::ValueTree::fromXml (*xml);
+    return root.hasType ("SYNTRA_PROCESSOR") ? root.getChildWithName ("EXTRA") : juce::ValueTree();
+}
 } // namespace syntra

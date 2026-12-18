@@ -1,4 +1,5 @@
 #include "io/MusicXml.h"
+#include "io/TransposingInstruments.h"
 
 #include "engine/ProcessorRegistry.h"
 #include "engine/Sequence.h"
@@ -285,6 +286,19 @@ juce::Result exportMusicXml (const Project& project, const MusicXmlExportOptions
         auto* scorePart = partList->createNewChildElement ("score-part");
         scorePart->setAttribute ("id", partId);
         scorePart->createNewChildElement ("part-name")->addTextElement (channels[c].getName());
+        const InstrumentTransposition transposition = findTransposition (channels[c]);
+        if (const int program = findGmProgram (channels[c]); program >= 0)
+        {
+            const juce::String instrumentId = partId + "-I1";
+            auto* scoreInstrument = scorePart->createNewChildElement ("score-instrument");
+            scoreInstrument->setAttribute ("id", instrumentId);
+            scoreInstrument->createNewChildElement ("instrument-name")->addTextElement (channels[c].getName());
+            auto* midi = scorePart->createNewChildElement ("midi-instrument");
+            midi->setAttribute ("id", instrumentId);
+            if (program >= kFirstDrumKit)
+                midi->createNewChildElement ("midi-channel")->addTextElement ("10");
+            midi->createNewChildElement ("midi-program")->addTextElement (juce::String (program % kFirstDrumKit + 1));
+        }
 
         int fifths = 0;
         juce::String clef;
@@ -297,11 +311,13 @@ juce::Result exportMusicXml (const Project& project, const MusicXmlExportOptions
                 clef = list.getClef();
             }
         }
+        // the score shows written notes: transposing instruments get their own key and pitches
+        fifths = shiftKeySignature (fifths, transposition.getWrittenFifthsShift());
         if (clef.isEmpty() || (!pattern.isValid()))
         {
             double sum = 0.0;
             for (auto& n : notes[c])
-                sum += n.key;
+                sum += transposition.toWritten (n.key);
             clef = sum / (double) notes[c].size() < 57.0 ? "bass" : "treble";
         }
         const bool flats = fifths < 0;
@@ -332,6 +348,14 @@ juce::Result exportMusicXml (const Project& project, const MusicXmlExportOptions
                 time->createNewChildElement ("beats")->addTextElement (juce::String (num));
                 time->createNewChildElement ("beat-type")->addTextElement (juce::String (den));
                 addClef (*attributes, clef);
+                if (transposition.isTransposing())
+                {
+                    auto* transpose = attributes->createNewChildElement ("transpose");
+                    transpose->createNewChildElement ("diatonic")->addTextElement (juce::String (transposition.diatonic % 7));
+                    transpose->createNewChildElement ("chromatic")->addTextElement (juce::String (transposition.chromatic % 12));
+                    if (transposition.getOctaves() != 0)
+                        transpose->createNewChildElement ("octave-change")->addTextElement (juce::String (transposition.getOctaves()));
+                }
                 if (partNumber == 1)
                 {
                     auto* direction = xmlMeasure->createNewChildElement ("direction");
@@ -428,7 +452,7 @@ juce::Result exportMusicXml (const Project& project, const MusicXmlExportOptions
                             note->setAttribute ("dynamics", juce::roundToInt (velocity * 127.0f / 90.0f * 100.0f));
                         if (!first)
                             note->createNewChildElement ("chord");
-                        addPitch (*note, key, flats);
+                        addPitch (*note, transposition.toWritten (key), flats);
                         note->createNewChildElement ("duration")->addTextElement (juce::String (value.ticks));
                         if (tieStop)
                             note->createNewChildElement ("tie")->setAttribute ("type", "stop");
@@ -585,6 +609,7 @@ juce::Result importMusicXml (Project& project, const juce::File& file, const Mus
         std::map<int, size_t> openTies; // key -> index of a note waiting for its tie stop
         bool firstAttributes = true;
         int measureIndex = -1;
+        InstrumentTransposition transposition; // written -> sounding, from <transpose>
 
         for (auto* measure : part->getChildWithTagNameIterator ("measure"))
         {
@@ -598,10 +623,18 @@ juce::Result importMusicXml (Project& project, const juce::File& file, const Mus
                 {
                     if (auto d = el->getChildElementAllSubText ("divisions", {}).getDoubleValue(); d > 0.0)
                         divisions = d;
+                    if (auto* transpose = el->getChildByName ("transpose"))
+                    {
+                        const int octaves = transpose->getChildElementAllSubText ("octave-change", "0").getIntValue();
+                        transposition.chromatic = transpose->getChildElementAllSubText ("chromatic", "0").getIntValue() + 12 * octaves;
+                        transposition.diatonic = transpose->getChildElementAllSubText ("diatonic", "0").getIntValue() + 7 * octaves;
+                    }
                     if (firstAttributes)
                     {
                         if (auto* key = el->getChildByName ("key"))
-                            ip.fifths = juce::jlimit (-7, 7, key->getChildElementAllSubText ("fifths", "0").getIntValue());
+                            ip.fifths =
+                                shiftKeySignature (juce::jlimit (-7, 7, key->getChildElementAllSubText ("fifths", "0").getIntValue()),
+                                                   -transposition.getWrittenFifthsShift());
                         if (auto* clef = el->getChildByName ("clef"))
                             ip.clef = clefFromXml (*clef);
                         if (auto* time = el->getChildByName ("time"); time != nullptr && timeNum == 0)
@@ -656,7 +689,8 @@ juce::Result importMusicXml (Project& project, const juce::File& file, const Mus
                     if (auto* pitch = el->getChildByName ("pitch"))
                         key = (pitch->getChildElementAllSubText ("octave", "4").getIntValue() + 1) * 12 +
                               stepToSemitone (pitch->getChildElementAllSubText ("step", "C")) +
-                              juce::roundToInt (pitch->getChildElementAllSubText ("alter", "0").getDoubleValue());
+                              juce::roundToInt (pitch->getChildElementAllSubText ("alter", "0").getDoubleValue()) +
+                              transposition.chromatic; // the sounding note of a transposing instrument
                     else if (auto* unpitched = el->getChildByName ("unpitched"))
                     {
                         if (auto* inst = el->getChildByName ("instrument");
