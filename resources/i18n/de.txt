@@ -1172,3 +1172,4 @@ countries: de at ch li lu
 "Select notes by colour" = "Noten nach Farbe auswählen"
 "Which note setting the lane below shows and changes" = "Welche Noteneinstellung die Spur darunter zeigt und ändert"
 "cents" = "Cent"
+"Copy notes" = "Noten kopieren"
