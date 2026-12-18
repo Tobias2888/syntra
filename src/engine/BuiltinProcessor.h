@@ -157,4 +157,7 @@ private:
 /** Base64 helpers for storing processor state in the model (processorState property). */
 juce::String encodeProcessorState (juce::AudioProcessor&);
 bool restoreProcessorState (juce::AudioProcessor&, const juce::String& base64);
+/** The EXTRA tree (what saveExtraState wrote) of a stored built-in processor state, invalid if there is none. Needs no
+    processor, so it also works where the processor's code is not linked. */
+juce::ValueTree readExtraState (const juce::String& base64);
 } // namespace syntra

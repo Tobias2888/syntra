@@ -16,6 +16,9 @@ struct MusicXmlExportOptions
 /** One part per channel that has notes. Overlapping notes become chords, notes that cross a barline or a change of
     the sounding chord are split and tied. Key signature and clef come from the channel's NOTELIST (sheet mode),
     tempo and time signature from the project. Tuplets are not written (quantized to the grid).
+    Transposing instruments (trumpet in B flat, guitar an octave lower ..., see TransposingInstruments.h) are written as
+    their players read them: written pitches and key, with a <transpose> element. Channels playing a General MIDI sound
+    get a <midi-instrument> with its program.
     A file ending in .mxl is written compressed. */
 juce::Result exportMusicXml (const Project&, const MusicXmlExportOptions&, const juce::File& file);
 juce::Result writeScore (const juce::XmlElement& score, const juce::File& file);
@@ -37,6 +40,7 @@ struct MusicXmlImportResult
 };
 
 /** Adds one channel per part and a new pattern with all notes (ties joined, chords, backup/forward, voices).
+    Parts with a <transpose> element (transposing instruments) are read at sounding pitch and key.
     All changes use `um`. */
 juce::Result importMusicXml (Project&, const juce::File& file, const MusicXmlImportOptions&, juce::UndoManager* um,
                              MusicXmlImportResult* result = nullptr);

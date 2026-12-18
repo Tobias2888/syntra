@@ -35,6 +35,7 @@ add_library(syntra-core STATIC
     io/Flp.cpp
     io/MidiFile.cpp
     io/MusicXml.cpp
+    io/TransposingInstruments.cpp
     mcp/ToolRegistry.cpp
     mcp/McpServer.cpp
     mcp/CoreTools.cpp)

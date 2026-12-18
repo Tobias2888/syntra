@@ -144,6 +144,14 @@
 - `setStateInformation` can be called on the message thread while audio runs (undo of a sound change): load samples off the
   audio thread and swap atomically.
 
+## Transposing instruments (PR a/transposing-instruments)
+- `io/TransposingInstruments.h`: which General MIDI sounds are written at another pitch (trumpet/clarinet/soprano sax
+  in B flat, horn/English horn in F, alto sax in E flat, tenor/baritone sax plus an octave, guitars/basses an octave
+  lower, piccolo/celesta/xylophone/glockenspiel higher), `findGmProgram (channel)`, key signature shift.
+  `readExtraState` (BuiltinProcessor.h) reads a stored built-in state without the processor.
+- MusicXML import reads `<transpose>`: notes and key at sounding pitch. `exportMusicXml` (CLI/MCP) writes written
+  pitches, written key, `<transpose>` and `<midi-program>`. The app's MusicXML/PDF export (notation, B) is in a for-B issue.
+
 ## Known issues
 - Recording works in pattern mode; in song mode notes go into the current pattern at the position modulo its length.
 - `startMidiLearn` comes with M4. The output is delayed by the total plugin latency; the playhead display does not
