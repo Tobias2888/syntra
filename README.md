@@ -8,8 +8,9 @@ Status: early development. Songs can be exported as sheet music (PDF); there is 
 
 Get the newest version from the [releases page](https://github.com/Tobias2888/syntra/releases):
 
-- **Linux**: the `.AppImage` (make it executable, then start it), or on Arch the `PKGBUILD` (`makepkg -si` in its
-  folder). MP3 and M4A export need `ffmpeg` from your package manager.
+- **Linux**: the `.AppImage` (make it executable, then start it), on Debian/Ubuntu the `.deb`
+  (`sudo apt install ./syntra_*_amd64.deb`), on Arch the `.pkg.tar.zst` (`sudo pacman -U syntra-bin-*.pkg.tar.zst`) or the
+  `PKGBUILD` (`makepkg -si` in its folder). MP3 and M4A export need `ffmpeg` from your package manager.
 - **Windows**: the `-setup.exe`. It is not signed, so SmartScreen warns: "More info", then "Run anyway".
 - **macOS**: the `.dmg` (Intel build, runs through Rosetta on Apple Silicon). It is not signed by Apple; the README
   inside explains how to open it.

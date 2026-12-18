@@ -131,6 +131,11 @@
 - `ci.yml` and `release.yml` are gone at the user's request; CI notes above are history. Build and test locally before
   merging (CLAUDE.md), build release packages by hand (`docs/RELEASING.md`).
 
+## .deb and Arch package (branch a/deb-arch-packages)
+- `scripts/package_linux.sh` also makes `syntra_<v>_amd64.deb` (dpkg-deb) and `syntra-bin-<v>-1-x86_64.pkg.tar.zst`
+  (hand-built: `.PKGINFO`, `.MTREE` only if bsdtar exists, same files and dependencies as the PKGBUILD). Every release
+  must contain both (`docs/RELEASING.md`).
+
 ## Next
 - Everything PLAN §7 lists for Session A is implemented. Open: issue #3 (bundling third-party plugins and other content
   into the installers, with licence files), FLP export never opened in FL Studio (no licence available; checked with
