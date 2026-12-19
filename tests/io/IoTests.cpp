@@ -173,6 +173,7 @@ TEST_CASE ("App settings: MCP token, port and recent files", "[io]")
     CHECK (settings.getMcpToken() == token);
     CHECK (settings.regenerateMcpToken() != token);
     CHECK (settings.getMcpPort() == AppSettings::kDefaultMcpPort);
+    CHECK_FALSE (settings.isMcpEnabled());
     settings.setMcpPort (5);
     CHECK (settings.getMcpPort() == 1024);
 

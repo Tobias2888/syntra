@@ -22,6 +22,7 @@ public:
     std::function<void()> onDemo;
     std::function<void()> onNextTab;
     std::function<void()> onAbout;
+    std::function<void()> onGuide;
     std::function<void (const juce::File&)> onOpenProject;
     std::function<void (const juce::File&)> onChooseCover;
     std::function<void (const juce::File&)> onRemoveCover;
@@ -45,6 +46,17 @@ public:
         Groups
     };
 
+    enum class Spot
+    {
+        New,
+        Open,
+        Demo,
+        Pages,
+        Songs,
+        Tabs
+    };
+
+    juce::Rectangle<int> getSpot (Spot spot) const;
     void showTab (Tab tab);
     void showGroup (const juce::String& id);
 

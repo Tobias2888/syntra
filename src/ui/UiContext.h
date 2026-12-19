@@ -38,6 +38,7 @@ enum class EditCommand
     Paste,
     Duplicate,
     SelectAll,
+    DeselectAll,
     Delete
 };
 
@@ -81,10 +82,13 @@ public:
     bool isSoundStarted() const { return soundStarted.has_value(); }
 
     void togglePlay();
+    void playFromStart (PlayMode mode);
     void togglePause();
     void stop();
     void rewind();
+    juce::int64 skip (int direction);
     bool restart();
+    int getNumStarts() const { return numStarts; }
     void toggleRecording();
     void setPlayMode (PlayMode mode);
     void panelSelected (PanelId id);
@@ -121,6 +125,7 @@ public:
     bool asksBeforeDeleting = false;
     bool loopsFromStartPoint = true;
     bool slicesOnce = true;
+    bool stretchesTogether = true;
     ScrollOptions scrolling;
     bool matchesTempo = true;
     StretchOptions stretching;
@@ -154,6 +159,8 @@ private:
     void changeListenerCallback (juce::ChangeBroadcaster* source) override;
     void markNote (const juce::String& channelId, int key, bool isDown);
     void start();
+
+    int numStarts = 0;
     void applySelectedMode();
     void changePlayMode (PlayMode mode);
     PlayMode getPlayMode() const;

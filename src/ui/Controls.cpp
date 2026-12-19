@@ -6,6 +6,7 @@ namespace syntra
 {
 namespace
 {
+    constexpr juce::uint32 kFollowPauseMs = 1500;
     constexpr juce::uint32 kEditIntervalMs = 40;
     constexpr float kMeterFloorDb = -60.0f;
     constexpr float kMeterCeilingDb = 6.0f;
@@ -468,7 +469,18 @@ void LevelMeter::timerCallback()
     repaint();
 }
 
-Playhead::Playhead (std::function<std::optional<float>()> position) : getPosition (std::move (position))
+FollowPause::FollowPause (const UiContext& c) : context (c) {}
+
+void FollowPause::begin()
+{
+    until = juce::Time::getMillisecondCounter() + kFollowPauseMs;
+    startsBefore = context.getNumStarts();
+}
+
+bool FollowPause::isActive() const { return juce::Time::getMillisecondCounter() < until && context.getNumStarts() == startsBefore; }
+
+Playhead::Playhead (std::function<std::optional<float>()> position, bool showsLine)
+    : getPosition (std::move (position)), hasLine (showsLine)
 {
     setInterceptsMouseClicks (false, false);
     startTimerHz (60);
@@ -479,11 +491,15 @@ void Playhead::paint (juce::Graphics& g)
     const juce::Rectangle<float> area = getLocalBounds().toFloat();
     const float centre = area.getCentreX();
     const juce::Colour colour = findColour (themeMeter);
-    g.setColour (colour.withAlpha (0.18f));
-    g.fillRect (area.withTrimmedTop (static_cast<float> (kHeadHeight)).withSizeKeepingCentre (5.0f, area.getHeight()));
-    g.setColour (colour);
-    g.fillRect (area.withTop (static_cast<float> (kHeadHeight) - 1.0f).withX (centre - 0.75f).withWidth (1.5f));
+    if (hasLine)
+    {
+        g.setColour (colour.withAlpha (0.18f));
+        g.fillRect (area.withTrimmedTop (static_cast<float> (kHeadHeight)).withSizeKeepingCentre (5.0f, area.getHeight()));
+        g.setColour (colour);
+        g.fillRect (area.withTop (static_cast<float> (kHeadHeight) - 1.0f).withX (centre - 0.75f).withWidth (1.5f));
+    }
 
+    g.setColour (colour);
     juce::Path head;
     head.addTriangle (0.5f, 0.0f, area.getRight() - 0.5f, 0.0f, centre, static_cast<float> (kHeadHeight) + 1.0f);
     g.fillPath (head);

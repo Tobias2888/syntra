@@ -68,36 +68,37 @@ Toolbar::Toolbar (UiContext& c)
     , modeSwitch (std::make_unique<ModeSwitch> (c))
     , playButton (Icon::Play, TRANS ("Play or pause"))
     , stopButton (Icon::Stop, TRANS ("Stop and return to the start"))
-    , recordButton (Icon::Record, TRANS ("Record") + " (Ctrl+R)")
+    , recordButton (Icon::Record, TRANS ("Record"))
     , recordMenuButton (Icon::Expand, TRANS ("Choose what to record"))
-    , metronomeButton (Icon::Metronome, TRANS ("Metronome") + " (Ctrl+M)")
+    , metronomeButton (Icon::Metronome, TRANS ("Metronome"))
     , tempo (c, TRANS ("Tempo"), {10.0, 999.0}, 0.1, 130.0, 1.0)
     , previousPattern (Icon::Previous, TRANS ("Previous pattern") + " (-)")
     , nextPattern (Icon::Next, TRANS ("Next pattern") + " (+)")
-    , browserButton (Icon::Browser, TRANS ("Browser (Alt+F8)"))
-    , playlistButton (Icon::Playlist, TRANS ("Playlist (F5)"))
-    , rackButton (Icon::ChannelRack, TRANS ("Channel rack (F6)"))
-    , pianoButton (Icon::PianoRoll, TRANS ("Piano roll (F7)"))
-    , mixerButton (Icon::Mixer, TRANS ("Mixer (F9)"))
-    , instrumentButton (Icon::Instrument, TRANS ("Instrument (F8)"))
+    , browserButton (Icon::Browser, TRANS ("Browser"))
+    , playlistButton (Icon::Playlist, TRANS ("Playlist"))
+    , rackButton (Icon::ChannelRack, TRANS ("Channel rack"))
+    , pianoButton (Icon::PianoRoll, TRANS ("Piano roll"))
+    , mixerButton (Icon::Mixer, TRANS ("Mixer"))
+    , instrumentButton (Icon::Instrument, TRANS ("Instrument"))
     , masterVolume (c, TRANS ("Master volume"), {0.0, 1.0}, 0.8)
     , masterMeter (c, 0)
 {
     setOpaque (true);
-    playButton.setActiveColour (findColour (themeMeter));
+    playButton.setActiveColour (themeMeter);
     playButton.onClick = [this] { context.togglePause(); };
     stopButton.onClick = [this] { context.rewind(); };
-    recordButton.setActiveColour (findColour (themeWarning));
+    recordButton.setActiveColour (themeWarning);
     recordButton.onClick = [this] { context.toggleRecording(); };
     recordMenuButton.onClick = [this] { showRecordMenu (context, recordMenuButton, recordMenuButton.getLocalBounds()); };
     metronomeButton.onClick = [this] { context.recording.toggleMetronome(); };
-    setSpacePauses (false);
+    showShortcuts (false);
 
     tempo.setNumDecimalPlacesToDisplay (1);
     tempo.setDirectEntry (true);
     tempo.onEdit = [this] (float value, juce::UndoManager* undo) { context.project.setBpm (static_cast<double> (value), undo); };
     masterVolume.textFromValueFunction = formatFader;
-    masterVolume.onEdit = [this] (float value, juce::UndoManager* undo) { context.project.setMasterVolume (value, undo); };
+    masterVolume.onEdit = [this] (float value, juce::UndoManager* undo)
+    { context.project.setMasterVolume (value, canUndoVolume ? undo : nullptr); };
 
     attachTarget (context, tempo, [] { return juce::String ("tempo"); });
     attachTarget (context, masterVolume, [] { return juce::String ("master/volume"); });
@@ -173,13 +174,53 @@ void Toolbar::setPanelState (PanelId id, bool open)
     }
 }
 
-void Toolbar::setSpacePauses (bool spacePauses)
+void Toolbar::showShortcuts (bool spacePauses)
 {
+    const std::array<std::tuple<IconButton*, juce::String, Shortcut>, 7> buttons{
+        {{&metronomeButton, TRANS ("Metronome"), Shortcut::Metronome},
+         {&browserButton, TRANS ("Browser"), Shortcut::ShowBrowser},
+         {&playlistButton, TRANS ("Playlist"), Shortcut::ShowPlaylist},
+         {&rackButton, TRANS ("Channel rack"), Shortcut::ShowChannelRack},
+         {&pianoButton, TRANS ("Piano roll"), Shortcut::ShowPianoRoll},
+         {&mixerButton, TRANS ("Mixer"), Shortcut::ShowMixer},
+         {&instrumentButton, TRANS ("Instrument"), Shortcut::ShowInstrument}}};
+    for (const auto& [button, title, shortcut] : buttons)
+    {
+        button->setTooltip (withShortcut (title, shortcut));
+    }
+    showRecordHint();
+
     const juce::String space = " (" + TRANS ("Space") + ")";
     const juce::String ctrlSpace = " (" + TRANS ("Ctrl+Space") + ")";
     playButton.setTooltip (TRANS ("Play or pause") + (spacePauses ? space : ctrlSpace) + "\n" +
                            TRANS ("Shift+R starts over while it is playing."));
     stopButton.setTooltip (TRANS ("Stop and return to the start") + (spacePauses ? ctrlSpace : space));
+}
+
+void Toolbar::setDefaultVolume (int decibels)
+{
+    masterVolume.setInitialValue (static_cast<double> (gainToFader (juce::Decibels::decibelsToGain (static_cast<float> (decibels)))));
+}
+
+juce::Rectangle<int> Toolbar::getArea (Section section) const
+{
+    switch (section)
+    {
+    case Section::Transport:
+        return modeSwitch->getBounds().getUnion (stopButton.getBounds());
+    case Section::PlayMode:
+        return modeSwitch->getBounds();
+    case Section::Tempo:
+        return metronomeButton.getBounds().getUnion (signatureButton.getBounds());
+    case Section::Patterns:
+        return previousPattern.getBounds().getUnion (nextPattern.getBounds());
+    case Section::Panels:
+        return browserButton.getBounds().getUnion (instrumentButton.getBounds());
+    case Section::Volume:
+        return masterVolume.getBounds().getUnion (masterMeter.getBounds());
+    }
+
+    return {};
 }
 
 void Toolbar::togglePlayMode()
@@ -273,8 +314,14 @@ void Toolbar::modelChanged()
     signatureButton.setButtonText (formatTimeSignature (context.project));
     const bool usesMicrophone = hasArmedInsert (context.project);
     recordButton.setIcon (usesMicrophone ? Icon::Microphone : Icon::Record);
-    recordButton.setTooltip ((usesMicrophone ? TRANS ("Record the microphone") : TRANS ("Record notes")) + " (Ctrl+R)");
+    showRecordHint();
     valuesChanged();
+}
+
+void Toolbar::showRecordHint()
+{
+    const bool usesMicrophone = hasArmedInsert (context.project);
+    recordButton.setTooltip (withShortcut (usesMicrophone ? TRANS ("Record the microphone") : TRANS ("Record notes"), Shortcut::Record));
 }
 
 bool Toolbar::showsValue (const juce::ValueTree&, const juce::Identifier& property) const

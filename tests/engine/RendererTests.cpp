@@ -142,3 +142,63 @@ TEST_CASE ("Transport advances while playing and wraps at the loop end", "[rende
     renderPeak (r, 1, 480);
     CHECK_FALSE (r.getTransportState().playing);
 }
+
+TEST_CASE ("Playing from the middle of a note sounds the rest of it", "[renderer]")
+{
+    constexpr juce::int64 kBar = kPpq * 4;
+    const juce::int64 hash = juce::String ("pad").hashCode64();
+    const auto makeSong = [hash] (juce::int64 length)
+    {
+        std::shared_ptr<TestToneInstrument> tone = std::make_shared<TestToneInstrument>();
+        tone->prepareToPlay (48000.0, 512);
+        std::unique_ptr<RenderSnapshot> snapshot = makeSnapshot (tone, hash);
+        snapshot->patternSequence.length = kBar * 2;
+        snapshot->patternSequence.events = {{0, 0, 0x90, 60, 100, length}, {length, 0, 0x80, 60, 0}};
+        return snapshot;
+    };
+
+    Renderer r;
+    r.setDeviceConfig (48000.0, 512);
+    r.publish (makeSong (kBar));
+    r.pushCommand ({EngineCommand::Type::SetPosition, 0, 0, 0.0f, kBar / 2});
+    CHECK (renderPeak (r, 2, 512) == 0.0f);
+    r.pushCommand ({EngineCommand::Type::Play});
+    CHECK (renderPeak (r, 4, 512) > 0.05f);
+
+    r.pushCommand ({EngineCommand::Type::SetPosition, 0, 0, 0.0f, kBar + kPpq});
+    renderPeak (r, 60, 512);
+    CHECK (renderPeak (r, 4, 512) < 0.001f);
+    r.pushCommand ({EngineCommand::Type::SetPosition, 0, 0, 0.0f, kBar / 4});
+    CHECK (renderPeak (r, 4, 512) > 0.05f);
+
+    Renderer hits;
+    hits.setDeviceConfig (48000.0, 512);
+    hits.publish (makeSong (kPpq / 4));
+    hits.pushCommand ({EngineCommand::Type::SetPosition, 0, 0, 0.0f, kPpq / 8});
+    hits.pushCommand ({EngineCommand::Type::Play});
+    CHECK (renderPeak (hits, 8, 512) == 0.0f);
+}
+
+TEST_CASE ("A loop that begins inside a note sounds it every time around", "[renderer]")
+{
+    constexpr juce::int64 kBar = kPpq * 4;
+    const juce::int64 hash = juce::String ("pad").hashCode64();
+    std::shared_ptr<TestToneInstrument> tone = std::make_shared<TestToneInstrument>();
+    tone->prepareToPlay (48000.0, 512);
+    std::unique_ptr<RenderSnapshot> snapshot = makeSnapshot (tone, hash);
+    snapshot->patternSequence.length = kBar;
+    snapshot->patternSequence.events = {{0, 0, 0x90, 60, 100, kBar}, {kBar, 0, 0x80, 60, 0}};
+
+    Renderer r;
+    r.setDeviceConfig (48000.0, 512);
+    r.publish (std::move (snapshot));
+    EngineCommand loop{EngineCommand::Type::SetLoop};
+    loop.a = kPpq;
+    loop.b = kPpq * 2;
+    r.pushCommand (loop);
+    r.pushCommand ({EngineCommand::Type::Play});
+    for (int round = 0; round < 12; ++round)
+    {
+        CHECK (renderPeak (r, 10, 512) > 0.05f);
+    }
+}

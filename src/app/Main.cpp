@@ -14,6 +14,7 @@
 #include "ui/Assets.h"
 #include "ui/ChangeTracker.h"
 #include "ui/ChannelActions.h"
+#include "ui/ClickAway.h"
 #include "ui/CoverImage.h"
 #include "ui/DemoProject.h"
 #include "ui/FolderMerge.h"
@@ -21,11 +22,14 @@
 #include "ui/Localisation.h"
 #include "ui/MainComponent.h"
 #include "ui/PluginLibrary.h"
-#include "ui/SongOpener.h"
 #include "ui/ProjectLibrary.h"
+#include "ui/QuickGuide.h"
 #include "ui/SongImport.h"
+#include "ui/SongOpener.h"
 #include "ui/StartPage.h"
 #include "ui/SyntraLookAndFeel.h"
+#include "ui/ThemeLibrary.h"
+#include "ui/WelcomeView.h"
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
@@ -171,6 +175,7 @@ public:
     }
 
     bool dropping = false;
+    ClickAway clickAway;
 
     explicit SongShell (juce::PropertiesFile& settings) : startPage (settings)
     {
@@ -186,12 +191,26 @@ public:
         }
     }
 
+    void showOverlay (std::unique_ptr<juce::Component> newOverlay)
+    {
+        overlay = std::move (newOverlay);
+        if (overlay != nullptr)
+        {
+            addAndMakeVisible (*overlay);
+            overlay->setBounds (getLocalBounds());
+        }
+    }
+
+    juce::Component* getOverlay() const { return overlay.get(); }
+
     SongTabs tabs;
     StartPage startPage;
 
 private:
     static constexpr int kWidth = 1600;
     static constexpr int kHeight = 920;
+
+    std::unique_ptr<juce::Component> overlay;
 };
 
 struct Song
@@ -304,6 +323,8 @@ public:
             preferences.scalePercent = 100;
         }
         setLanguage (preferences.getLanguage());
+        setKeymap (preferences.keymap);
+        lookAndFeel->applyTheme (ThemeLibrary().find (preferences.theme).theme);
         juce::Desktop::getInstance().setGlobalScaleFactor (static_cast<float> (preferences.scalePercent) / 100.0f);
         PluginManager::getInstance().loadFrom (*settings); // known plugins (scan results)
         horizontalScroll = std::make_unique<HorizontalScroll>();
@@ -361,6 +382,10 @@ public:
         {
             openProject (file);
         }
+        if (!preferences.isSetUp)
+        {
+            showWelcome();
+        }
 
         startMcpServer();
         settings->save();
@@ -400,6 +425,13 @@ public:
     void systemRequestedQuit() override { quitFrom (0); }
 
     Project& getProject() override { return *getServedSong().project; }
+
+    Project* findOpenProject() override
+    {
+        const Song* song = findServedSong();
+        return song != nullptr ? song->project.get() : nullptr;
+    }
+
     EngineFacade& getEngine() override { return *getServedSong().engine; }
 
     juce::File getProjectFile() const override
@@ -430,6 +462,7 @@ public:
     }
 
 private:
+    static constexpr int kGuideVolume = -12;
     static constexpr int kScreenshotDelayMs = 400;
     static constexpr juce::uint32 kStopTimeoutMs = 150;
     static constexpr int kCancel = 0;
@@ -462,7 +495,7 @@ private:
     Song& getServedSong()
     {
         Song* song = findServedSong();
-        return song != nullptr ? *song : addSong (createEmptyProject(), {}, true);
+        return song != nullptr ? *song : addSong (withVolume (createEmptyProject(), preferences.defaultVolume), {}, true);
     }
 
     int getActiveIndex() const
@@ -575,6 +608,7 @@ private:
         shell->startPage.onChooseCover = [this] (const juce::File& file) { chooseCoverOf (file); };
         shell->startPage.onRemoveCover = [this] (const juce::File& file) { changeCoverOf (file, {}); };
         shell->startPage.onAbout = [this] { showAbout(); };
+        shell->startPage.onGuide = [this] { later ([this] { startGuide(); }); };
         shell->tabs.onMove = [this] (int from, int to) { moveSong (from, to); };
         shell->tabs.onHome = [this] { later ([this] { activateSong (std::nullopt); }); };
         shell->tabs.onNew = [this] { later ([this] { newSong(); }); };
@@ -652,6 +686,7 @@ private:
 
     void updateView()
     {
+        const bool hasOverlay = shell->getOverlay() != nullptr;
         juce::Component* front = &shell->startPage;
         Song* active = findSong (activeId);
         if (active != nullptr)
@@ -668,12 +703,16 @@ private:
         shell->startPage.setVisible (active == nullptr);
         for (const std::unique_ptr<Song>& song : songs)
         {
-            song->content->setFloatingHidden (preferences.hidesInactiveWindows && song.get() != active);
+            song->content->setFloatingHidden ((preferences.hidesInactiveWindows || hasOverlay) && song.get() != active);
             song->content->setVisible (song.get() == active);
         }
 
         updateTabs();
-        mainWindow->setFocusTarget (front);
+        if (hasOverlay)
+        {
+            shell->getOverlay()->toFront (false);
+        }
+        mainWindow->setFocusTarget (hasOverlay ? shell->getOverlay() : front);
         if (mainWindow->isVisible())
         {
             mainWindow->focusContent();
@@ -732,9 +771,104 @@ private:
         }
     }
 
-    void newSong() { addSong (createEmptyProject(), {}, true); }
+    void newSong() { addSong (withVolume (createEmptyProject(), preferences.defaultVolume), {}, true); }
 
-    void openDemo() { addSong (createDemoProject (starterKit), {}); }
+    static std::unique_ptr<Project> withVolume (std::unique_ptr<Project> project, int decibels)
+    {
+        project->setMasterVolume (gainToFader (juce::Decibels::decibelsToGain (static_cast<float> (decibels))), nullptr);
+        return project;
+    }
+
+    void openDemo()
+    {
+        const bool isGuided = shell->getOverlay() != nullptr;
+        const int volume = isGuided ? juce::jmin (kGuideVolume, preferences.defaultVolume) : preferences.defaultVolume;
+        guideSongId = addSong (withVolume (createDemoProject (starterKit), volume), {}).id;
+    }
+
+    void showWelcome()
+    {
+        std::unique_ptr<WelcomeView> welcome = std::make_unique<WelcomeView> (preferences);
+        welcome->onFinished = [this] (const Preferences& chosen, bool startsGuide)
+        { later ([this, chosen, startsGuide] { finishWelcome (chosen, startsGuide); }); };
+        shell->showOverlay (std::move (welcome));
+        updateView();
+    }
+
+    void finishWelcome (const Preferences& chosen, bool startsGuide)
+    {
+        if (mainWindow == nullptr)
+            return;
+
+        Preferences changed = preferences;
+        changed.theme = chosen.theme;
+        changed.keymap = chosen.keymap;
+        changed.spacePauses = chosen.spacePauses;
+        changed.isSetUp = true;
+        changePreferences (changed);
+        for (const std::unique_ptr<Song>& song : songs)
+        {
+            song->content->setPreferences (preferences);
+        }
+        closeOverlay();
+        if (startsGuide)
+        {
+            startGuide();
+        }
+    }
+
+    void startGuide()
+    {
+        if (mainWindow == nullptr || shell->getOverlay() != nullptr)
+            return;
+
+        guideSongId.reset();
+        GuideActions actions;
+        actions.spacePauses = preferences.spacePauses;
+        actions.showStart = [this] { activateSong (std::nullopt); };
+        actions.showSong = [this]
+        {
+            if (findSong (guideSongId) == nullptr)
+            {
+                openDemo();
+                return;
+            }
+
+            activateSong (guideSongId);
+        };
+        actions.findSong = [this]() -> MainComponent*
+        {
+            Song* song = guideSongId == activeId ? findSong (guideSongId) : nullptr;
+            return song != nullptr ? song->content.get() : nullptr;
+        };
+        std::unique_ptr<GuideOverlay> guide = createQuickGuide (*shell, shell->startPage, std::move (actions));
+        guide->onFinished = [this] { later ([this] { finishGuide(); }); };
+        GuideOverlay& started = *guide;
+        shell->showOverlay (std::move (guide));
+        updateView();
+        started.start();
+    }
+
+    void finishGuide()
+    {
+        if (mainWindow == nullptr)
+            return;
+
+        const Song* song = findSong (guideSongId);
+        if (song != nullptr && song->file == juce::File())
+        {
+            song->project->getUndoManager().clearUndoHistory();
+            song->changes->markSaved();
+            updateTabs();
+        }
+        closeOverlay();
+    }
+
+    void closeOverlay()
+    {
+        shell->showOverlay (nullptr);
+        updateView();
+    }
 
     void closeSong (int id)
     {
@@ -803,6 +937,7 @@ private:
     void changePreferences (const Preferences& changed)
     {
         const Preferences previous = std::exchange (preferences, changed);
+        setKeymap (preferences.keymap);
         preferences.store (settings->getProperties());
         settings->save();
         setProjectFolders (preferences.getProjectFolders());
@@ -814,6 +949,10 @@ private:
             {
                 song->content->setPreferences (preferences);
             }
+        }
+        if (previous.runsMcp != preferences.runsMcp)
+        {
+            updateMcpServer();
         }
         if (previous.hidesInactiveWindows != preferences.hidesInactiveWindows)
         {
@@ -890,8 +1029,10 @@ private:
         actions.openDemo = [this] { later ([this] { openDemo(); }); };
         actions.chooseCover = [this, id] { chooseCover (id); };
         actions.closeSong = [this, id] { later ([this, id] { closeSong (id); }); };
+        actions.findMcpAccess = [this] { return findMcpAccess(); };
         actions.nextSong = [this] { later ([this] { activateNextSong(); }); };
         actions.showAbout = [this] { showAbout(); };
+        actions.startGuide = [this] { later ([this] { startGuide(); }); };
         actions.showMessage = [this] (const juce::MessageBoxOptions& options, std::function<void (int)> onResult)
         { showMessage (options, std::move (onResult)); };
         return actions;
@@ -1262,14 +1403,31 @@ private:
     {
         mcp::setHost (this);
         mcp::registerCoreTools();
-        if (!settings->isMcpEnabled())
+        updateMcpServer();
+    }
+
+    void updateMcpServer()
+    {
+        mcpServer.stop();
+        mcpError = {};
+        if (!preferences.runsMcp)
             return;
 
         const juce::String error = mcpServer.start (settings->getMcpPort(), settings->getMcpToken());
         if (error.isNotEmpty())
         {
             std::cerr << "MCP server: " << error << std::endl;
+            mcpError =
+                TRANS ("Port %1 is already in use, maybe by another SYNTRA window.").replace ("%1", juce::String (settings->getMcpPort()));
         }
+    }
+
+    McpAccess findMcpAccess() const
+    {
+        if (mcpError.isNotEmpty())
+            return {{}, {}, mcpError};
+
+        return {"http://127.0.0.1:" + juce::String (settings->getMcpPort()) + "/mcp", settings->getMcpToken(), {}};
     }
 
     void saveDeviceState()
@@ -1325,6 +1483,7 @@ private:
     std::vector<std::unique_ptr<Song>> songs;
     std::optional<int> activeId;
     std::optional<int> lastActiveId;
+    std::optional<int> guideSongId;
     int nextSongId = 1;
     SongOpener songOpener;
     juce::Component::SafePointer<juce::DialogWindow> aboutWindow;
@@ -1334,6 +1493,7 @@ private:
     std::unique_ptr<juce::FileChooser> chooser;
     juce::ScopedMessageBox messageBox;
     mcp::Server mcpServer;
+    juce::String mcpError;
 };
 } // namespace syntra
 

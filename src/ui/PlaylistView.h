@@ -19,6 +19,7 @@ public:
 
     void renameSelectedPattern();
     void showAutomation (const juce::String& automationId);
+    void showTempo();
     void toggleStretch();
     void setShowingNotes (bool shouldShow);
     bool isShowingNotes() const { return viewButton.getToggleState(); }
@@ -28,6 +29,10 @@ public:
     NoteStage& getStage() { return *stage; }
     void lightTracks (const TransportState& transport);
     float getTrackLight (int track) const;
+    juce::Rectangle<int> getPatternsArea() const;
+    juce::Rectangle<int> getPatternArea (const juce::String& patternId) const;
+    juce::Rectangle<int> getClipArea (int track, juce::Range<juce::int64> ticks) const;
+    void showStart();
     bool handleToolKey (const juce::KeyPress& key) override;
     bool arrowPressed (juce::Point<int> direction, const juce::ModifierKeys& mods) override;
     bool runCommand (EditCommand command) override;
@@ -50,6 +55,7 @@ private:
     std::unique_ptr<PatternPicker> picker;
     juce::TextButton addPatternButton;
     juce::ComboBox snapBox;
+    juce::TextButton tempoButton;
     juce::TextButton stretchButton;
     IconButton stretchArrow;
     PopupBox stretchBox;

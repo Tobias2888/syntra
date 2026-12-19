@@ -10,7 +10,21 @@
 namespace syntra
 {
 constexpr float kFineFactor = 0.1f;
-constexpr juce::uint32 kFollowPauseMs = 1500;
+
+class FollowPause final
+{
+public:
+    explicit FollowPause (const UiContext& context);
+
+    void begin();
+    void end() { until = 0; }
+    bool isActive() const;
+
+private:
+    const UiContext& context;
+    juce::uint32 until = 0;
+    int startsBefore = 0;
+};
 
 class ParameterSlider : public juce::Slider
 {
@@ -24,6 +38,7 @@ public:
     void setHint (const juce::String& newHint) { hint = newHint; }
     void setEditsImmediately (bool shouldEditImmediately) { editsImmediately = shouldEditImmediately; }
     void stepValue (float steps, const juce::ModifierKeys& mods);
+    void setInitialValue (double value) { initialValue = value; }
     void reset() { setValue (initialValue, juce::sendNotificationSync); }
 
     juce::String getTooltip() override;
@@ -153,7 +168,7 @@ public:
     static constexpr int kWidth = 13;
     static constexpr int kHeadHeight = 9;
 
-    explicit Playhead (std::function<std::optional<float>()> position);
+    explicit Playhead (std::function<std::optional<float>()> position, bool hasLine = true);
 
     void paint (juce::Graphics& g) override;
 
@@ -161,6 +176,7 @@ private:
     void timerCallback() override;
 
     std::function<std::optional<float>()> getPosition;
+    bool hasLine;
 };
 
 juce::Point<float> getScaledDrag (const juce::MouseEvent& event, juce::Point<float>& lastPosition);

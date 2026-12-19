@@ -5,11 +5,15 @@ endif()
 include(${CMAKE_CURRENT_LIST_DIR}/CPM.cmake)
 
 # JUCE 9 (AGPLv3)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    set(SYNTRA_JUCE_PATCHES PATCHES "${CMAKE_CURRENT_LIST_DIR}/patches/juce-zenity-folder.patch")
+endif()
 CPMAddPackage(
     NAME JUCE
     GITHUB_REPOSITORY juce-framework/JUCE
     GIT_TAG 9.0.7
-    GIT_SHALLOW TRUE)
+    GIT_SHALLOW TRUE
+    ${SYNTRA_JUCE_PATCHES})
 
 # cpp-httplib (MIT), header-only: local HTTP server for MCP. Only the header is used.
 CPMAddPackage(

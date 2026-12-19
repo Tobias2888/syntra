@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ui/Assets.h"
+#include "ui/BeatShow.h"
 #include "ui/Controls.h"
 #include "ui/Icons.h"
 #include "ui/KeyboardCursor.h"
@@ -35,6 +36,15 @@ public:
     bool enterPressed() override;
     bool escapePressed() override;
     void hideKeyCursor() override;
+
+    void startBeatShow();
+    void finishBeatShow();
+    void updateBeatShow();
+    bool isShowingBeats() const { return beatShow != nullptr; }
+    juce::Rectangle<int> getStepsArea() const;
+    void scrollWhilePulling();
+    juce::Rectangle<int> getControlsArea() const;
+    juce::Rectangle<int> getLightArea (int row) const;
 
     juce::String getTooltip() override;
     void paint (juce::Graphics& g) override;
@@ -106,9 +116,16 @@ private:
     {
         float x;
         bool free;
+        float startX;
     };
 
     juce::Rectangle<int> getPatternNameArea() const;
+    std::optional<BeatShow::Beat> readBeat() const;
+    void endBeatShow();
+    void showBeats();
+    void restoreBeat();
+    void playBeatChange (const BeatShow::Change& change);
+    double getPlayedSteps();
     void dropAsset (const Asset& asset, Drop target, juce::UndoManager* undo);
     void modelChanged() override;
     void valuesChanged() override;
@@ -135,7 +152,7 @@ private:
     void stepChannel (int offset, bool move);
     void paintTimeline (juce::Graphics& g) const;
     juce::Rectangle<int> getRulerArea() const;
-    juce::Rectangle<int> getStepsArea() const;
+    float getContentWidth() const;
     std::optional<float> getPlayheadPosition() const;
     void selectCells (const juce::MouseEvent& event, bool started);
     void setSelection (std::set<Cell> cells);
@@ -154,6 +171,16 @@ private:
     void paintKeys (juce::Graphics& g);
     juce::Rectangle<float> getCellBounds (const Cells& cells) const;
 
+    struct SavedNotes
+    {
+        NoteList list;
+        std::vector<Note> notes;
+    };
+
+    std::unique_ptr<BeatShow> beatShow;
+    std::vector<SavedNotes> savedBeat;
+    double beatShowStart = 0.0;
+    double playedSteps = 0.0;
     juce::Viewport viewport;
     juce::Component rowContainer;
     std::vector<std::unique_ptr<ChannelRow>> rows;
@@ -169,11 +196,12 @@ private:
     TimelineDrag timelineDrag = TimelineDrag::None;
     juce::String timelineTip;
     juce::Point<float> timelineTipPosition;
-    Playhead playhead{[this] { return getPlayheadPosition(); }};
+    Playhead playhead{[this] { return getPlayheadPosition(); }, false};
     float stepScroll = 0.0f;
+    float pullStart = 0.0f;
     float stepWidth = kStepWidth;
     float scrollRemainder = 0.0f;
-    juce::uint32 followPausedUntil = 0;
+    FollowPause followPause{context};
     std::optional<Drop> drop;
     std::optional<Pull> pull;
     std::optional<Reorder> reorder;

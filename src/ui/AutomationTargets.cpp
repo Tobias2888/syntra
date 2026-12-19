@@ -14,6 +14,11 @@ namespace
 {
     constexpr int kMinimumBars = 4;
     constexpr juce::int64 kMostCycles = 256;
+    constexpr juce::int64 kEaseOutBars = 2;
+    constexpr double kSlowTempo = 0.5;
+    constexpr float kEaseBend = 0.5f;
+    constexpr float kTempoHeadroom = 1.25f;
+    constexpr float kLowestTempoView = 0.1f;
     const juce::String kTempo ("tempo");
     const juce::String kMaster ("master/volume");
 
@@ -102,6 +107,12 @@ namespace
         }
 
         return {0, (end + bar - 1) / bar * bar};
+    }
+
+    float getSlowTempoValue (UiContext& context)
+    {
+        const double slow = context.project.getBpm() * kSlowTempo;
+        return juce::jlimit (0.0f, 1.0f, static_cast<float> ((slow - kAutomationMinBpm) / (kAutomationMaxBpm - kAutomationMinBpm)));
     }
 
     AutomationPoint addShapedPoint (Automation& automation, juce::int64 tick, float value, const juce::String& shape, float tension,
@@ -285,6 +296,22 @@ float getTargetValue (UiContext& context, const juce::String& target)
 
 bool isLoudnessTarget (const juce::String& target) { return target.endsWith ("/volume"); }
 
+bool isTempoTarget (const juce::String& target) { return target == kTempo; }
+
+float getHighestShownValue (UiContext& context, const Automation& automation)
+{
+    if (!automation.isValid() || !isTempoTarget (automation.getTarget()))
+        return 1.0f;
+
+    float highest = getTargetValue (context, kTempo);
+    for (const AutomationPoint& point : automation.getPoints())
+    {
+        highest = juce::jmax (highest, point.getValue());
+    }
+
+    return juce::jlimit (kLowestTempoView, 1.0f, highest * kTempoHeadroom);
+}
+
 Automation findPlacedAutomation (const Project& project, const juce::String& target)
 {
     const std::vector<Clip> clips = project.getClips();
@@ -309,6 +336,13 @@ Clip createAutomationClip (UiContext& context, const juce::String& target)
     automation.addPoint (range.getLength(), value, undo);
     return context.project.addClip ("automation", automation.getId(), findFreeTrack (context.project, range), range.getStart(),
                                     range.getLength(), undo);
+}
+
+void openAutomation (UiContext& context, const juce::String& target)
+{
+    const Automation existing = findPlacedAutomation (context.project, target);
+    const juce::String id = existing.isValid() ? existing.getId() : createAutomationClip (context, target).getRefId();
+    juce::NullCheckedInvocation::invoke (context.showAutomation, id);
 }
 
 AutomationShapeCurve::AutomationShapeCurve (const Automation& automation)
@@ -354,11 +388,26 @@ const std::vector<AutomationShapeInfo>& getAutomationShapes()
     return shapes;
 }
 
+std::vector<AutomationShapeInfo> getAutomationShapes (const juce::String& target)
+{
+    static const std::vector<AutomationShapeInfo> tempoShapes{
+        {AutomationShape::EaseIntoBars, NEEDS_TRANS ("Slow down into every bar")},
+        {AutomationShape::EaseIntoSecondBars, NEEDS_TRANS ("Slow down into every second bar")},
+        {AutomationShape::EaseOut, NEEDS_TRANS ("Slow down at the end")},
+        {AutomationShape::Rise, NEEDS_TRANS ("Slowly faster")},
+        {AutomationShape::Fall, NEEDS_TRANS ("Slowly slower")},
+        {AutomationShape::Flat, NEEDS_TRANS ("Straight line")}};
+    return isTempoTarget (target) ? tempoShapes : getAutomationShapes();
+}
+
 void applyAutomationShape (UiContext& context, Automation automation, juce::Range<juce::int64> range, AutomationShape shape,
                            juce::UndoManager* undo)
 {
     const float current = getTargetValue (context, automation.getTarget());
-    const float top = isLoudnessTarget (automation.getTarget()) && current > 0.05f ? current : 1.0f;
+    const bool isTempo = isTempoTarget (automation.getTarget());
+    const bool staysBelowCurrent = isTempo || (isLoudnessTarget (automation.getTarget()) && current > 0.05f);
+    const float top = staysBelowCurrent ? current : 1.0f;
+    const float bottom = isTempo ? getSlowTempoValue (context) : 0.0f;
     for (const AutomationPoint& point : automation.getPoints())
     {
         automation.removePoint (point, undo);
@@ -377,15 +426,39 @@ void applyAutomationShape (UiContext& context, Automation automation, juce::Rang
     if (shape == AutomationShape::Rise || shape == AutomationShape::Fall)
     {
         const bool rises = shape == AutomationShape::Rise;
-        addShapedPoint (automation, start, rises ? 0.0f : top, line, 0.0f, undo);
-        addShapedPoint (automation, end, rises ? top : 0.0f, line, 0.0f, undo);
+        addShapedPoint (automation, start, rises ? bottom : top, line, 0.0f, undo);
+        addShapedPoint (automation, end, rises ? top : bottom, line, 0.0f, undo);
         return;
     }
     if (shape == AutomationShape::RiseAndFall)
     {
-        addShapedPoint (automation, start, 0.0f, smooth, 0.0f, undo);
+        addShapedPoint (automation, start, bottom, smooth, 0.0f, undo);
         addShapedPoint (automation, start + range.getLength() / 2, top, smooth, 0.0f, undo);
-        addShapedPoint (automation, end, 0.0f, line, 0.0f, undo);
+        addShapedPoint (automation, end, bottom, line, 0.0f, undo);
+        return;
+    }
+    if (shape == AutomationShape::EaseOut)
+    {
+        const juce::int64 slowing = juce::jmin (context.getBarTicks() * kEaseOutBars, range.getLength() / 2);
+        addShapedPoint (automation, start, top, line, 0.0f, undo);
+        addShapedPoint (automation, end - slowing, top, line, kEaseBend, undo);
+        addShapedPoint (automation, end, bottom, line, 0.0f, undo);
+        return;
+    }
+    if (shape == AutomationShape::EaseIntoBars || shape == AutomationShape::EaseIntoSecondBars)
+    {
+        const juce::int64 bars = context.getBarTicks() * (shape == AutomationShape::EaseIntoSecondBars ? 2 : 1);
+        const juce::int64 distance = bars * (range.getLength() / (bars * kMostCycles) + 1);
+        addShapedPoint (automation, start, top, line, kEaseBend, undo);
+        for (juce::int64 tick = start + distance; tick < end; tick += distance)
+        {
+            addShapedPoint (automation, tick, bottom, line, -kEaseBend, undo);
+            addShapedPoint (automation, juce::jmin (end, tick + distance / 2), top, line, kEaseBend, undo);
+        }
+        if (automation.getPoints().back().getTick() < end)
+        {
+            addShapedPoint (automation, end, top, line, 0.0f, undo);
+        }
         return;
     }
 
@@ -448,11 +521,7 @@ void showTargetMenu (UiContext& context, const juce::String& target, ParameterSl
     }
     else
     {
-        const std::function<void()> automate = [&context, target]
-        {
-            const juce::String id = createAutomationClip (context, target).getRefId();
-            juce::NullCheckedInvocation::invoke (context.showAutomation, id);
-        };
+        const std::function<void()> automate = [&context, target] { openAutomation (context, target); };
         menu.addItem (createMenuItem (TRANS ("Automate"), {}, TRANS ("Draws a curve in the playlist that changes this over time"))
                           .setAction (guard (automate)));
     }

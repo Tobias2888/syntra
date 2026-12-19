@@ -4,6 +4,11 @@
 
 namespace syntra
 {
+namespace
+{
+    constexpr juce::int64 kLongestHitTicks = kPpq / 4;
+}
+
 Renderer::Renderer() = default;
 
 Renderer::~Renderer()
@@ -212,8 +217,7 @@ void Renderer::handleCommand (const EngineCommand& c) noexcept
         recordingEnd.store (-1);
         playing.store (true);
         playId.store (c.a);
-        if (current != nullptr)
-            startNotesInside (nullptr, *current, true);
+        resumeNotes();
         break;
     case EngineCommand::Type::Stop:
         playing.store (false);
@@ -229,8 +233,10 @@ void Renderer::handleCommand (const EngineCommand& c) noexcept
             releaseActiveNotes (*current);
         playPos = (double) juce::jmax ((juce::int64) 0, c.a);
         tick.store ((juce::int64) playPos);
-        if (playing.load() && current != nullptr)
-            startNotesInside (nullptr, *current, true);
+        if (playing.load())
+        {
+            resumeNotes();
+        }
         break;
     case EngineCommand::Type::SetLoop:
         loopStart.store (c.a);
@@ -492,13 +498,10 @@ void Renderer::scheduleSequence (int numSamples) noexcept
     const auto& seq = mode.load() == 0 ? current->patternSequence : current->songSequence;
     const double ticksPerSample = current->bpm / 60.0 * kPpq / current->sampleRate;
 
-    juce::int64 regionStart = 0, regionEnd = seq.length;
     const bool hasLoop = loopEnd.load() > loopStart.load();
-    if (hasLoop)
-    {
-        regionStart = loopStart.load();
-        regionEnd = loopEnd.load();
-    }
+    const juce::Range<juce::int64> region = getRegion (*current);
+    const juce::int64 regionStart = region.getStart();
+    const juce::int64 regionEnd = region.getEnd();
 
     if (regionEnd <= regionStart)
     {
@@ -549,11 +552,8 @@ void Renderer::scheduleSequence (int numSamples) noexcept
         const double remaining = end - (double) regionEnd;
         start = (double) restart;
         end = start + remaining;
-        if (restartsInside)
-        {
-            playPos = start;
-            startNotesInside (nullptr, *current, true, sampleBase);
-        }
+        playPos = start;
+        resumeNotes (sampleBase);
         playPos = end;
         runStart = start;
     }
@@ -715,7 +715,30 @@ void Renderer::continueAt (RenderSnapshot& snapshot, const SeqEvent& event, int 
     channel.midi.addEvent (on, 3, sample);
 }
 
-void Renderer::startNotesInside (const RenderSnapshot* from, RenderSnapshot& to, bool onlyRecordings, int sample) noexcept
+juce::Range<juce::int64> Renderer::getRegion (const RenderSnapshot& snapshot) const noexcept
+{
+    const juce::int64 start = loopStart.load();
+    const juce::int64 end = loopEnd.load();
+    if (end > start)
+        return {start, end};
+
+    return {0, mode.load() == 0 ? snapshot.patternSequence.length : snapshot.songSequence.length};
+}
+
+void Renderer::resumeNotes (int sample) noexcept
+{
+    if (current == nullptr)
+        return;
+
+    const juce::Range<juce::int64> region = getRegion (*current);
+    if (!region.isEmpty() && (playPos < (double) region.getStart() || playPos >= (double) region.getEnd()))
+    {
+        playPos = (double) region.getStart();
+    }
+    startNotesInside (nullptr, *current, true, sample);
+}
+
+void Renderer::startNotesInside (const RenderSnapshot* from, RenderSnapshot& to, bool skipsShortNotes, int sample) noexcept
 {
     const bool isPattern = mode.load() == 0;
     const CompiledSequence& sequence = isPattern ? to.patternSequence : to.songSequence;
@@ -729,7 +752,8 @@ void Renderer::startNotesInside (const RenderSnapshot* from, RenderSnapshot& to,
 
         const RenderSnapshot::ChannelRender& channel = to.channels[(size_t) event.channel];
         const juce::uint8 midiChannel0 = (juce::uint8) (event.status & 0x0f);
-        if (isReplaced (to, channel.idHash) || (onlyRecordings && !channel.startsInsideNotes) || isSequenceNoteDown (channel.idHash, event.key, midiChannel0))
+        const bool isHit = !channel.startsInsideNotes && event.length <= kLongestHitTicks;
+        if (isReplaced (to, channel.idHash) || (skipsShortNotes && isHit) || isSequenceNoteDown (channel.idHash, event.key, midiChannel0))
             continue;
 
         bool isNew = true;

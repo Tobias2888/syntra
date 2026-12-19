@@ -180,6 +180,27 @@ void StartPage::refresh()
     loadPreviews();
 }
 
+juce::Rectangle<int> StartPage::getSpot (Spot spot) const
+{
+    switch (spot)
+    {
+    case Spot::New:
+        return newTile->getBounds();
+    case Spot::Open:
+        return openTile->getBounds();
+    case Spot::Demo:
+        return demoButton.getBounds();
+    case Spot::Pages:
+        return recentTab->getBounds().getUnion (groupsTab->getBounds()).expanded (8, 2);
+    case Spot::Songs:
+        return viewport.getBounds().reduced (8);
+    case Spot::Tabs:
+        return songTabs != nullptr ? songTabs->getBounds() : juce::Rectangle<int>();
+    }
+
+    return {};
+}
+
 void StartPage::showTab (Tab tab)
 {
     grid.finishRenaming();
@@ -707,6 +728,8 @@ juce::PopupMenu StartPage::getMenuForIndex (int index, const juce::String&)
     }
     if (index == 3)
     {
+        menu.addItem (TRANS ("Quick guide"), onGuide);
+        menu.addSeparator();
         menu.addItem (TRANS ("About SYNTRA"), onAbout);
         return menu;
     }

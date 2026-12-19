@@ -10,8 +10,8 @@ namespace syntra
 {
 namespace
 {
+    constexpr int kTitleHeight = PanelWindow::kTitleHeight;
     constexpr int kSplitterIntervalMs = 16;
-    constexpr int kTitleHeight = 26;
     constexpr int kBorder = 5;
     constexpr int kMinimumWidth = 300;
     constexpr int kMinimumHeight = 160;
@@ -161,6 +161,7 @@ PanelWindow::PanelWindow (PanelId panelId, const juce::String& title, Icon iconT
     , icon (createIcon (iconType))
     , content (c)
     , menuButton (Icon::Menu, TRANS ("Panel options"))
+    , maximiseButton (Icon::Maximise, TRANS ("Maximize"))
     , closeButton (Icon::Close, TRANS ("Close panel"))
     , border (this, &constrainer)
     , pressedTab (panelId)
@@ -170,12 +171,15 @@ PanelWindow::PanelWindow (PanelId panelId, const juce::String& title, Icon iconT
     constrainer.setMinimumOnscreenAmounts (kTitleHeight, 60, kTitleHeight, 60);
     menuButton.setFramed (false);
     menuButton.onClick = [this] { juce::NullCheckedInvocation::invoke (onMenu, menuButton); };
+    maximiseButton.setFramed (false);
+    maximiseButton.onClick = [this] { juce::NullCheckedInvocation::invoke (onToggleFullscreen, id); };
     closeButton.setFramed (false);
     closeButton.onClick = [this] { juce::NullCheckedInvocation::invoke (onClose); };
 
     addChildComponent (border);
     addAndMakeVisible (content);
     addAndMakeVisible (menuButton);
+    addAndMakeVisible (maximiseButton);
     addAndMakeVisible (closeButton);
     content.addMouseListener (this, true);
     border.addMouseListener (this, false);
@@ -191,7 +195,14 @@ void PanelWindow::setFloating (bool shouldFloat)
     resized();
 }
 
-void PanelWindow::setFullscreen (bool shouldFill) { fullscreen = shouldFill; }
+void PanelWindow::setFullscreen (bool shouldFill)
+{
+    if (std::exchange (fullscreen, shouldFill) == shouldFill)
+        return;
+
+    maximiseButton.setIcon (fullscreen ? Icon::Restore : Icon::Maximise);
+    maximiseButton.setTooltip (fullscreen ? TRANS ("Restore size") : TRANS ("Maximize"));
+}
 
 void PanelWindow::setSelected (bool shouldBeSelected)
 {
@@ -349,7 +360,9 @@ void PanelWindow::resized()
     border.setBorderThickness (juce::BorderSize<int> (3, kBorder, kBorder, kBorder));
     const int margin = floating ? kBorder - 1 : 0;
     juce::Rectangle<int> area = getLocalBounds().reduced (1);
-    closeButton.setBounds (area.removeFromTop (kTitleHeight - 1).removeFromRight (kTitleHeight).reduced (5));
+    juce::Rectangle<int> title = area.removeFromTop (kTitleHeight - 1);
+    closeButton.setBounds (title.removeFromRight (kTitleHeight).reduced (5));
+    maximiseButton.setBounds (title.removeFromRight (kTitleHeight).reduced (5));
     menuButton.setBounds (4, 4, kMenuButtonWidth, kTitleHeight - 8);
     content.setBounds (area.withTrimmedLeft (margin).withTrimmedRight (margin).withTrimmedBottom (margin));
     moved();
@@ -809,7 +822,7 @@ void Workspace::showMenu (PanelId id, juce::Component& button)
 
     juce::PopupMenu menu;
     menu.addItem (createMenuItem (floating ? TRANS ("Dock") : TRANS ("Undock"), TRANS ("Right click")).setAction (call (&Workspace::toggleFloating)));
-    menu.addItem (createMenuItem (TRANS ("Fullscreen"), TRANS ("Double click"))
+    menu.addItem (createMenuItem (TRANS ("Maximize"), TRANS ("Double click"))
                       .setTicked (isPanelFullscreen (id))
                       .setAction (call (&Workspace::toggleFullscreen)));
     menu.addItem (TRANS ("Always on top"), floating, isPanelAlwaysOnTop (id), call (&Workspace::toggleAlwaysOnTop));

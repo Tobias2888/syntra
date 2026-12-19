@@ -91,6 +91,7 @@ void OptionsPage::setHint (const juce::Component& control, const juce::String& h
     }
     resized();
     repaint();
+    juce::NullCheckedInvocation::invoke (onHeightChanged);
 }
 
 void OptionsPage::setShown (juce::Component& control, bool isShown)
@@ -105,6 +106,7 @@ void OptionsPage::setShown (juce::Component& control, bool isShown)
     control.setVisible (isShown);
     resized();
     repaint();
+    juce::NullCheckedInvocation::invoke (onHeightChanged);
 }
 
 void OptionsPage::setHeight (const juce::Component& control, int height)
@@ -183,6 +185,10 @@ juce::Rectangle<int> OptionsPage::getHintArea (const Row& row) const
 
 void OptionsPage::addRow (const juce::String& label, const juce::String& hint, std::unique_ptr<juce::Component> control)
 {
+    if (nextHeading.isNotEmpty() && !rows.empty())
+    {
+        rows.back().gap = kRowGap;
+    }
     addAndMakeVisible (*control);
     rows.push_back ({label, hint, std::move (control), std::exchange (nextHeading, {})});
 }

@@ -538,7 +538,15 @@ struct Server::Impl
             auto* host = getHost();
             if (host == nullptr)
                 return;
-            auto state = host->getProject().getState();
+            Project* project = host->findOpenProject();
+            if (project == nullptr)
+            {
+                watched.removeListener (this);
+                watched = {};
+                return;
+            }
+
+            const juce::ValueTree state = project->getState();
             if (state != watched)
             {
                 watched.removeListener (this);
@@ -643,7 +651,7 @@ juce::String Server::start (int portToUse, const juce::String& bearerToken)
         if (!constantTimeEquals (req.get_header_value ("Authorization"), expectedAuth))
         {
             res.set_header ("WWW-Authenticate", "Bearer");
-            setJsonError (res, 401, "Missing or wrong bearer token (see SYNTRA Preferences > AI / MCP)");
+            setJsonError (res, 401, "Missing or wrong bearer token (see SYNTRA Settings > General > MCP)");
             return false;
         }
         return true;

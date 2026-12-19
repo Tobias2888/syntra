@@ -7,6 +7,7 @@
 #include "ui/ChangeTracker.h"
 #include "ui/ChannelActions.h"
 #include "ui/ChannelRack.h"
+#include "ui/ClickAway.h"
 #include "ui/ClipProperties.h"
 #include "ui/DemoProject.h"
 #include "ui/DockLayout.h"
@@ -221,7 +222,7 @@ TEST_CASE ("Panel visibility is remembered in the project", "[ui][workspace]")
     UiFixture ui;
     {
         MainComponent main (*ui.project, *ui.engine);
-        CHECK (main.keyPressed (juce::KeyPress (juce::KeyPress::F9Key)));
+        CHECK (main.keyPressed (juce::KeyPress ('5', juce::ModifierKeys::commandModifier, 0)));
     }
 
     Workspace workspace (ui.context);
@@ -487,6 +488,77 @@ TEST_CASE ("Both edges of notes can be pulled and selected notes come first", "[
     }
 }
 
+TEST_CASE ("Pulling an edge stretches the selected notes together or one by one", "[ui][pianoroll]")
+{
+    UiFixture ui;
+    const Channel pad = ui.project->addChannel ("Violin", "builtin:testtone", nullptr);
+    Pattern pattern = ui.project->addPattern ("Stretch", nullptr);
+    ui.project->setCurrentPattern (pattern.getId());
+    ui.context.selectChannel (pad.getId());
+    NoteList list = pattern.getNoteList (pad.getId(), true, nullptr);
+    const Note first = list.addNote (kPpq, kPpq, 60, 0.8f, nullptr);
+    const Note second = list.addNote (kPpq * 2, kPpq, 60, 0.8f, nullptr);
+    PianoRoll roll (ui.context);
+    roll.setSize (640, 460);
+    REQUIRE (roll.runCommand (EditCommand::SelectAll));
+
+    const int y = 36 + 22 + (460 - 36 - 22 - 72 - 12) / 2;
+    const auto getX = [] (juce::int64 tick) { return 62 + juce::roundToInt (static_cast<double> (tick) * 0.044); };
+    const int beat = getX (kPpq) - getX (0);
+    const auto hasShape = [] (const Note& note, juce::int64 start, juce::int64 end)
+    { return note.getStart() == start && note.getStart() + note.getLength() == end; };
+    const juce::Point<int> end (getX (kPpq * 3) - 2, y);
+    const juce::Point<int> start (getX (kPpq) + 2, y);
+    const juce::ModifierKeys shift = kLeft.withFlags (juce::ModifierKeys::shiftModifier);
+    const bool together = GENERATE (true, false);
+    ui.context.stretchesTogether = together;
+    const juce::ModifierKeys grouped = together ? kLeft : shift;
+    const juce::ModifierKeys single = together ? shift : kLeft;
+
+    SECTION ("Squeezing from the end keeps the start of the selection")
+    {
+        drag (roll, end, end.translated (-beat, 0), grouped);
+        CHECK (hasShape (first, kPpq, kPpq + kPpq / 2));
+        CHECK (hasShape (second, kPpq + kPpq / 2, kPpq * 2));
+        CHECK (ui.project->getUndoManager().undo());
+        CHECK (hasShape (first, kPpq, kPpq * 2));
+        CHECK (hasShape (second, kPpq * 2, kPpq * 3));
+    }
+
+    SECTION ("Stretching from the start keeps the end and stops at zero")
+    {
+        drag (roll, start, start.translated (-beat, 0), grouped);
+        CHECK (hasShape (first, 0, kPpq + kPpq / 2));
+        CHECK (hasShape (second, kPpq + kPpq / 2, kPpq * 3));
+        CHECK (ui.project->getUndoManager().undo());
+        drag (roll, start, start.translated (beat * 8, 0), grouped);
+        CHECK (hasShape (first, kPpq * 3 - 60, kPpq * 3 - 30));
+        CHECK (hasShape (second, kPpq * 3 - 30, kPpq * 3));
+    }
+
+    SECTION ("One by one every note keeps its start")
+    {
+        drag (roll, end, end.translated (-beat / 2, 0), single);
+        CHECK (hasShape (first, kPpq, kPpq + kPpq / 2));
+        CHECK (hasShape (second, kPpq * 2, kPpq * 2 + kPpq / 2));
+    }
+
+    SECTION ("Switching while pulling starts again from the original notes")
+    {
+        roll.setVisible (true);
+        juce::Component* canvas = roll.getComponentAt (end);
+        REQUIRE (canvas != nullptr);
+        const juce::Point<float> from = canvas->getLocalPoint (&roll, end).toFloat();
+        const juce::Point<float> to = from.translated (static_cast<float> (-beat / 2), 0.0f);
+        canvas->mouseDown (makeEvent (*canvas, from, from, kLeft));
+        canvas->mouseDrag (makeEvent (*canvas, to, from, grouped));
+        canvas->mouseDrag (makeEvent (*canvas, to, from, single));
+        canvas->mouseUp (makeEvent (*canvas, to, from, single));
+        CHECK (hasShape (first, kPpq, kPpq + kPpq / 2));
+        CHECK (hasShape (second, kPpq * 2, kPpq * 2 + kPpq / 2));
+    }
+}
+
 static void dragAndHold (juce::Component& root, juce::Point<int> from, juce::Point<int> to, int repeats)
 {
     root.setVisible (true);
@@ -687,6 +759,74 @@ TEST_CASE ("Pulling the line in the channel rack changes the pattern length", "[
     CHECK (drums.getLengthTicks() == bar - kStepTicks * 2);
 }
 
+TEST_CASE ("Pulling a long pattern shorter keeps the line out of the channel names", "[ui][rack]")
+{
+    UiFixture ui;
+    Pattern drums = ui.project->getPatterns().front();
+    drums.setLengthTicks (kPpq * 4 * 8, nullptr);
+    ChannelRack rack (ui.context);
+    rack.setSize (900, 340);
+    rack.setVisible (true);
+    juce::MouseWheelDetails wheel{};
+    wheel.deltaX = -20.0f;
+    rack.mouseWheelMove (makeEvent (rack, {400.0f, 100.0f}, {400.0f, 100.0f}, {}), wheel);
+
+    juce::Component* line = nullptr;
+    for (juce::Component* child : rack.getChildren())
+    {
+        line = child->getWidth() == 11 && child->isVisible() ? child : line;
+    }
+    REQUIRE (line != nullptr);
+    const int grabbedAt = line->getBounds().getCentreX();
+    REQUIRE (grabbedAt > 800);
+    const auto pullTo = [&rack, line] (int x)
+    {
+        const juce::Point<float> position = line->getLocalPoint (&rack, juce::Point<int> (x, 100)).toFloat();
+        line->mouseDrag (makeEvent (*line, position, position.translated (1.0f, 0.0f), kLeft));
+    };
+    const juce::Point<float> middle = line->getLocalBounds().getCentre().toFloat();
+    line->mouseDown (makeEvent (*line, middle, middle, kLeft));
+    pullTo (grabbedAt - 1);
+    const juce::int64 before = drums.getLengthTicks();
+    rack.scrollWhilePulling();
+    CHECK (drums.getLengthTicks() == before);
+
+    pullTo (100);
+    CHECK (line->getBounds().getCentreX() >= 218);
+    for (int i = 0; i < 1000; ++i)
+    {
+        rack.scrollWhilePulling();
+        REQUIRE (line->getBounds().getCentreX() >= 218);
+    }
+    CHECK (drums.getLengthTicks() == kPpq);
+    line->mouseUp (makeEvent (*line, middle, middle, kLeft));
+}
+
+TEST_CASE ("The timeline of the channel rack ends with the pattern", "[ui][rack]")
+{
+    SyntraLookAndFeel lookAndFeel;
+    UiFixture ui;
+    Pattern drums = ui.project->getPatterns().front();
+    const auto findEnd = [&]
+    {
+        ChannelRack rack (ui.context);
+        rack.setLookAndFeel (&lookAndFeel);
+        rack.setSize (900, 340);
+        const juce::Image image = rack.createComponentSnapshot (rack.getLocalBounds(), true, 1.0f, juce::SoftwareImageType());
+        const juce::Colour header = lookAndFeel.findColour (themePanelHeader);
+        int end = 218;
+        for (int x = 218; x < image.getWidth(); ++x)
+        {
+            end = image.getPixelAt (x, 31) == header ? x + 1 : end;
+        }
+        rack.setLookAndFeel (nullptr);
+        return end;
+    };
+    CHECK (std::abs (findEnd() - (218 + 304)) <= 1);
+    drums.setLengthTicks (kPpq * 6, nullptr);
+    CHECK (std::abs (findEnd() - (218 + 456)) <= 1);
+}
+
 TEST_CASE ("Every pattern has its own channels", "[ui][rack][patterns]")
 {
     registerInstrumentBuiltins();
@@ -864,6 +1004,24 @@ TEST_CASE ("The view follows the playhead within the scroll limits", "[ui][follo
     CHECK (juce::approximatelyEqual (grid.scrollTick, 1000.0));
 }
 
+TEST_CASE ("Starting playback ends the pause after scrolling by hand", "[ui][follow]")
+{
+    UiFixture ui;
+    FollowPause pause (ui.context);
+    CHECK_FALSE (pause.isActive());
+    pause.begin();
+    CHECK (pause.isActive());
+    ui.context.togglePlay();
+    CHECK_FALSE (pause.isActive());
+    pause.begin();
+    CHECK (pause.isActive());
+    CHECK (ui.context.restart());
+    CHECK_FALSE (pause.isActive());
+    pause.begin();
+    pause.end();
+    CHECK_FALSE (pause.isActive());
+}
+
 TEST_CASE ("Shift makes value changes much finer", "[ui][controls]")
 {
     UiFixture ui;
@@ -1015,6 +1173,50 @@ TEST_CASE ("The tempo can be dragged, scrolled and typed", "[ui][controls]")
         editor->onReturnKey();
         CHECK_FALSE (tempo.isTyping());
         CHECK (std::abs (tempo.getValue() - entry.second) < 0.01);
+    }
+}
+
+TEST_CASE ("Every panel has a button that maximizes it and brings it back", "[ui][workspace]")
+{
+    UiFixture ui;
+    Workspace workspace (ui.context);
+    for (const PanelId id : {PanelId::Browser, PanelId::ChannelRack, PanelId::PianoRoll, PanelId::Mixer, PanelId::Playlist})
+    {
+        workspace.addPanel (id, "Panel", Icon::Mixer, std::make_unique<juce::Component>());
+    }
+    workspace.setSize (1200, 700);
+    workspace.restoreLayout();
+    const auto findButton = [&workspace] (PanelId id, const juce::String& tooltip) -> juce::Button*
+    {
+        for (juce::Component* child : workspace.getContent (id)->getParentComponent()->getChildren())
+        {
+            juce::Button* button = dynamic_cast<juce::Button*> (child);
+            if (button != nullptr && button->getTooltip() == tooltip)
+                return button;
+        }
+        return nullptr;
+    };
+
+    const bool floats = GENERATE (false, true);
+    for (const PanelId id : {PanelId::Browser, PanelId::ChannelRack, PanelId::PianoRoll, PanelId::Mixer, PanelId::Playlist})
+    {
+        const juce::Component* panel = workspace.getContent (id)->getParentComponent();
+        if (workspace.isPanelFloating (id) != floats)
+        {
+            workspace.toggleFloating (id);
+        }
+        const juce::Rectangle<int> before = panel->getBounds();
+        juce::Button* maximise = findButton (id, "Maximize");
+        REQUIRE (maximise != nullptr);
+        maximise->onClick();
+        CHECK (workspace.isPanelFullscreen (id));
+        CHECK (panel->getBounds() == workspace.getLocalBounds());
+        juce::Button* restore = findButton (id, "Restore size");
+        REQUIRE (restore == maximise);
+        restore->onClick();
+        CHECK_FALSE (workspace.isPanelFullscreen (id));
+        CHECK (workspace.isPanelFloating (id) == floats);
+        CHECK (panel->getBounds() == before);
     }
 }
 
@@ -1181,6 +1383,7 @@ TEST_CASE ("Arrow keys work in every panel", "[ui][shortcuts]")
     const juce::ModifierKeys none;
     const juce::ModifierKeys alt (juce::ModifierKeys::altModifier);
     const juce::ModifierKeys shift (juce::ModifierKeys::shiftModifier);
+    const juce::ModifierKeys command (juce::ModifierKeys::commandModifier);
     const juce::Point<int> left (-1, 0);
     const juce::Point<int> right (1, 0);
     const juce::Point<int> up (0, -1);
@@ -1217,6 +1420,12 @@ TEST_CASE ("Arrow keys work in every panel", "[ui][shortcuts]")
         CHECK (note.getStart() == start + kStepTicks);
         roll.arrowPressed (left, alt);
         CHECK (note.getStart() == start + kStepTicks - 10);
+        roll.arrowPressed (right, command);
+        CHECK (note.getStart() == start + kStepTicks);
+        roll.arrowPressed (left, alt);
+        roll.arrowPressed (left, command);
+        CHECK (note.getStart() == start);
+        roll.arrowPressed (right, none);
         roll.arrowPressed (right, shift);
         CHECK (note.getLength() == length + kStepTicks);
         roll.arrowPressed (up, none);
@@ -1238,6 +1447,17 @@ TEST_CASE ("Arrow keys work in every panel", "[ui][shortcuts]")
         CHECK (clip.getTrack() == 6);
         playlist.arrowPressed (left, shift);
         CHECK (clip.getLength() == length - kPpq * 4);
+        const juce::int64 line = clip.getStart();
+        playlist.arrowPressed (right, alt);
+        CHECK (clip.getStart() == line + 10);
+        playlist.arrowPressed (left, command);
+        CHECK (clip.getStart() == line);
+        playlist.arrowPressed (right, alt);
+        playlist.arrowPressed (right, command);
+        CHECK (clip.getStart() == line + kPpq * 4);
+        playlist.arrowPressed (up, command);
+        CHECK (clip.getStart() == line + kPpq * 4);
+        CHECK (clip.getTrack() == 5);
     }
     SECTION ("mixer, through the main window")
     {
@@ -1521,6 +1741,9 @@ TEST_CASE ("The settings pages show all their rows", "[ui][settings]")
         const juce::Component* page = getOptions (view, id);
         for (const juce::Component* child : page->getChildren())
         {
+            if (!child->isVisible())
+                continue;
+
             CHECK (child->getBottom() <= page->getHeight());
         }
     }
@@ -1756,6 +1979,52 @@ TEST_CASE ("Resetting a settings page only changes that page", "[ui][settings]")
     CHECK (reported.followMode == FollowMode::Centre);
     CHECK (reported.playsSelectedPanel);
     CHECK_FALSE (view.getPage (SettingsView::Page::General)->isVisible());
+}
+
+TEST_CASE ("The MCP section shows the address and token only while MCP is on", "[ui][settings]")
+{
+    UiFixture ui;
+    McpAccess access{"http://127.0.0.1:47800/mcp", "0123456789abcdef", {}};
+    SettingsView view (ui.engine->getDeviceManager(), {}, [&access] { return access; });
+    Preferences reported;
+    view.onChanged = [&reported] (const Preferences& preferences) { reported = preferences; };
+
+    const auto countShown = [&view]
+    {
+        const juce::Array<juce::Component*>& children = getOptions (view, SettingsView::Page::General)->getChildren();
+        return std::count_if (children.begin(), children.end(), [] (const juce::Component* child) { return child->isVisible(); });
+    };
+    const auto toggle = [&view] (bool on)
+    {
+        for (juce::Component* child : getOptions (view, SettingsView::Page::General)->getChildren())
+        {
+            juce::ToggleButton* button = dynamic_cast<juce::ToggleButton*> (child);
+            if (button != nullptr && button->getButtonText() == "Enable MCP")
+            {
+                button->setToggleState (on, juce::dontSendNotification);
+                button->onClick();
+                return;
+            }
+        }
+        FAIL ("No MCP switch");
+    };
+    const std::ptrdiff_t numOff = countShown();
+    const int heightOff = getOptions (view, SettingsView::Page::General)->getHeight();
+
+    toggle (true);
+    CHECK (reported.runsMcp);
+    CHECK (countShown() == numOff + 2);
+    CHECK (getOptions (view, SettingsView::Page::General)->getHeight() > heightOff);
+    toggle (false);
+    CHECK_FALSE (reported.runsMcp);
+    CHECK (countShown() == numOff);
+    CHECK (getOptions (view, SettingsView::Page::General)->getHeight() == heightOff);
+
+    access = {{}, {}, "Port in use"};
+    toggle (true);
+    CHECK (countShown() == numOff);
+    view.resetPage (SettingsView::Page::General);
+    CHECK_FALSE (reported.runsMcp);
 }
 
 TEST_CASE ("A MIDI keyboard lights up the keys of the selected channel", "[ui][midi]")
@@ -2385,6 +2654,7 @@ TEST_CASE ("Recording settings and the project folder are stored", "[ui][setting
     changed.spacePauses = true;
     changed.loopsFromStartPoint = false;
     changed.slicesOnce = false;
+    changed.stretchesTogether = false;
     changed.scrolling.enabled = false;
     changed.scrolling.sliders = false;
     changed.recording.countInBars = 2;
@@ -2396,6 +2666,7 @@ TEST_CASE ("Recording settings and the project folder are stored", "[ui][setting
     CHECK (loaded.spacePauses);
     CHECK_FALSE (loaded.loopsFromStartPoint);
     CHECK_FALSE (loaded.slicesOnce);
+    CHECK_FALSE (loaded.stretchesTogether);
     CHECK_FALSE (loaded.scrolling.enabled);
     CHECK_FALSE (loaded.scrolling.sliders);
     CHECK (loaded.scrolling.knobs);
@@ -2473,6 +2744,9 @@ TEST_CASE ("The settings page grows with the list of alternative folders", "[ui]
     CHECK (list->getHeight() == list->getNeededHeight());
     for (const juce::Component* child : page->getChildren())
     {
+        if (!child->isVisible())
+            continue;
+
         CHECK (child->getBottom() <= page->getHeight());
     }
 }
@@ -2961,6 +3235,53 @@ void writeSound (const juce::File& file, const juce::AudioBuffer<float>& audio)
     writer->writeFromAudioSampleBuffer (audio, 0, audio.getNumSamples());
 }
 } // namespace
+
+TEST_CASE ("Clicking away from an input field ends typing", "[ui]")
+{
+    juce::Component window;
+    juce::Component panel;
+    juce::Component box;
+    juce::Component other;
+    juce::Component menu;
+    juce::TextEditor editor;
+    window.setWantsKeyboardFocus (true);
+    window.addAndMakeVisible (panel);
+    window.addAndMakeVisible (other);
+    panel.addAndMakeVisible (box);
+    box.addAndMakeVisible (editor);
+
+    CHECK (ClickAway::endsTyping (editor, other, nullptr));
+    CHECK (ClickAway::endsTyping (editor, box, nullptr));
+    CHECK (ClickAway::endsTyping (editor, other, &window));
+    CHECK_FALSE (ClickAway::endsTyping (editor, editor, nullptr));
+    CHECK_FALSE (ClickAway::endsTyping (editor, *editor.getChildComponent (0), nullptr));
+    CHECK_FALSE (ClickAway::endsTyping (editor, menu, &menu));
+    CHECK_FALSE (ClickAway::endsTyping (other, box, nullptr));
+    CHECK (ClickAway::findNextFocus (editor, other) == &window);
+    CHECK (ClickAway::findNextFocus (editor, menu) == nullptr);
+}
+
+TEST_CASE ("The handles of a clip stand out from a blue pattern", "[ui][playlist]")
+{
+    SyntraLookAndFeel lookAndFeel;
+    ClipFixture ui;
+    ui.playlist.setLookAndFeel (&lookAndFeel);
+    ui.playlist.setVisible (true);
+    ui.project->getPatterns().front().setColour (juce::Colour (0xff4a9fd8), nullptr);
+    const juce::Point<int> middle (ui.xOf (kPpq * 8), ui.y);
+    juce::Component* canvas = ui.playlist.getComponentAt (middle);
+    REQUIRE (canvas != nullptr);
+    const juce::Point<float> position = canvas->getLocalPoint (&ui.playlist, middle).toFloat();
+    canvas->mouseMove (makeEvent (*canvas, position, position, {}));
+
+    const juce::Image image = ui.playlist.createComponentSnapshot (ui.playlist.getLocalBounds(), true, 1.0f, juce::SoftwareImageType());
+    const juce::Colour expected = lookAndFeel.findColour (themeText);
+    const int top = 36 + 22 + 48 * 6;
+    CHECK (image.getPixelAt (ui.xOf (kPpq * 4) + 4, top + 19) == expected);
+    CHECK (image.getPixelAt (ui.xOf (kPpq * 12) - 5, top + 19) == expected);
+    CHECK (image.getPixelAt (middle.x, top + 43) == expected);
+    ui.playlist.setLookAndFeel (nullptr);
+}
 
 TEST_CASE ("Handles on an audio clip change its volume and fades", "[ui][playlist]")
 {

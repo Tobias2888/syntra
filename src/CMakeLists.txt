@@ -69,7 +69,8 @@ juce_add_binary_data(syntra-resources
         ../resources/fonts/Inter-Regular.ttf
         ../resources/fonts/Inter-SemiBold.ttf
         ../resources/i18n/de.txt
-        ../resources/themes/dark.json)
+        ../resources/themes/dark.json
+        ../resources/themes/light.json)
 
 juce_add_binary_data(syntra-content
     HEADER_NAME "SyntraContent.h"
@@ -95,6 +96,7 @@ add_library(syntra-ui STATIC
     notation/SheetMusic.cpp
     ui/AboutView.cpp
     ui/Assets.cpp
+    ui/ClickAway.cpp
     ui/ClipActions.cpp
     ui/ClipJoin.cpp
     ui/ClipTools.cpp
@@ -102,6 +104,7 @@ add_library(syntra-ui STATIC
     ui/StretchSettings.cpp
     ui/TempoDetection.cpp
     ui/Waveforms.cpp
+    ui/BeatShow.cpp
     ui/BrowserPanel.cpp
     ui/ChangeTracker.cpp
     ui/ChannelActions.cpp
@@ -122,11 +125,13 @@ add_library(syntra-ui STATIC
     ui/EndlessDrag.cpp
     ui/ExportJob.cpp
     ui/ExportView.cpp
+    ui/GuideOverlay.cpp
     ui/HorizontalScroll.cpp
     ui/Icons.cpp
     ui/InstrumentPanel.cpp
     ui/InstrumentSounds.cpp
     ui/Localisation.cpp
+    ui/KeyCaps.cpp
     ui/KeyboardCursor.cpp
     ui/MainComponent.cpp
     ui/LoopBar.cpp
@@ -166,11 +171,13 @@ add_library(syntra-ui STATIC
     ui/Preferences.cpp
     ui/ProcessorEdit.cpp
     ui/ProjectLibrary.cpp
+    ui/QuickGuide.cpp
     ui/LiveTakes.cpp
     ui/Recording.cpp
     ui/Routing.cpp
     ui/Scale.cpp
     ui/SettingsView.cpp
+    ui/Shortcuts.cpp
     ui/SongImport.cpp
     ui/SongTabs.cpp
     ui/SongNotes.cpp
@@ -178,11 +185,15 @@ add_library(syntra-ui STATIC
     ui/StartPage.cpp
     ui/SyntraLookAndFeel.cpp
     ui/Theme.cpp
+    ui/ThemeCard.cpp
+    ui/ThemeLibrary.cpp
+    ui/ThemeSettings.cpp
     ui/TimeGrid.cpp
     ui/Toolbar.cpp
     ui/TransposeBox.cpp
     ui/Transposition.cpp
     ui/UiContext.cpp
+    ui/WelcomeView.cpp
     ui/Workspace.cpp)
 target_include_directories(syntra-ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(syntra-ui PUBLIC syntra-core syntra-instruments PRIVATE syntra-resources syntra-content syntra-notation-fonts syntra-verovio syntra-warnings)

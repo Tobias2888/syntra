@@ -1,6 +1,6 @@
 #pragma once
 
-#include <juce_gui_basics/juce_gui_basics.h>
+#include "ui/PrimaryButton.h"
 
 namespace syntra
 {
@@ -18,6 +18,6 @@ public:
 private:
     juce::TextButton githubButton;
     juce::TextButton reportButton;
-    juce::TextButton closeButton;
+    PrimaryButton closeButton;
 };
 } // namespace syntra

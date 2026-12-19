@@ -33,6 +33,7 @@ add_executable(syntra-tests
     notation/SheetMusicTests.cpp
     ui/AutomationTests.cpp
     ui/EffectTests.cpp
+    ui/GuideTests.cpp
     ui/ImportExportTests.cpp
     ui/InstrumentSoundTests.cpp
     ui/KeyboardTests.cpp
@@ -45,6 +46,7 @@ add_executable(syntra-tests
     ui/PluginTests.cpp
     ui/RoutingTests.cpp
     ui/StartPageTests.cpp
+    ui/ThemeTests.cpp
     ui/TimeSignatureTests.cpp
     ui/ToolTests.cpp
     ui/UserPresetTests.cpp

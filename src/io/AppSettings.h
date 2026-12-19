@@ -11,6 +11,7 @@ class AppSettings
 {
 public:
     static constexpr int kDefaultMcpPort = 47800;
+    static constexpr const char* kMcpEnabledKey = "mcpEnabled";
 
     /** Uses the standard settings file. */
     AppSettings();

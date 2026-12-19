@@ -103,7 +103,7 @@ void NoteStage::setMeetingPiano (bool shouldMeet)
 {
     showsPiano = showsPiano || shouldMeet;
     meetsPiano = shouldMeet;
-    followPausedUntil = 0;
+    followPause.end();
     showTick (shownTick);
 }
 
@@ -142,7 +142,7 @@ void NoteStage::showTick (double tick)
     }
 
     const float width = static_cast<float> (getNoteArea().getWidth());
-    if (context.engine.getTransportState().playing && juce::Time::getMillisecondCounter() >= followPausedUntil)
+    if (context.engine.getTransportState().playing && !followPause.isActive())
     {
         const double end = notes.empty() ? 0.0 : static_cast<double> (notes.back().note.span.end + grid.barTicks);
         grid.follow (context.notesFollowMode.value_or (context.followMode), tick, width, end);
@@ -728,7 +728,7 @@ void NoteStage::scroll (float pixels)
         return;
     }
 
-    followPausedUntil = juce::Time::getMillisecondCounter() + kFollowPauseMs;
+    followPause.begin();
     grid.scrollTick = juce::jmax (0.0, grid.scrollTick + static_cast<double> (pixels) / grid.pixelsPerTick);
     repaint();
 }

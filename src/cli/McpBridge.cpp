@@ -210,14 +210,14 @@ int main (int argc, char* argv[])
             if (isRequest)
                 writeError (msg["id"], -32000,
                             "SYNTRA is not running or its MCP server is off (port " + juce::String (port) +
-                                "). Start SYNTRA and enable Preferences > AI / MCP, or run `syntra-cli serve-mcp`.");
+                                "). Start SYNTRA and turn on Settings > General > MCP, or run `syntra-cli serve-mcp`.");
             continue;
         }
 
         if (res->status == 401)
         {
             if (isRequest)
-                writeError (msg["id"], -32001, "SYNTRA rejected the token. Check Preferences > AI / MCP or pass --token.");
+                writeError (msg["id"], -32001, "SYNTRA rejected the token. Check Settings > General > MCP or pass --token.");
             continue;
         }
 

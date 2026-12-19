@@ -143,13 +143,21 @@ PluginSettings::PluginSettings (bool searchesAtStart, const juce::StringArray& e
     for (juce::ListBox* list : {&pluginList, &folderList})
     {
         list->setRowHeight (kRowHeight);
-        list->setColour (juce::ListBox::backgroundColourId, findColour (themeCanvas));
         addAndMakeVisible (*list);
     }
     addChildComponent (progressBar);
+    lookAndFeelChanged();
     PluginLibrary::getInstance().addChangeListener (this);
     getKnownPlugins().addChangeListener (this);
     refresh();
+}
+
+void PluginSettings::lookAndFeelChanged()
+{
+    for (juce::ListBox* list : {&pluginList, &folderList})
+    {
+        list->setColour (juce::ListBox::backgroundColourId, findColour (themeCanvas));
+    }
 }
 
 PluginSettings::~PluginSettings()

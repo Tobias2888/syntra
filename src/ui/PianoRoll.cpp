@@ -16,11 +16,13 @@
 #include "ui/PanGesture.h"
 #include "ui/PianoKeys.h"
 #include "ui/PopupBox.h"
+#include "ui/Shortcuts.h"
 #include "ui/SongNotes.h"
 #include "ui/TimeGrid.h"
 #include "ui/TransposeBox.h"
 #include "ui/VelocityLfo.h"
 
+#include <limits>
 #include <set>
 #include <tuple>
 
@@ -153,7 +155,7 @@ public:
     void setMeetingPiano (bool shouldMeet)
     {
         meetsPiano = shouldMeet;
-        followPausedUntil = 0;
+        followPause.end();
         playingKeys.clear();
         repaint();
     }
@@ -655,8 +657,9 @@ public:
         case Drag::ResizeStart:
             if (event.mouseWasDraggedSinceMouseDown())
             {
-                noteMoves.run ([this, position = keepInView (event.position), snapping = getSnapping (event.mods)]
-                               { moveNotes (position, snapping); });
+                noteMoves.run ([this, position = keepInView (event.position), snapping = getSnapping (event.mods),
+                                together = stretchesTogether (event.mods)]
+                               { together ? stretchNotes (position, snapping) : moveNotes (position, snapping); });
             }
             return;
         }
@@ -766,6 +769,10 @@ public:
             selection = source.size() > selection.size() ? source : getNotes();
             repaint();
             return true;
+        case EditCommand::DeselectAll:
+            selection.clear();
+            repaint();
+            return true;
         case EditCommand::Delete:
             deleteSelection();
             return true;
@@ -803,8 +810,21 @@ public:
         return false;
     }
 
+    void showStart() { showTicks (0, grid.beatTicks); }
+
+    bool skips (juce::Point<int> direction, const juce::ModifierKeys& mods) const
+    {
+        return direction.x != 0 && !mods.isAnyModifierKeyDown() && selection.empty() && !keyCursor.has_value();
+    }
+
     bool arrowPressed (juce::Point<int> direction, const juce::ModifierKeys& mods)
     {
+        if (skips (direction, mods))
+        {
+            const juce::int64 tick = context.skip (direction.x);
+            showTicks (tick, tick + grid.beatTicks);
+            return true;
+        }
         if (selection.empty())
         {
             moveKeyCursor (direction, mods.isCommandDown());
@@ -816,8 +836,19 @@ public:
             return true;
         }
 
-        nudgeSelection (direction.x * (mods.isAltDown() ? kFineNudge : grid.snapTicks), mods.isShiftDown());
+        nudgeSelection (getNudge (direction.x, mods), mods.isShiftDown());
         return true;
+    }
+
+    juce::int64 getNudge (int direction, const juce::ModifierKeys& mods) const
+    {
+        const Snapping snapping = getSnapping (mods);
+        if (snapping != Snapping::Grid)
+            return direction * (snapping == Snapping::Free ? kFineNudge : grid.snapTicks);
+
+        const Note& first = *std::ranges::min_element (selection, {}, &Note::getStart);
+        const juce::int64 edge = first.getStart() + (mods.isShiftDown() ? first.getLength() : 0);
+        return grid.getNextLine (edge, direction) - edge;
     }
 
     bool enterPressed()
@@ -882,8 +913,10 @@ public:
         const juce::juce_wchar letter = juce::CharacterFunctions::toUpperCase (static_cast<juce::juce_wchar> (key.getKeyCode()));
         const bool command = mods.isCommandDown() && !mods.isAltDown() && !mods.isShiftDown();
         const bool alt = mods.isAltDown() && !mods.isCommandDown() && !mods.isShiftDown();
-        const std::array<std::tuple<bool, juce::juce_wchar, int>, 3> keys{
-            {{command, 'Q', toolQuickQuantize}, {command, 'U', toolChop}, {alt, 'R', toolRandomize}}};
+        if (isShortcut (key, Shortcut::QuickQuantize))
+            return runTool (toolQuickQuantize);
+
+        const std::array<std::tuple<bool, juce::juce_wchar, int>, 2> keys{{{command, 'U', toolChop}, {alt, 'R', toolRandomize}}};
         for (const auto& [modifier, character, action] : keys)
         {
             if (modifier && letter == character)
@@ -1963,6 +1996,68 @@ private:
         return juce::roundToInt (ticks / static_cast<double> (grid.snapTicks)) * grid.snapTicks;
     }
 
+    bool stretchesTogether (const juce::ModifierKeys& mods) const
+    {
+        return drag != Drag::Move && originals.size() > 1 && context.stretchesTogether != mods.isShiftDown();
+    }
+
+    juce::int64 getStretchTarget (juce::int64 edge, double ticks, Snapping snapping) const
+    {
+        if (snapping == Snapping::Grid)
+            return grid.snapNearest (juce::jmax (static_cast<juce::int64> (0), edge + std::llround (ticks)));
+
+        return edge + getTickDelta (ticks, snapping);
+    }
+
+    void stretchNotes (juce::Point<float> position, Snapping snapping)
+    {
+        const auto pulled = std::ranges::find (originals, grabbed, &Original::note);
+        if (pulled == originals.end())
+            return;
+
+        juce::int64 first = pulled->start;
+        juce::int64 last = pulled->start + pulled->length;
+        double smallest = 0.0;
+        for (const Original& original : originals)
+        {
+            first = juce::jmin (first, original.start);
+            last = juce::jmax (last, original.start + original.length);
+            smallest = juce::jmax (smallest, static_cast<double> (juce::jmin (kShortestNote, original.length)) /
+                                                 static_cast<double> (original.length));
+        }
+
+        const bool pullsStart = drag == Drag::ResizeStart;
+        const juce::int64 anchor = pullsStart ? last : first;
+        const juce::int64 edge = pulled->start + (pullsStart ? 0 : pulled->length);
+        const juce::int64 target = getStretchTarget (edge, static_cast<double> (position.x - dragStart.x) / grid.pixelsPerTick, snapping);
+        const double wanted = static_cast<double> (target - anchor) / static_cast<double> (edge - anchor);
+        const double largest =
+            pullsStart ? static_cast<double> (last) / static_cast<double> (last - first) : std::numeric_limits<double>::max();
+        const double factor = juce::jmin (largest, juce::jmax (smallest, wanted));
+        const auto stretch = [anchor, factor] (juce::int64 tick)
+        { return juce::jmax (static_cast<juce::int64> (0), anchor + std::llround (static_cast<double> (tick - anchor) * factor)); };
+
+        juce::UndoManager* undo = context.continueEdit();
+        for (Original& original : originals)
+        {
+            const juce::int64 start = stretch (original.start);
+            original.note.setStart (start, undo);
+            original.note.setLength (juce::jmax (static_cast<juce::int64> (1), stretch (original.start + original.length) - start), undo);
+        }
+        fitPattern (stretch (last), undo);
+        updateTip (position);
+    }
+
+    void fitPattern (juce::int64 end, juce::UndoManager* undo)
+    {
+        Pattern pattern = context.getSelectedPattern();
+        const juce::int64 length = end <= lengthBeforeDrag ? lengthBeforeDrag : getExtendedLength (lengthBeforeDrag, end);
+        if (length != pattern.getLengthTicks())
+        {
+            pattern.setLengthTicks (length, undo);
+        }
+    }
+
     void moveNotes (juce::Point<float> position, Snapping snapping)
     {
         const juce::int64 shortest = snapping == Snapping::Steps ? grid.snapTicks : kShortestNote;
@@ -1985,6 +2080,7 @@ private:
         {
             if (drag == Drag::Resize)
             {
+                original.note.setStart (original.start, undo);
                 original.note.setLength (original.length + tickDelta, undo);
                 lastLength = original.note.getLength();
             }
@@ -2002,12 +2098,7 @@ private:
             end = juce::jmax (end, original.note.getStart() + original.note.getLength());
         }
 
-        Pattern pattern = context.getSelectedPattern();
-        const juce::int64 length = end <= lengthBeforeDrag ? lengthBeforeDrag : getExtendedLength (lengthBeforeDrag, end);
-        if (length != pattern.getLengthTicks())
-        {
-            pattern.setLengthTicks (length, undo);
-        }
+        fitPattern (end, undo);
         updateTip (position);
         if (drag == Drag::Move && keyDelta != 0 && previewKey >= 0)
         {
@@ -2207,13 +2298,38 @@ private:
         {
             note.setKey (note.getKey() + semitones, undo);
         }
+        showSelectedKeys (semitones > 0);
+    }
+
+    void showSelectedKeys (bool prefersHighest)
+    {
+        if (selection.empty())
+            return;
+
+        const auto [lowest, highest] =
+            std::minmax_element (selection.begin(), selection.end(), [] (const Note& a, const Note& b) { return a.getKey() < b.getKey(); });
+        const juce::Rectangle<float> area = getNoteArea().toFloat();
+        const float above = juce::jmax (0.0f, area.getY() - keyToY (highest->getKey()));
+        const float below = juce::jmax (0.0f, keyToY (lowest->getKey()) + keyHeight - area.getBottom());
+        const float selectedHeight = static_cast<float> (highest->getKey() - lowest->getKey() + 1) * keyHeight;
+        if (selectedHeight > area.getHeight())
+        {
+            scrollY += prefersHighest ? keyToY (highest->getKey()) - area.getY() : keyToY (lowest->getKey()) + keyHeight - area.getBottom();
+        }
+        else
+        {
+            scrollY += below - above;
+        }
+        pauseFollowing();
+        updateScrollBars();
+        repaint();
     }
 
     void nudgeSelection (juce::int64 ticks, bool resize)
     {
         const bool fits = std::all_of (selection.begin(), selection.end(), [ticks, resize] (const Note& note)
                                        { return resize ? note.getLength() + ticks >= kShortestNote : note.getStart() + ticks >= 0; });
-        if (!fits)
+        if (!fits || ticks == 0)
             return;
 
         juce::UndoManager* undo = context.beginEdit (resize ? TRANS ("Resize notes") : TRANS ("Move notes"));
@@ -2315,7 +2431,7 @@ private:
         centred = true;
     }
 
-    void pauseFollowing() { followPausedUntil = juce::Time::getMillisecondCounter() + kFollowPauseMs; }
+    void pauseFollowing() { followPause.begin(); }
 
     void followPlayhead()
     {
@@ -2323,7 +2439,7 @@ private:
         const Pattern pattern = context.getSelectedPattern();
         if (!transport.playing || transport.mode != PlayMode::Pattern || !pattern.isValid() || drag != Drag::None)
             return;
-        if (juce::Time::getMillisecondCounter() < followPausedUntil)
+        if (followPause.isActive())
             return;
         if (meetsPiano)
         {
@@ -2410,7 +2526,7 @@ private:
                 const juce::Colour accent = findColour (themeAccent);
                 g.setColour (scale.isRoot (key)
                                  ? accent.withAlpha (0.2f)
-                                 : (scale.contains (key) ? accent.withAlpha (0.07f) : juce::Colours::black.withAlpha (0.4f)));
+                                 : (scale.contains (key) ? accent.withAlpha (0.07f) : findColour (themeBackground).withAlpha (0.6f)));
                 g.fillRect (row);
             }
             g.setColour (findColour (key % 12 == 0 ? themeGridStrong : themeGrid).withAlpha (key % 12 == 0 ? 0.9f : 0.5f));
@@ -2658,7 +2774,7 @@ private:
     juce::String previewChannel;
     juce::Point<float> velocityPosition;
     juce::Point<float> lastDragPosition;
-    juce::uint32 followPausedUntil = 0;
+    FollowPause followPause{context};
     DeletionEffect deletions{*this};
     PopupBox toolBox;
     juce::Component* toolButton = nullptr;
@@ -2749,6 +2865,8 @@ PianoRoll::~PianoRoll() = default;
 bool PianoRoll::runCommand (EditCommand command) { return canvas->runCommand (command); }
 
 bool PianoRoll::arrowPressed (juce::Point<int> direction, const juce::ModifierKeys& mods) { return canvas->arrowPressed (direction, mods); }
+
+void PianoRoll::showStart() { canvas->showStart(); }
 
 bool PianoRoll::enterPressed() { return canvas->enterPressed(); }
 

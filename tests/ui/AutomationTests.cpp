@@ -156,6 +156,79 @@ TEST_CASE ("Ready-made curves stay inside the clip", "[ui][automation]")
     }
 }
 
+TEST_CASE ("Ready-made tempo curves stay near the song tempo", "[ui][automation][tempo]")
+{
+    AutomationFixture ui;
+    ui.project->setBpm (120.0, nullptr);
+    Automation automation = ui.project->addAutomation ("tempo", "Tempo", nullptr);
+    const juce::int64 bar = ui.context.getBarTicks();
+    const juce::Range<juce::int64> range (0, bar * 8);
+    for (const AutomationShapeInfo& info : getAutomationShapes ("tempo"))
+    {
+        INFO (info.name);
+        applyAutomationShape (ui.context, automation, range, info.shape, nullptr);
+        const std::vector<AutomationPoint> points = automation.getPoints();
+        REQUIRE (points.size() >= 2);
+        CHECK (points.front().getTick() == range.getStart());
+        CHECK (points.back().getTick() == range.getEnd());
+        for (const AutomationPoint& point : points)
+        {
+            CHECK (automationToBpm (point.getValue()) >= 59.9);
+            CHECK (automationToBpm (point.getValue()) <= 120.1);
+        }
+    }
+
+    applyAutomationShape (ui.context, automation, range, AutomationShape::EaseIntoSecondBars, nullptr);
+    const AutomationShapeCurve curve (automation);
+    CHECK (automationToBpm (curve.getValue (static_cast<double> (bar * 2))) == Catch::Approx (60.0).margin (0.1));
+    CHECK (automationToBpm (curve.getValue (static_cast<double> (bar * 3))) == Catch::Approx (120.0).margin (0.1));
+    CHECK (automationToBpm (curve.getValue (static_cast<double> (bar * 4))) == Catch::Approx (60.0).margin (0.1));
+    CHECK (automationToBpm (curve.getValue (static_cast<double> (bar * 8))) == Catch::Approx (120.0).margin (0.1));
+}
+
+TEST_CASE ("The tempo curve opens once and uses the height of the clip", "[ui][automation][tempo]")
+{
+    AutomationFixture ui;
+    ui.project->setBpm (120.0, nullptr);
+    juce::String shown;
+    ui.context.showAutomation = [&shown] (const juce::String& id) { shown = id; };
+    const size_t count = ui.project->getClips().size();
+    openAutomation (ui.context, "tempo");
+    const Automation automation = findPlacedAutomation (*ui.project, "tempo");
+    REQUIRE (automation.isValid());
+    CHECK (shown == automation.getId());
+    openAutomation (ui.context, "tempo");
+    CHECK (ui.project->getClips().size() == count + 1);
+
+    Clip clip;
+    for (const Clip& candidate : ui.project->getClips())
+    {
+        if (candidate.getRefId() == automation.getId())
+        {
+            clip = candidate;
+        }
+    }
+    AutomationProperties window (ui.context, clip);
+    const AutomationCurve::View view = window.getView();
+    CHECK (view.getY (getTargetValue (ui.context, "tempo")) < view.area.getY() + view.area.getHeight() * 0.25f);
+
+    const float from = automation.getPoints().front().getValue();
+    const juce::Point<float> first (view.getX (0), view.getY (from));
+    const float target = from * 0.5f;
+    drag (window.getCanvas(), first, {first.x, view.getY (target)});
+    CHECK (automation.getPoints().front().getValue() == Catch::Approx (target).margin (0.005));
+}
+
+TEST_CASE ("The tempo button of the playlist adds one tempo curve", "[ui][automation][tempo][playlist]")
+{
+    PlaylistFixture ui;
+    const size_t count = ui.project->getClips().size();
+    ui.playlist.showTempo();
+    CHECK (findPlacedAutomation (*ui.project, "tempo").isValid());
+    ui.playlist.showTempo();
+    CHECK (ui.project->getClips().size() == count + 1);
+}
+
 TEST_CASE ("The drawn curve is the one the engine plays", "[ui][automation]")
 {
     AutomationFixture ui;
