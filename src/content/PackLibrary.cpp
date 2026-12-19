@@ -231,7 +231,7 @@ std::optional<SoundPack> PackLibrary::readPack (const juce::File& file, juce::St
     }
 
     juce::MemoryBlock text;
-    stream->readIntoMemoryBlock (text, static_cast<ssize_t> (kLargestDescription));
+    stream->readIntoMemoryBlock (text, static_cast<juce::pointer_sized_int> (kLargestDescription));
     return SoundPack::fromXml (text.toString(), error);
 }
 
