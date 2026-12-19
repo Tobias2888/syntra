@@ -17,10 +17,11 @@ public:
     {
         Look,
         Keys,
+        Reports,
         Guide
     };
 
-    explicit WelcomeView (const Preferences& preferences);
+    explicit WelcomeView (const Preferences& preferences, bool asksOnlyForReports = false);
     ~WelcomeView() override;
 
     std::function<void (const Preferences&, bool startsGuide)> onFinished;
@@ -29,6 +30,7 @@ public:
     const Preferences& getPreferences() const { return preferences; }
     void chooseTheme (const juce::String& id);
     void chooseKeymap (Keymap keymap);
+    void setSendsReports (bool shouldSend);
     void next();
     void back();
     void finish (bool startsGuide);
@@ -49,11 +51,13 @@ private:
     void chooseOther();
 
     Preferences preferences;
+    bool asksOnlyForReports = false;
     Page page = Page::Look;
     std::vector<std::unique_ptr<PageView>> pages;
     PrimaryButton nextButton;
     juce::TextButton backButton;
     juce::TextButton skipButton;
+    juce::ToggleButton reportsSwitch;
     juce::Rectangle<int> dotsArea;
     juce::uint32 openedAt = juce::Time::getMillisecondCounter();
     juce::uint32 slideStart = 0;

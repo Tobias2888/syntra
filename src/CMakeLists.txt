@@ -1,6 +1,7 @@
 # ---- syntra-core: model, engine, hosting, fx, io, mcp (Session A) ----------------------------
 add_library(syntra-core STATIC
     model/Model.cpp
+    model/FileFormat.cpp
     model/Migrations.cpp
     engine/BuiltinProcessor.cpp
     engine/ProcessorRegistry.cpp
@@ -26,8 +27,12 @@ add_library(syntra-core STATIC
     fx/Dynamics.cpp
     fx/TimeFx.cpp
     fx/ColourFx.cpp
+    io/AppLog.cpp
     io/AppSettings.cpp
+    io/CrashCapture.cpp
+    io/CrashReports.cpp
     io/ProjectFile.cpp
+    io/Sessions.cpp
     io/SongSounds.cpp
     io/Export.cpp
     io/InstrumentWarmUp.cpp
@@ -43,13 +48,17 @@ set_source_files_properties(engine/AudioSources.cpp PROPERTIES COMPILE_OPTIONS
     "$<$<AND:$<CONFIG:Debug>,$<NOT:$<CXX_COMPILER_ID:MSVC>>>:-O2>")
 target_include_directories(syntra-core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(syntra-core PUBLIC syntra-juce PRIVATE syntra-httplib syntra-clap syntra-stretch syntra-warnings)
+set(SYNTRA_CRASH_REPORT_URL "" CACHE STRING "Address that receives crash reports (https). Empty: nothing is sent")
 target_compile_definitions(syntra-core PUBLIC SYNTRA_VERSION="${PROJECT_VERSION}")
+set_source_files_properties(io/CrashReports.cpp PROPERTIES COMPILE_DEFINITIONS
+    "SYNTRA_CRASH_REPORT_URL=\"${SYNTRA_CRASH_REPORT_URL}\"")
 
 # ---- syntra-instruments: built-in instruments and MIDI FX (Session B) ------------------------
 add_library(syntra-instruments STATIC
     instruments/DrumSynth.cpp
     instruments/InstrumentParameters.cpp
     instruments/Instruments.cpp
+    instruments/KeySounds.cpp
     instruments/SampledInstrument.cpp
     instruments/MovedSounds.cpp
     instruments/PlayHelper.cpp
@@ -87,6 +96,8 @@ juce_add_binary_data(syntra-notation-fonts
 add_library(syntra-ui STATIC
     content/InstrumentDownload.cpp
     content/WindowsRuntime.cpp
+    content/PackLibrary.cpp
+    content/SoundPack.cpp
     content/StarterKit.cpp
     notation/KeySignatures.cpp
     notation/PdfDocument.cpp
@@ -110,6 +121,7 @@ add_library(syntra-ui STATIC
     ui/ChannelActions.cpp
     ui/ChannelRack.cpp
     ui/Controls.cpp
+    ui/CrashQuestion.cpp
     ui/AutomationCurve.cpp
     ui/AudioInputs.cpp
     ui/AutomationFollower.cpp
@@ -156,6 +168,8 @@ add_library(syntra-ui STATIC
     ui/EffectSpecs.cpp
     ui/EffectEditor.cpp
     ui/EffectWindows.cpp
+    ui/PackAssets.cpp
+    ui/PackMaker.cpp
     ui/PanGesture.cpp
     ui/ParameterControls.cpp
     ui/PatternProperties.cpp
@@ -190,8 +204,6 @@ add_library(syntra-ui STATIC
     ui/ThemeSettings.cpp
     ui/TimeGrid.cpp
     ui/Toolbar.cpp
-    ui/TransposeBox.cpp
-    ui/Transposition.cpp
     ui/UiContext.cpp
     ui/WelcomeView.cpp
     ui/Workspace.cpp)

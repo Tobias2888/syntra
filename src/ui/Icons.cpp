@@ -294,13 +294,6 @@ juce::Path createIcon (Icon icon)
         path = stroked (path);
         path.addRoundedRectangle (8.5f, 2.0f, 7.0f, 12.5f, 3.5f);
         return path;
-    case Icon::Transpose:
-        path.addEllipse (2.5f, 15.0f, 7.0f, 5.2f);
-        path.addRectangle (8.0f, 4.0f, 1.6f, 13.5f);
-        path.addTriangle (14.0f, 9.5f, 22.0f, 9.5f, 18.0f, 4.0f);
-        path.addTriangle (14.0f, 14.5f, 22.0f, 14.5f, 18.0f, 20.0f);
-        path.addRectangle (17.1f, 9.0f, 1.8f, 6.0f);
-        return path;
     case Icon::Pencil:
         return createPencil();
     case Icon::Brush:

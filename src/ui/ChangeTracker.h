@@ -15,6 +15,7 @@ public:
 
     bool hasChanges() const { return changed; }
     void markSaved() { changed = false; }
+    void markUnsaved() { markChanged (true); }
 
     std::function<void()> onChange;
 

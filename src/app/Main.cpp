@@ -1,4 +1,5 @@
 #include "content/InstrumentDownload.h"
+#include "content/PackLibrary.h"
 #include "content/StarterKit.h"
 #include "engine/AudioDevices.h"
 #include "engine/Engine.h"
@@ -6,8 +7,12 @@
 #include "hosting/PluginManager.h"
 #include "instruments/Instruments.h"
 #include "instruments/MovedSounds.h"
+#include "io/AppLog.h"
 #include "io/AppSettings.h"
+#include "io/CrashCapture.h"
+#include "io/CrashReports.h"
 #include "io/ProjectFile.h"
+#include "io/Sessions.h"
 #include "mcp/McpServer.h"
 #include "model/Model.h"
 #include "ui/AboutView.h"
@@ -16,6 +21,7 @@
 #include "ui/ChannelActions.h"
 #include "ui/ClickAway.h"
 #include "ui/CoverImage.h"
+#include "ui/CrashQuestion.h"
 #include "ui/DemoProject.h"
 #include "ui/FolderMerge.h"
 #include "ui/HorizontalScroll.h"
@@ -160,7 +166,8 @@ public:
         juce::StringArray projects;
         for (const juce::String& path : files)
         {
-            if (path.endsWithIgnoreCase (io::kProjectExtension) || isImportedSong (juce::File (path)))
+            if (path.endsWithIgnoreCase (io::kProjectExtension) || path.endsWithIgnoreCase (kPackExtension) ||
+                isImportedSong (juce::File (path)))
             {
                 projects.add (path);
             }
@@ -216,7 +223,6 @@ private:
 struct Song
 {
     int id = 0;
-    int autosaveSlot = 0;
     juce::File file;
     juce::Image cover;
     bool untouched = false;
@@ -234,58 +240,6 @@ struct Song
 
         return project->getName().isNotEmpty() ? project->getName() : TRANS ("Untitled");
     }
-};
-
-class InstanceLock
-{
-public:
-    InstanceLock()
-    {
-        const juce::String user = juce::String::toHexString (juce::SystemStats::getLogonName().hashCode64());
-        for (int i = 0; i < kNumSlots; ++i)
-        {
-            slots.push_back (std::make_unique<juce::InterProcessLock> ("SYNTRA-" + user + "-" + juce::String (i)));
-        }
-        for (size_t i = 0; i < slots.size() && !ownSlot.has_value(); ++i)
-        {
-            if (slots[i]->enter (0))
-            {
-                ownSlot = i;
-            }
-        }
-    }
-
-    ~InstanceLock()
-    {
-        if (ownSlot.has_value())
-        {
-            slots[*ownSlot]->exit();
-        }
-    }
-
-    bool isOnlyInstance() const
-    {
-        if (!ownSlot.has_value())
-            return false;
-
-        for (size_t i = 0; i < slots.size(); ++i)
-        {
-            if (i == *ownSlot)
-                continue;
-            if (!slots[i]->enter (0))
-                return false;
-
-            slots[i]->exit();
-        }
-
-        return true;
-    }
-
-private:
-    static constexpr int kNumSlots = 16;
-
-    std::vector<std::unique_ptr<juce::InterProcessLock>> slots;
-    std::optional<size_t> ownSlot;
 };
 
 class SyntraApplication final : public juce::JUCEApplication, public mcp::Host
@@ -316,6 +270,7 @@ public:
             return;
         }
 
+        startSession();
         settings = std::make_unique<AppSettings>();
         preferences = Preferences::load (settings->getProperties());
         if (!doesScaleFitScreen (preferences.scalePercent))
@@ -328,12 +283,13 @@ public:
         juce::Desktop::getInstance().setGlobalScaleFactor (static_cast<float> (preferences.scalePercent) / 100.0f);
         PluginManager::getInstance().loadFrom (*settings); // known plugins (scan results)
         horizontalScroll = std::make_unique<HorizontalScroll>();
-        instanceLock = std::make_unique<InstanceLock>();
+        crashReports = std::make_unique<io::CrashReports>();
+        collectCrashReports();
         setProjectFolders (preferences.getProjectFolders());
 
         const juce::File file = juce::File::getCurrentWorkingDirectory().getChildFile (commandLine.unquoted().trim());
         std::vector<FileMove> moves;
-        if (preferences.mergesFolders && instanceLock->isOnlyInstance())
+        if (preferences.mergesFolders && sessions->isOnlyInstance())
         {
             moves = planFolderMerge (preferences.projectFolder, preferences.alternativeFolders);
         }
@@ -347,6 +303,35 @@ public:
         merger->onFinished = [this, file] (const std::vector<FileMove>& moved, int numFailed)
         { later ([this, file, moved, numFailed] { finishMerge (file, moved, numFailed); }); };
         merger->launchThread();
+    }
+
+    void startSession()
+    {
+        sessions = std::make_unique<io::Sessions>();
+        log = std::make_unique<io::AppLog>();
+        juce::Logger::setCurrentLogger (log.get());
+        if (!io::startCrashCapture (sessions->getFolder().getChildFile (io::kCrashFile)))
+        {
+            juce::Logger::writeToLog ("Crashes of this session cannot be recorded");
+        }
+    }
+
+    void collectCrashReports()
+    {
+        const bool asks = preferences.asksAfterCrash && crashReports->hasAddress();
+        const io::CrashHandling handling = preferences.canSendCrashReports() ? io::CrashHandling::Send
+                                           : asks                            ? io::CrashHandling::WaitForAnswer
+                                                                             : io::CrashHandling::OnlyLog;
+        const int numCrashes = crashReports->collect (sessions->findLeftFolders(), io::AppLog::getDefaultFolder(), handling);
+        if (numCrashes > 0)
+        {
+            juce::Logger::writeToLog ("SYNTRA crashed before this start: " + juce::String (numCrashes));
+        }
+        if (preferences.canSendCrashReports())
+        {
+            crashReports->approve();
+        }
+        crashReports->send();
     }
 
     void finishMerge (juce::File file, const std::vector<FileMove>& moved, int numFailed)
@@ -369,6 +354,7 @@ public:
 
     void showMainWindow (const juce::File& file)
     {
+        ProjectLibrary (settings->getProperties()).addSongsFrom (preferences.getProjectFolders());
         mainWindow = std::make_unique<MainWindow> ("SYNTRA");
         createShell();
         updateView();
@@ -378,13 +364,17 @@ public:
         mainWindow->focusContent();
         findPlugins();
 
-        if (file.hasFileExtension (io::kProjectExtension) || isImportedSong (file))
+        if (file.hasFileExtension (io::kProjectExtension) || file.hasFileExtension (kPackExtension) || isImportedSong (file))
         {
             openProject (file);
         }
-        if (!preferences.isSetUp)
+        if (!preferences.isSetUp || !preferences.knowsCrashReports)
         {
             showWelcome();
+        }
+        else
+        {
+            later ([this] { offerUnsavedSongs(); });
         }
 
         startMcpServer();
@@ -395,6 +385,10 @@ public:
     {
         merger = nullptr;
         songOpener.stop();
+        for (const std::unique_ptr<Song>& song : songs)
+        {
+            song->autosaver->discard();
+        }
         if (settings != nullptr)
         {
             PluginLibrary::getInstance().shutDown();
@@ -406,6 +400,7 @@ public:
         saveDeviceState();
         messageBox = {};
         aboutWindow.deleteAndZero();
+        crashWindow.deleteAndZero();
         chooser = nullptr;
         activeId.reset();
         songs.clear();
@@ -417,9 +412,13 @@ public:
             settings->save();
         }
         settings = nullptr;
-        instanceLock = nullptr;
+        crashReports = nullptr;
         juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
         lookAndFeel = nullptr;
+        io::stopCrashCapture();
+        juce::Logger::setCurrentLogger (nullptr);
+        log = nullptr;
+        sessions = nullptr;
     }
 
     void systemRequestedQuit() override { quitFrom (0); }
@@ -462,6 +461,7 @@ public:
     }
 
 private:
+    static constexpr const char* kReleasesPage = "https://github.com/Tobias2888/syntra/releases";
     static constexpr int kGuideVolume = -12;
     static constexpr int kScreenshotDelayMs = 400;
     static constexpr juce::uint32 kStopTimeoutMs = 150;
@@ -509,17 +509,6 @@ private:
         return -1;
     }
 
-    int getFreeAutosaveSlot() const
-    {
-        int slot = 0;
-        while (std::any_of (songs.begin(), songs.end(), [slot] (const std::unique_ptr<Song>& song) { return song->autosaveSlot == slot; }))
-        {
-            ++slot;
-        }
-
-        return slot;
-    }
-
     Song& addSong (std::unique_ptr<Project> project, const juce::File& file, bool isEmpty = false)
     {
         const Song* active = findSong (activeId);
@@ -530,7 +519,6 @@ private:
 
         std::unique_ptr<Song> song = std::make_unique<Song>();
         song->id = nextSongId++;
-        song->autosaveSlot = getFreeAutosaveSlot();
         song->file = file;
         song->untouched = isEmpty;
         song->project = std::move (project);
@@ -538,10 +526,11 @@ private:
         song->engine = createEngine (song->project->getState(), song->project->getUndoManager());
         createContent (*song);
 
-        const juce::File autosaves = io::Autosaver::getDefaultDirectory();
-        song->autosaver = std::make_unique<io::Autosaver> (
-            *song->project, song->engine.get(),
-            song->autosaveSlot == 0 ? autosaves : autosaves.getChildFile (juce::String (song->autosaveSlot + 1)));
+        song->autosaver = std::make_unique<io::Autosaver> (*song->project, song->engine.get(), sessions->getSongFolder (song->id),
+                                                           preferences.autosaveMinutes * 60);
+        song->autosaver->isNeeded = [added = song.get()] { return added->changes->hasChanges(); };
+        song->autosaver->onSaved = [added = song.get()] (const juce::File& copy)
+        { io::Sessions::storeSongInfo (copy, added->file, added->getName()); };
         song->changes = std::make_unique<ChangeTracker> (*song->project);
         song->changes->onChange = [this, added = song.get()]
         {
@@ -608,6 +597,7 @@ private:
         shell->startPage.onChooseCover = [this] (const juce::File& file) { chooseCoverOf (file); };
         shell->startPage.onRemoveCover = [this] (const juce::File& file) { changeCoverOf (file, {}); };
         shell->startPage.onAbout = [this] { showAbout(); };
+        shell->startPage.onLogs = [] { showLogs(); };
         shell->startPage.onGuide = [this] { later ([this] { startGuide(); }); };
         shell->tabs.onMove = [this] (int from, int to) { moveSong (from, to); };
         shell->tabs.onHome = [this] { later ([this] { activateSong (std::nullopt); }); };
@@ -621,6 +611,120 @@ private:
         {
             mainWindow->setBounds (bounds);
         }
+    }
+
+    static void showLogs() { io::AppLog::getDefaultFolder().revealToUser(); }
+
+    void offerUnsavedSongs()
+    {
+        const std::vector<io::UnsavedSong> unsaved = sessions != nullptr ? sessions->findUnsavedSongs() : std::vector<io::UnsavedSong>();
+        if (mainWindow == nullptr)
+            return;
+        if (unsaved.empty())
+        {
+            offerCrashReport();
+            return;
+        }
+
+        juce::StringArray names;
+        for (const io::UnsavedSong& song : unsaved)
+        {
+            names.add (song.name + " (" + song.copy.getLastModificationTime().formatted ("%d.%m.%Y %H:%M") + ")");
+        }
+        const juce::MessageBoxOptions options =
+            juce::MessageBoxOptions()
+                .withIconType (juce::MessageBoxIconType::QuestionIcon)
+                .withTitle (TRANS ("Bring back unsaved songs?"))
+                .withMessage (TRANS ("SYNTRA was not closed properly. These songs have changes that were not saved:") + "\n\n" +
+                              names.joinIntoString ("\n"))
+                .withButton (juce::MessageBoxButtonOptions (TRANS ("Bring back"), kSaveChanges).withPreferredAction())
+                .withButton (TRANS ("Delete"), kDiscardChanges)
+                .withButton (juce::MessageBoxButtonOptions (TRANS ("Later"), kCancel).withRole (juce::MessageBoxButtonRole::cancel));
+        showMessage (options,
+                     [this, unsaved] (int result)
+                     {
+                         if (result == kSaveChanges)
+                         {
+                             restoreSongs (unsaved);
+                         }
+                         if (result == kDiscardChanges)
+                         {
+                             sessions->removeUnsavedSongs();
+                         }
+                         offerCrashReport();
+                     });
+    }
+
+    void offerCrashReport()
+    {
+        if (preferences.sendsCrashReports || !preferences.asksAfterCrash || !crashReports->hasAddress() ||
+            crashReports->countUnanswered() == 0)
+            return;
+
+        crashWindow = CrashQuestion::launch (*shell, [this] (const CrashQuestion::Answer& answer)
+                                             { later ([this, answer] { answerCrashQuestion (answer); }); });
+    }
+
+    void answerCrashQuestion (const CrashQuestion::Answer& answer)
+    {
+        if (mainWindow == nullptr)
+            return;
+
+        if (answer.sends)
+        {
+            crashReports->approve();
+            crashReports->send();
+        }
+        else
+        {
+            crashReports->clear();
+        }
+
+        Preferences changed = preferences;
+        changed.sendsCrashReports = answer.alwaysSends;
+        changed.knowsCrashReports = true;
+        changed.asksAfterCrash = answer.asksAgain;
+        changeAllPreferences (changed);
+    }
+
+    void changeAllPreferences (const Preferences& changed)
+    {
+        changePreferences (changed);
+        for (const std::unique_ptr<Song>& song : songs)
+        {
+            song->content->setPreferences (preferences);
+        }
+    }
+
+    void restoreSongs (const std::vector<io::UnsavedSong>& unsaved)
+    {
+        juce::StringArray failed;
+        for (const io::UnsavedSong& song : unsaved)
+        {
+            juce::String error;
+            std::unique_ptr<Project> project = io::loadProject (song.copy, error, findMovedSound);
+            if (project == nullptr)
+            {
+                failed.add (song.name + ": " + error);
+                continue;
+            }
+
+            const bool hasFile = song.original.existsAsFile() && findSongWithFile (song.original) == nullptr;
+            Song& added = addSong (std::move (project), hasFile ? song.original : juce::File());
+            added.changes->markUnsaved();
+            added.autosaver->markDirty();
+            if (added.autosaver->saveIfNeeded() == juce::File())
+            {
+                failed.add (song.name);
+            }
+        }
+        if (failed.isEmpty())
+        {
+            sessions->removeUnsavedSongs();
+            return;
+        }
+
+        showError (TRANS ("Some songs could not be brought back"), failed.joinIntoString ("\n"));
     }
 
     static void later (std::function<void()> action) { juce::MessageManager::callAsync (std::move (action)); }
@@ -788,7 +892,7 @@ private:
 
     void showWelcome()
     {
-        std::unique_ptr<WelcomeView> welcome = std::make_unique<WelcomeView> (preferences);
+        std::unique_ptr<WelcomeView> welcome = std::make_unique<WelcomeView> (preferences, preferences.isSetUp);
         welcome->onFinished = [this] (const Preferences& chosen, bool startsGuide)
         { later ([this, chosen, startsGuide] { finishWelcome (chosen, startsGuide); }); };
         shell->showOverlay (std::move (welcome));
@@ -805,15 +909,21 @@ private:
         changed.keymap = chosen.keymap;
         changed.spacePauses = chosen.spacePauses;
         changed.isSetUp = true;
-        changePreferences (changed);
-        for (const std::unique_ptr<Song>& song : songs)
+        changed.sendsCrashReports = chosen.sendsCrashReports;
+        changed.knowsCrashReports = true;
+        changeAllPreferences (changed);
+        if (!preferences.sendsCrashReports)
         {
-            song->content->setPreferences (preferences);
+            crashReports->clear();
         }
         closeOverlay();
         if (startsGuide)
         {
             startGuide();
+        }
+        else
+        {
+            offerUnsavedSongs();
         }
     }
 
@@ -859,6 +969,7 @@ private:
         {
             song->project->getUndoManager().clearUndoHistory();
             song->changes->markSaved();
+            song->autosaver->discard();
             updateTabs();
         }
         closeOverlay();
@@ -888,6 +999,7 @@ private:
         {
             activateSong (std::nullopt, false);
         }
+        (*closed)->autosaver->discard();
         songs.erase (closed);
         if (wasActive && !songs.empty())
         {
@@ -949,6 +1061,22 @@ private:
             {
                 song->content->setPreferences (preferences);
             }
+        }
+        if (previous.autosaveMinutes != preferences.autosaveMinutes)
+        {
+            for (const std::unique_ptr<Song>& song : songs)
+            {
+                song->autosaver->setInterval (preferences.autosaveMinutes * 60);
+            }
+        }
+        if (previous.sendsCrashReports && !preferences.sendsCrashReports)
+        {
+            crashReports->clear();
+        }
+        if (!previous.sendsCrashReports && preferences.sendsCrashReports)
+        {
+            crashReports->approve();
+            crashReports->send();
         }
         if (previous.runsMcp != preferences.runsMcp)
         {
@@ -1032,6 +1160,7 @@ private:
         actions.findMcpAccess = [this] { return findMcpAccess(); };
         actions.nextSong = [this] { later ([this] { activateNextSong(); }); };
         actions.showAbout = [this] { showAbout(); };
+        actions.showLogs = [] { showLogs(); };
         actions.startGuide = [this] { later ([this] { startGuide(); }); };
         actions.showMessage = [this] (const juce::MessageBoxOptions& options, std::function<void (int)> onResult)
         { showMessage (options, std::move (onResult)); };
@@ -1185,8 +1314,8 @@ private:
 
     void chooseProject()
     {
-        chooser =
-            std::make_unique<juce::FileChooser> (TRANS ("Open project"), getStartFolder(), getProjectWildcard() + ";" + getSongWildcard());
+        chooser = std::make_unique<juce::FileChooser> (TRANS ("Open project"), getStartFolder(),
+                                                       getProjectWildcard() + ";" + getSongWildcard() + ";*" + kPackExtension);
         chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
                               [this] (const juce::FileChooser& result)
                               {
@@ -1249,8 +1378,62 @@ private:
         addSong (std::move (imported), {}).content->showImportResult (result);
     }
 
+    void openPack (const juce::File& file)
+    {
+        juce::String error;
+        const std::optional<SoundPack> pack = PackLibrary::readPack (file, error);
+        if (!pack.has_value())
+        {
+            showError (TRANS ("Could not import the pack"), error);
+            return;
+        }
+        if (PackLibrary::getInstance().find (pack->id) == nullptr)
+        {
+            importPack (pack->name, file);
+            return;
+        }
+
+        showMessage (
+            juce::MessageBoxOptions()
+                .withIconType (juce::MessageBoxIconType::QuestionIcon)
+                .withTitle (TRANS ("Replace the pack?"))
+                .withMessage (TRANS ("You already have this pack. Importing replaces your version:") + "\n" + pack->name)
+                .withButton (juce::MessageBoxButtonOptions (TRANS ("Replace"), kSaveChanges))
+                .withButton (juce::MessageBoxButtonOptions (TRANS ("Cancel"), kCancel).withRole (juce::MessageBoxButtonRole::cancel)),
+            [this, name = pack->name, file] (int result)
+            {
+                if (result == kSaveChanges)
+                {
+                    importPack (name, file);
+                }
+            });
+    }
+
+    void importPack (const juce::String& name, const juce::File& file)
+    {
+        const juce::Result result = PackLibrary::getInstance().importPack (file);
+        if (result.failed())
+        {
+            showError (TRANS ("Could not import the pack"), result.getErrorMessage());
+            return;
+        }
+
+        showMessage (
+            juce::MessageBoxOptions()
+                .withIconType (juce::MessageBoxIconType::InfoIcon)
+                .withTitle (name)
+                .withMessage (TRANS ("The pack is ready. You find it in the browser, under \"Packs\" in the instruments and sounds."))
+                .withButton (juce::MessageBoxButtonOptions (TRANS ("OK"), kCancel).withRole (juce::MessageBoxButtonRole::cancel)),
+            nullptr);
+    }
+
     void openProject (const juce::File& file)
     {
+        if (file.hasFileExtension (kPackExtension))
+        {
+            openPack (file);
+            return;
+        }
         if (isImportedSong (file))
         {
             openImported (file);
@@ -1273,12 +1456,39 @@ private:
         std::unique_ptr<Project> loaded = io::loadProject (file, error, findMovedSound);
         if (loaded == nullptr)
         {
-            showError (TRANS ("Could not open the project"), error);
+            showOpenError (error, io::isNewerProject (file));
             return nullptr;
         }
 
+        juce::Logger::writeToLog ("Opened a song with " + juce::String (loaded->getChannels().size()) + " channels");
+
         removeUnusedPatterns (*loaded);
         return loaded;
+    }
+
+    void showOpenError (const juce::String& error, bool needsUpdate)
+    {
+        if (!needsUpdate)
+        {
+            showError (TRANS ("Could not open the project"), error);
+            return;
+        }
+
+        juce::Logger::writeToLog (error);
+        showMessage (
+            juce::MessageBoxOptions()
+                .withIconType (juce::MessageBoxIconType::InfoIcon)
+                .withTitle (TRANS ("This song needs a newer SYNTRA"))
+                .withMessage (error)
+                .withButton (juce::MessageBoxButtonOptions (TRANS ("Get the update"), kSaveChanges).withPreferredAction())
+                .withButton (juce::MessageBoxButtonOptions (TRANS ("Cancel"), kCancel).withRole (juce::MessageBoxButtonRole::cancel)),
+            [] (int result)
+            {
+                if (result == kSaveChanges)
+                {
+                    juce::URL (kReleasesPage).launchInDefaultBrowser();
+                }
+            });
     }
 
     void showLoading (const juce::File& file, const juce::String& text)
@@ -1309,6 +1519,7 @@ private:
     {
         song.file = file;
         song.changes->markSaved();
+        song.autosaver->discard();
         settings->addRecentProject (file);
         updateTabs();
     }
@@ -1348,10 +1559,7 @@ private:
                               });
     }
 
-    io::SoundStorage getSoundStorage() const
-    {
-        return preferences.savesSounds ? io::SoundStorage::InSong : io::SoundStorage::LinksOnly;
-    }
+    io::SoundStorage getSoundStorage() const { return preferences.savesSounds ? io::SoundStorage::InSong : io::SoundStorage::LinksOnly; }
 
     void saveTo (int id, const juce::File& file, const std::function<void()>& onSaved)
     {
@@ -1391,6 +1599,7 @@ private:
 
     void showError (const juce::String& title, const juce::String& message)
     {
+        juce::Logger::writeToLog (title + ": " + message);
         showMessage (juce::MessageBoxOptions()
                          .withIconType (juce::MessageBoxIconType::WarningIcon)
                          .withTitle (title)
@@ -1474,7 +1683,9 @@ private:
 
     std::unique_ptr<AppSettings> settings;
     Preferences preferences;
-    std::unique_ptr<InstanceLock> instanceLock;
+    std::unique_ptr<io::Sessions> sessions;
+    std::unique_ptr<io::AppLog> log;
+    std::unique_ptr<io::CrashReports> crashReports;
     std::unique_ptr<FolderMerger> merger;
     std::unique_ptr<SyntraLookAndFeel> lookAndFeel;
     std::unique_ptr<Song> screenshotSong;
@@ -1487,6 +1698,7 @@ private:
     int nextSongId = 1;
     SongOpener songOpener;
     juce::Component::SafePointer<juce::DialogWindow> aboutWindow;
+    juce::Component::SafePointer<juce::DialogWindow> crashWindow;
     MainComponent::Clipboard clipboard;
     juce::File starterKit;
     std::unique_ptr<HorizontalScroll> horizontalScroll;

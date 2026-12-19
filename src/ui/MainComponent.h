@@ -4,6 +4,7 @@
 #include "ui/BrowserPanel.h"
 #include "ui/EffectWindows.h"
 #include "ui/ExportView.h"
+#include "ui/PackMaker.h"
 #include "ui/Preferences.h"
 #include "ui/SettingsView.h"
 #include "ui/SongImport.h"
@@ -40,6 +41,7 @@ public:
         std::function<void()> nextSong;
         std::function<void()> showAbout;
         std::function<void()> startGuide;
+        std::function<void()> showLogs;
         std::function<void (const juce::MessageBoxOptions&, std::function<void (int)>)> showMessage;
     };
 
@@ -49,6 +51,7 @@ public:
     void setPreferences (const Preferences& newPreferences);
     void showSettings (SettingsView::Page page = SettingsView::Page::General);
     void showExport();
+    PackMaker* showPackMaker (const juce::String& packId);
     void importFile (const juce::File& file);
     void showImportResult (const ImportResult& result);
 
@@ -121,5 +124,6 @@ private:
     ExportChoices exportChoices;
     juce::Component::SafePointer<juce::DialogWindow> settingsWindow;
     juce::Component::SafePointer<juce::DialogWindow> exportWindow;
+    juce::Component::SafePointer<juce::DialogWindow> packWindow;
 };
 } // namespace syntra

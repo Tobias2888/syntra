@@ -37,7 +37,6 @@ public:
     std::set<int> getPlayingKeys() const;
     bool handleToolKey (const juce::KeyPress& key) override;
     ToolStrip& getTools() { return tools; }
-    juce::Button& getTransposeButton() { return transposeButton; }
 
     void paint (juce::Graphics& g) override;
     void resized() override;
@@ -52,7 +51,6 @@ private:
     juce::ComboBox rootBox;
     juce::ComboBox chordBox;
     IconButton slideButton;
-    IconButton transposeButton;
     ToolStrip tools;
     IconButton noteToolsButton;
     IconButton pianoButton;

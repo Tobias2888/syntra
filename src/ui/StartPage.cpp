@@ -729,6 +729,7 @@ juce::PopupMenu StartPage::getMenuForIndex (int index, const juce::String&)
     if (index == 3)
     {
         menu.addItem (TRANS ("Quick guide"), onGuide);
+        menu.addItem (TRANS ("Show log files"), onLogs);
         menu.addSeparator();
         menu.addItem (TRANS ("About SYNTRA"), onAbout);
         return menu;

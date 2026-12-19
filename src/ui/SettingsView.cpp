@@ -34,7 +34,16 @@ namespace
     constexpr int kChooseWidth = 100;
     constexpr int kMaxInputs = 64;
     constexpr std::array<int, 4> kQuantizeTicks{0, kPpq, kPpq / 2, kPpq / 4};
+    constexpr std::array<int, 7> kAutosaveMinutes{0, 1, 2, 5, 10, 15, 30};
     constexpr std::array<int, 8> kScales{80, 90, 100, 110, 125, 150, 175, 200};
+
+    juce::String getMinutesText (int minutes)
+    {
+        if (minutes == 0)
+            return TRANS ("Off");
+
+        return minutes == 1 ? TRANS ("Every minute") : TRANS ("Every %1 minutes").replace ("%1", juce::String (minutes));
+    }
 } // namespace
 
 class SettingsView::NavigationButton final : public juce::Button
@@ -239,8 +248,8 @@ std::unique_ptr<juce::Component> SettingsView::createGeneralPage()
         changed();
     };
 
-    juce::ComboBox& notesFollow =
-        page->addChoice (TRANS ("Playhead in the notes view"), TRANS ("How the notes view of the playlist moves along while the song is playing."));
+    juce::ComboBox& notesFollow = page->addChoice (TRANS ("Playhead in the notes view"),
+                                                   TRANS ("How the notes view of the playlist moves along while the song is playing."));
     notesFollow.addItem (TRANS ("Same as \"Follow playhead\""), kSameAsFollowId);
     addFollowItems (notesFollow);
     const std::optional<FollowMode> notesMode = preferences.notesFollowMode;
@@ -281,6 +290,15 @@ std::unique_ptr<juce::Component> SettingsView::createGeneralPage()
     bindSwitch (page->addSwitch (TRANS ("Save sounds inside the song"),
                                  TRANS ("The song also works on other computers, but the file gets bigger.")),
                 preferences.savesSounds);
+    addAutosaveChoice (*page);
+    bindSwitch (
+        page->addSwitch (TRANS ("Send crash reports"),
+                         TRANS ("If SYNTRA crashes, it sends a short technical report at the next start. It never contains your songs "
+                                "or sounds.")),
+        preferences.sendsCrashReports);
+    bindSwitch (page->addSwitch (TRANS ("Ask after a crash"),
+                                 TRANS ("If crash reports are not sent automatically, SYNTRA asks at the next start whether to send one.")),
+                preferences.asksAfterCrash);
 
     juce::ComboBox& keymap = page->addChoice (
         TRANS ("Keyboard shortcuts"), TRANS ("Modern works like most other programs. FL Studio keeps the keys you may know from there."));
@@ -325,12 +343,14 @@ std::unique_ptr<juce::Component> SettingsView::createGeneralPage()
     page->addHeading (TRANS ("Project folders"));
     page->addField (TRANS ("Project folder"), TRANS ("New projects and exports are saved here. Existing files are not moved."),
                     std::move (folder));
-    page->addField (TRANS ("Alternative folders"),
-                    TRANS ("If the project folder is missing, for example on an unplugged drive, the first available folder is used. Drag to reorder."),
-                    std::move (alternatives));
+    page->addField (
+        TRANS ("Alternative folders"),
+        TRANS ("If the project folder is missing, for example on an unplugged drive, the first available folder is used. Drag to reorder."),
+        std::move (alternatives));
     page->setHeight (list, list.getNeededHeight());
     bindSwitch (page->addSwitch (TRANS ("Merge to main folder once available"),
-                                 TRANS ("When SYNTRA starts, songs, recordings and exports from the alternative folders are moved to the project folder. Files that already exist there are skipped.")),
+                                 TRANS ("When SYNTRA starts, songs, recordings and exports from the alternative folders are moved to the "
+                                        "project folder. Files that already exist there are skipped.")),
                 preferences.mergesFolders);
 
     page->addHeading (TRANS ("Scrolling"));
@@ -361,6 +381,28 @@ std::unique_ptr<juce::Component> SettingsView::createGeneralPage()
 
     addMcpSection (*page);
     return std::make_unique<ScrollPage> (std::move (page));
+}
+
+void SettingsView::addAutosaveChoice (OptionsPage& page)
+{
+    juce::ComboBox& autosave = page.addChoice (
+        TRANS ("Autosave"),
+        TRANS ("Keeps a copy of unsaved changes, so you can bring them back after a crash. You can also type a number of minutes."));
+    for (const int minutes : kAutosaveMinutes)
+    {
+        autosave.addItem (getMinutesText (minutes), minutes + 1);
+    }
+    autosave.setEditableText (true);
+    autosave.setText (getMinutesText (preferences.autosaveMinutes), juce::dontSendNotification);
+    autosave.onChange = [this, &autosave]
+    {
+        const int selected = autosave.getSelectedId();
+        const juce::String digits = autosave.getText().retainCharacters ("0123456789").substring (0, 4);
+        const int typed = digits.isNotEmpty() ? digits.getIntValue() : preferences.autosaveMinutes;
+        preferences.autosaveMinutes = juce::jlimit (0, kLongestAutosaveMinutes, selected > 0 ? selected - 1 : typed);
+        autosave.setText (getMinutesText (preferences.autosaveMinutes), juce::dontSendNotification);
+        changed();
+    };
 }
 
 void SettingsView::bindSwitch (juce::ToggleButton& button, bool& value)
@@ -405,7 +447,9 @@ std::unique_ptr<juce::Component> SettingsView::createRecordingPage()
                 recording.playsOtherChannels);
     bindSwitch (page->addSwitch (TRANS ("The record button starts right away"), TRANS ("Otherwise recording begins when you press play.")),
                 recording.startsPlaying);
-    bindSwitch (page->addSwitch (TRANS ("Replace existing notes"), TRANS ("The playhead removes old notes as it passes them. Otherwise new notes are added to the ones already there.")),
+    bindSwitch (page->addSwitch (
+                    TRANS ("Replace existing notes"),
+                    TRANS ("The playhead removes old notes as it passes them. Otherwise new notes are added to the ones already there.")),
                 recording.replacesNotes);
     return page;
 }
@@ -513,6 +557,9 @@ void SettingsView::resetPage (Page page)
         preferences.alternativeFolders = defaults.alternativeFolders;
         preferences.mergesFolders = defaults.mergesFolders;
         preferences.runsMcp = defaults.runsMcp;
+        preferences.autosaveMinutes = defaults.autosaveMinutes;
+        preferences.sendsCrashReports = defaults.sendsCrashReports;
+        preferences.asksAfterCrash = defaults.asksAfterCrash;
         replacePage (page, createGeneralPage());
         break;
     case Page::Recording:

@@ -771,6 +771,27 @@ TEST_CASE ("A bent note is drawn where it sounds", "[ui][slide]")
     CHECK_FALSE (shape.contains (80.0f, 45.0f));
 }
 
+TEST_CASE ("A slide at the end of a note ends in a vertical line", "[ui][slide]")
+{
+    NoteScale scale;
+    scale.tickToX = [] (double tick) { return static_cast<float> (tick); };
+    scale.keyToY = [] (float key) { return (100.0f - key) * 4.0f; };
+    scale.thickness = 10.0f;
+    const int target = GENERATE (54, 57, 63, 66, 80);
+    const int start = GENERATE (60, 90);
+    const NoteTrace trace = traceNotes ({{0, 100, 60, 0.8f, false}, {start, 100, target, 0.8f, true}});
+    const juce::Path shape = createPitchPath (trace.heard.front(), scale);
+    const float end = scale.keyToY (static_cast<float> (target));
+    const float inside = target > 60 ? end - 4.5f : end + 4.5f;
+    CHECK (std::abs (shape.getBounds().getRight() - 100.0f) < 0.01f);
+    CHECK (std::abs (shape.getBounds().getX()) < 0.01f);
+    CHECK (shape.contains (99.8f, end));
+    CHECK (shape.contains (99.8f, inside));
+    CHECK (shape.contains (99.8f, end + end - inside));
+    CHECK (shape.getBounds().getY() >= juce::jmin (end, 160.0f) - 5.01f);
+    CHECK (shape.getBounds().getBottom() <= juce::jmax (end, 160.0f) + 5.01f);
+}
+
 TEST_CASE ("The piano roll lights the keys that notes reach", "[ui][pianoroll][show]")
 {
     ToolFixture ui;

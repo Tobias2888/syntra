@@ -41,6 +41,7 @@ SYNTRA_ID (UI_STATE) // owned by Session B, free schema
 // ---- Properties ---------------------------------------------------------------
 // PROJECT
 SYNTRA_ID (schemaVersion)
+SYNTRA_ID (savedWith) // version of SYNTRA that wrote the file (see FileFormat)
 SYNTRA_ID (name)
 SYNTRA_ID (bpm)
 SYNTRA_ID (timeSigNum)

@@ -25,9 +25,11 @@ InstrumentWarmUp::InstrumentWarmUp (const Project& project, Engine& engine, doub
 
 void InstrumentWarmUp::findInstruments (const Project& project, Engine& engine, const juce::String& patternId)
 {
+    const juce::StringArray soloed = project.getSoloedChannelIds();
     for (const Channel& channel : project.getChannels())
     {
-        juce::AudioProcessor* processor = channel.isMuted() ? nullptr : engine.getChannelProcessor (channel.getId());
+        const bool isSilent = channel.isMuted() && !soloed.contains (channel.getId());
+        juce::AudioProcessor* processor = isSilent ? nullptr : engine.getChannelProcessor (channel.getId());
         if (processor == nullptr || dynamic_cast<BuiltinProcessor*> (processor) != nullptr)
             continue;
 

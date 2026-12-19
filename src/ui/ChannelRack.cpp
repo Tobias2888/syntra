@@ -9,6 +9,7 @@
 #include "ui/NameText.h"
 #include "ui/NotePitches.h"
 #include "ui/ObjectActions.h"
+#include "ui/PackAssets.h"
 #include "ui/PluginLibrary.h"
 #include "ui/TimeSignature.h"
 
@@ -412,7 +413,7 @@ public:
     ChannelRow (UiContext& c, const juce::String& id)
         : context (c)
         , channelId (id)
-        , mute (TRANS ("Channel on or off (Ctrl+click: solo)"), themeMeter)
+        , mute (TRANS ("Channel on or off (Ctrl+click: solo in this pattern)"), themeMeter)
         , pan (c, TRANS ("Channel panning"), {-1.0, 1.0}, 0.0)
         , volume (c, TRANS ("Channel volume"), {0.0, 1.0}, 0.8)
         , insert (c, TRANS ("Mixer insert"), {0.0, 32.0}, 1.0, 0.0, 6.0)
@@ -426,12 +427,11 @@ public:
                 return;
             }
 
-            Channel channel = getChannel();
-            channel.setMuted (!channel.isMuted(), context.beginEdit (TRANS ("Mute channel")));
+            context.toggleChannel (channelId, context.beginEdit (TRANS ("Mute channel")));
         };
         ToggleSweep::add (
-            mute, "mute", [this] { return getChannel().isMuted(); },
-            [this] { getChannel().setMuted (!getChannel().isMuted(), context.continueEdit()); });
+            mute, "mute", [this] { return !context.isChannelHeard (channelId); },
+            [this] { context.toggleChannel (channelId, context.continueEdit()); });
         pan.textFromValueFunction = formatPan;
         pan.onEdit = [this] (float value, juce::UndoManager* undo) { getChannel().setPan (value, undo); };
         volume.textFromValueFunction = formatFader;
@@ -519,7 +519,7 @@ public:
     {
         const Channel channel = getChannel();
         selected = context.getSelectedChannel() == channel;
-        mute.setToggleState (!channel.isMuted(), juce::dontSendNotification);
+        mute.setToggleState (context.isChannelHeard (channelId), juce::dontSendNotification);
         refreshValues();
         insert.showValue (channel.getMixerInsert());
         if (!name.isBeingEdited())
@@ -620,7 +620,10 @@ public:
     }
 
 private:
-    void showNameColour() { name.setColour (juce::Label::textColourId, findColour (getChannel().isMuted() ? themeTextDim : themeText)); }
+    void showNameColour()
+    {
+        name.setColour (juce::Label::textColourId, findColour (context.isChannelHeard (channelId) ? themeText : themeTextDim));
+    }
 
     Channel getChannel() const { return context.project.findChannel (channelId); }
 
@@ -744,7 +747,7 @@ private:
                 row.context.selectInsert (freeInsert);
             },
             freeInsert > 0);
-        addMenuItem (menu, TRANS ("Solo"), [] (ChannelRow& row) { row.context.toggleChannelSolo (row.channelId); });
+        addMenuItem (menu, TRANS ("Solo in this pattern"), [] (ChannelRow& row) { row.context.toggleChannelSolo (row.channelId); });
     }
 
     void addChannelItems (juce::PopupMenu& menu)
@@ -764,6 +767,7 @@ private:
         addMenuItem (menu, TRANS ("Move down"), [] (ChannelRow& row) { row.move (1); }, channels.back().getId() != channelId);
         if (isInOtherPattern (context.project, context.getSelectedPattern(), channelId))
         {
+            addMenuItem (menu, TRANS ("Make unique"), [] (ChannelRow& row) { makeChannelUnique (row.context, row.channelId); });
             addMenuItem (menu, TRANS ("Remove from this pattern"), [] (ChannelRow& row) { row.askToDelete(); }, true, TRANS ("Del"));
             addMenuItem (menu, TRANS ("Delete from all patterns"), [] (ChannelRow& row) { row.askToDelete (true); });
             return;
@@ -1398,6 +1402,7 @@ void ChannelRack::mouseDrag (const juce::MouseEvent& event)
     if (timelineDrag == TimelineDrag::None || !pattern.isValid())
         return;
 
+    scrollTimelineAtEdge (event);
     timelineTipPosition = event.position;
     if (timelineDrag == TimelineDrag::Loop)
     {
@@ -1407,7 +1412,8 @@ void ChannelRack::mouseDrag (const juce::MouseEvent& event)
         return;
     }
 
-    const juce::int64 tick = grid.xToTick (event.position.x - static_cast<float> (kInfoWidth));
+    const float x = juce::jlimit (0.0f, juce::jmax (0.0f, getVisibleStepWidth()), event.position.x - static_cast<float> (kInfoWidth));
+    const juce::int64 tick = grid.xToTick (x);
     const juce::int64 target = juce::jmin (pattern.getLengthTicks() - 1, event.mods.isAltDown() ? tick : grid.snapNearest (tick));
     context.setPlayMode (PlayMode::Pattern);
     context.engine.setPositionTicks (target);
@@ -1823,10 +1829,12 @@ void ChannelRack::itemDragExit (const SourceDetails&)
 void ChannelRack::itemDropped (const SourceDetails& details)
 {
     const Drop target = findDrop (details);
-    const std::optional<Asset> asset = Asset::fromDescription (details.description);
+    std::optional<Asset> asset = Asset::fromDescription (details.description);
     itemDragExit (details);
     if (!asset.has_value())
         return;
+
+    asset->sharesChannel = juce::ModifierKeys::currentModifiers.isShiftDown();
 
     dropAsset (*asset, target, context.beginEdit (target.replace ? TRANS ("Replace instrument") : TRANS ("Add channel")));
 }
@@ -2138,6 +2146,24 @@ void ChannelRack::scrollWhilePulling()
     pullLength();
 }
 
+void ChannelRack::scrollTimelineAtEdge (const juce::MouseEvent& event)
+{
+    float step = 0.0f;
+    if (event.mouseWasDraggedSinceMouseDown())
+    {
+        const juce::Rectangle<float> area (static_cast<float> (kInfoWidth), static_cast<float> (kHeaderHeight), getVisibleStepWidth(),
+                                           static_cast<float> (kRulerHeight));
+        step = timelineScroller.getStep (area, event.mouseDownPosition, event.position).x;
+    }
+
+    const bool scrolls = !juce::approximatelyEqual (step, 0.0f);
+    beginDragAutoRepeat (scrolls ? EdgeScroller::kRepeatMs : 0);
+    if (scrolls)
+    {
+        setStepScroll (stepScroll + step);
+    }
+}
+
 void ChannelRack::pullLength()
 {
     Pattern pattern = context.getSelectedPattern();
@@ -2269,6 +2295,7 @@ void ChannelRack::showAddMenu()
                                                                info.displayName}] { choose (asset); });
     }
 
+    addPackMenu (menu, choose);
     addPluginMenu (menu, Asset::Kind::Instrument, choose);
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (addButton));
 }

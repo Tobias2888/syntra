@@ -103,6 +103,49 @@ TEST_CASE ("Export can normalize and split into stems", "[io][export]")
     CHECK (maxError < 1.0e-4f); // 24-bit files
 }
 
+TEST_CASE ("A solo in a pattern is heard in the export and its stems", "[io][export][solo]")
+{
+    const std::unique_ptr<Project> project = twoChannelProject();
+    const std::vector<Channel> channels = project->getChannels();
+    Channel lead = channels.back();
+    Pattern pattern = project->getCurrentPattern();
+    io::ExportOptions options = patternOptions (io::ExportFormat::Wav);
+    const auto render = [&] (const Project& source)
+    {
+        juce::AudioBuffer<float> audio;
+        REQUIRE (io::renderToBuffer (source, options.render, audio).wasOk());
+        return audio;
+    };
+    const auto isSame = [] (const juce::AudioBuffer<float>& a, const juce::AudioBuffer<float>& b)
+    {
+        float difference = 0.0f;
+        for (int i = 0; i < juce::jmin (a.getNumSamples(), b.getNumSamples()); ++i)
+        {
+            difference = juce::jmax (difference, std::abs (a.getSample (0, i) - b.getSample (0, i)));
+        }
+        return difference < 1.0e-5f;
+    };
+
+    const juce::AudioBuffer<float> both = render (*project);
+    Project onlyLead (project->getStateCopy());
+    onlyLead.getChannels().front().setMuted (true, nullptr);
+    const juce::AudioBuffer<float> expected = render (onlyLead);
+    CHECK_FALSE (isSame (both, expected));
+
+    lead.setMuted (GENERATE (false, true), nullptr);
+    pattern.getNoteList (lead.getId(), false, nullptr).setSolo (true, nullptr);
+    CHECK (isSame (render (*project), expected));
+
+    options.stems = true;
+    const juce::File target = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("solo.wav");
+    for (const io::ExportPart& part : io::planExport (*project, options, target))
+    {
+        const juce::AudioBuffer<float> stem = render (*io::createExportProject (*project, part));
+        const bool isLead = part.insert == lead.getMixerInsert();
+        CHECK ((isLead ? isSame (stem, expected) : stem.getMagnitude (0, stem.getNumSamples()) < 1.0e-5f));
+    }
+}
+
 TEST_CASE ("MP3 and M4A export through ffmpeg", "[io][export][ffmpeg]")
 {
     if (!io::findFfmpeg().existsAsFile())

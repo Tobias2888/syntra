@@ -324,7 +324,7 @@ void copyToPattern (const Pattern& source, const juce::String& sourceChannelId, 
     for (int i = 0; i < from.getNumProperties(); ++i)
     {
         const juce::Identifier property = from.getPropertyName (i);
-        if (property != ids::channelId)
+        if (property != ids::channelId && (property != ids::solo || source == target))
         {
             to.setProperty (property, from[property], undo);
         }

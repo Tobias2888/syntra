@@ -13,6 +13,7 @@ inline constexpr std::array<juce::uint32, 8> kPatternColours{0xff5fa8d3, 0xffe07
 juce::PopupMenu createColourMenu (const std::vector<juce::uint32>& colours, const std::function<void (juce::Colour)>& onChoose);
 void deleteChannel (UiContext& context, const juce::String& channelId);
 void deletePattern (UiContext& context, const juce::String& patternId);
+void makeChannelUnique (UiContext& context, const juce::String& channelId);
 void askToDeleteChannel (UiContext& context, const juce::String& channelId, std::function<void()> beforeDelete = {});
 void removeChannelFromPattern (UiContext& context, const juce::String& channelId);
 void askToRemoveChannel (UiContext& context, const juce::String& channelId, std::function<void()> beforeRemove = {});

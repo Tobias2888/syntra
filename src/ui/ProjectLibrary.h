@@ -25,6 +25,7 @@ public:
     explicit ProjectLibrary (juce::PropertiesFile& file);
 
     juce::StringArray getRecents() const;
+    void addSongsFrom (const juce::StringArray& folders);
     void removeRecent (const juce::String& path);
     void remove (const juce::String& path);
     void rename (const juce::String& path, const juce::String& newPath);

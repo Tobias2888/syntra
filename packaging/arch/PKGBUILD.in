@@ -8,7 +8,7 @@ pkgdesc="SYNTRA: pattern-based digital audio workstation with piano roll, mixer 
 arch=('x86_64')
 url="https://github.com/Tobias2888/syntra"
 license=('AGPL-3.0-only')
-depends=('alsa-lib' 'freetype2' 'fontconfig' 'libx11' 'libxext' 'libxinerama' 'libxrandr' 'libxcursor' 'libxcomposite'
+depends=('alsa-lib' 'freetype2' 'fontconfig' 'libx11' 'libxext' 'libxinerama' 'libxrandr' 'libxcursor' 'libxi' 'libxcomposite'
          'libglvnd' 'curl' 'hicolor-icon-theme' 'shared-mime-info')
 optdepends=('jack: JACK audio (or pipewire-jack)'
             'ffmpeg: MP3 and M4A export')

@@ -30,6 +30,7 @@ namespace
         menuSaveAs,
         menuImport,
         menuExport,
+        menuPacks,
         menuDemo,
         menuChooseCover,
         menuRemoveCover,
@@ -54,6 +55,7 @@ namespace
         menuResetLayout,
         menuSettings,
         menuGuide,
+        menuLogs,
         menuAbout
     };
 
@@ -115,6 +117,7 @@ MainComponent::MainComponent (Project& project, EngineFacade& engine)
     effectWindows.onKeyStateChanged = [this] (bool isKeyDown) { return keyStateChanged (isKeyDown); };
     context.openEffect = [this] (int insert, int slot) { effectWindows.open ({{}, insert, slot}); };
     context.openInstrument = [this] (const juce::String& channelId) { effectWindows.open ({channelId}); };
+    context.showPackMaker = [this] (const juce::String& packId) { showPackMaker (packId); };
     context.showPluginSettings = [this] { showSettings (SettingsView::Page::Plugins); };
     context.findRecordingFolder = [this] { return preferences.getActiveProjectFolder().getChildFile (kRecordingsFolder); };
     context.showAudioSettings = [this] { showSettings (SettingsView::Page::Audio); };
@@ -143,6 +146,7 @@ MainComponent::MainComponent (Project& project, EngineFacade& engine)
 
 MainComponent::~MainComponent()
 {
+    packWindow.deleteAndZero();
     exportWindow.deleteAndZero();
     settingsWindow.deleteAndZero();
     if (mcp::getUiBridge() == this)
@@ -209,6 +213,7 @@ void MainComponent::resume() { mcp::setUiBridge (this); }
 
 void MainComponent::suspend()
 {
+    packWindow.deleteAndZero();
     settingsWindow.deleteAndZero();
     for (const std::pair<const int, juce::String>& held : heldKeys)
     {
@@ -487,6 +492,7 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
         menu.addSeparator();
         menu.addItem (createMenuItem (TRANS ("Import..."), "Ctrl+I").setID (menuImport).setEnabled (fileActions.import != nullptr));
         menu.addItem (createMenuItem (TRANS ("Export..."), "Ctrl+E").setID (menuExport));
+        menu.addItem (menuPacks, TRANS ("Pack maker..."));
         menu.addSeparator();
         menu.addItem (menuChooseCover, TRANS ("Choose cover image..."), fileActions.chooseCover != nullptr);
         menu.addItem (menuRemoveCover, TRANS ("Remove cover image"), hasCover (context.project));
@@ -528,6 +534,7 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
     if (index == 3)
     {
         menu.addItem (menuGuide, TRANS ("Quick guide"), fileActions.startGuide != nullptr);
+        menu.addItem (menuLogs, TRANS ("Show log files"), fileActions.showLogs != nullptr);
         menu.addSeparator();
         menu.addItem (menuAbout, TRANS ("About SYNTRA"), fileActions.showAbout != nullptr);
     }
@@ -565,6 +572,9 @@ void MainComponent::menuItemSelected (int itemId, int)
         return;
     case menuExport:
         showExport();
+        return;
+    case menuPacks:
+        showPackMaker ({});
         return;
     case menuDemo:
         juce::NullCheckedInvocation::invoke (fileActions.openDemo);
@@ -625,6 +635,9 @@ void MainComponent::menuItemSelected (int itemId, int)
         return;
     case menuGuide:
         juce::NullCheckedInvocation::invoke (fileActions.startGuide);
+        return;
+    case menuLogs:
+        juce::NullCheckedInvocation::invoke (fileActions.showLogs);
         return;
     case menuAbout:
         juce::NullCheckedInvocation::invoke (fileActions.showAbout);
@@ -710,6 +723,20 @@ void MainComponent::showSettings (SettingsView::Page page)
     options.useNativeTitleBar = true;
     options.resizable = false;
     settingsWindow = options.launchAsync();
+}
+
+PackMaker* MainComponent::showPackMaker (const juce::String& packId)
+{
+    if (packWindow == nullptr)
+    {
+        packWindow = PackMaker::launch (context, *this, packId);
+    }
+    else if (packId.isNotEmpty())
+    {
+        static_cast<PackMaker*> (packWindow->getContentComponent())->showPack (packId);
+    }
+    packWindow->toFront (true);
+    return static_cast<PackMaker*> (packWindow->getContentComponent());
 }
 
 void MainComponent::showExport()

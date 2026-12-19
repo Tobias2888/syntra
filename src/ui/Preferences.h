@@ -48,6 +48,10 @@ struct Preferences
     bool mergesFolders = false;
     RecordingOptions recording;
     bool runsMcp = false;
+    int autosaveMinutes = 2;
+    bool sendsCrashReports = false;
+    bool knowsCrashReports = false;
+    bool asksAfterCrash = true;
 
     static juce::File getDefaultProjectFolder();
     static bool isFolderAvailable (const juce::File& folder);
@@ -58,8 +62,10 @@ struct Preferences
     static Preferences load (const juce::PropertiesFile& file);
     void store (juce::PropertiesFile& file) const;
     Language getLanguage() const;
+    bool canSendCrashReports() const { return sendsCrashReports && knowsCrashReports; }
 };
 
+constexpr int kLongestAutosaveMinutes = 120;
 constexpr int kMinimumWindowWidth = 1180;
 constexpr int kMinimumWindowHeight = 700;
 

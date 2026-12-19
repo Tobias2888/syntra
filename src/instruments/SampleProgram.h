@@ -45,6 +45,7 @@ struct SampleRegion
     float left = 1.0f;
     float right = 1.0f;
     int chokeGroup = 0;
+    bool playsToEnd = false;
     ProgramEnvelope volume;
     ProgramEnvelope modulation;
     float modulationToPitch = 0.0f;
@@ -67,5 +68,6 @@ struct SampleProgram
     float gain = 1.0f;
     int lowestKey = 127;
     int highestKey = 0;
+    double tailSeconds = 0.0;
 };
 } // namespace syntra

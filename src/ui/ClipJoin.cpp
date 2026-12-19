@@ -268,6 +268,9 @@ namespace
             lastFade = target.keepsFadeOut ? clip.getFadeOut() : lastFade;
             for (const NoteList& list : source.getNoteLists())
             {
+                if (!source.isHeard (list, false))
+                    continue;
+
                 addNotes (getJoinedList (pattern, list, undo), list.getNotes(), target, undo);
             }
         }

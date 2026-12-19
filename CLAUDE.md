@@ -6,7 +6,8 @@ Read `docs/PLAN.md` first. It is the source of truth. Two sessions work in paral
 
 ## Protocol (short version of PLAN §4)
 - Start of every task: `git fetch && git rebase origin/main`, `gh issue list --label for-<A|B>`, read `docs/status/A.md` and `docs/status/B.md`.
-- Work on branches `a/<topic>` / `b/<topic>`. There is no CI (no GitHub workflows): before merging, build and run the full
+- Work on branches `a/<topic>` / `b/<topic>`. There is no CI (the only GitHub workflow builds
+  release packages, started by hand, without tests): before merging, build and run the full
   `ctest` locally, and the `rtsan` preset's tests when audio-thread code changed. Then open a PR, say in its body what was
   run, and merge it with `gh pr merge <pr> --squash --delete-branch`. Never push to `main` directly.
 - The repo is public: commit with your GitHub noreply email (`git config user.email <id>+<login>@users.noreply.github.com`).
@@ -21,6 +22,8 @@ No allocation, no locks, no file/network I/O, no logging inside `processBlock` o
 ## Conventions
 - C++20, namespace `syntra`, PPQ = 960 ticks, parameters normalized 0..1 in the model.
 - Parameter IDs of built-in processors are permanent: never rename, only add.
+- Every change to what a saved or exported file contains needs a new version class, and old ones are never edited:
+  see `docs/FILE_FORMATS.md`.
 - Project files: `.snt`. Never commit samples or plugin binaries (they go to `content/cache/`, gitignored).
 - clang-format before committing. Tests with Catch2; every PR adds or updates tests.
 

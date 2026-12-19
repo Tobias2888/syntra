@@ -1,5 +1,6 @@
 #include "ui/ObjectActions.h"
 
+#include "io/ProjectFile.h"
 #include "ui/ChannelActions.h"
 
 namespace syntra
@@ -111,6 +112,21 @@ void removeChannelFromPattern (UiContext& context, const juce::String& channelId
 
     selectNeighbour (context, channelId);
     removeFromPattern (pattern, channelId, context.beginEdit (TRANS ("Remove from this pattern")));
+}
+
+void makeChannelUnique (UiContext& context, const juce::String& channelId)
+{
+    const Pattern pattern = context.getSelectedPattern();
+    const Channel channel = context.project.findChannel (channelId);
+    if (!channel.isValid() || !isInPattern (pattern, channelId) || !isInOtherPattern (context.project, pattern, channelId))
+        return;
+
+    juce::UndoManager* undo = context.beginEdit (TRANS ("Make unique"));
+    io::storeProcessorStates (context.project, context.engine);
+    const Channel copy = cloneChannel (context.project, channel, undo);
+    copyToPattern (pattern, channelId, pattern, copy.getId(), undo);
+    removeFromPattern (pattern, channelId, undo);
+    context.selectChannel (copy.getId());
 }
 
 void deleteChannel (UiContext& context, const juce::String& channelId)

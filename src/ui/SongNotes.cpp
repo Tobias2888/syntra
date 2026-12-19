@@ -107,7 +107,7 @@ std::vector<SongNote> collectSongNotes (const Project& project)
         for (const NoteList& list : pattern.getNoteLists())
         {
             const std::map<juce::String, Channel>::const_iterator channel = channels.find (list.getChannelId());
-            if (channel == channels.end() || channel->second.isMuted())
+            if (channel == channels.end() || !pattern.isHeard (list, channel->second.isMuted()))
                 continue;
 
             const bool drum = melodic.count (channel->first) == 0;

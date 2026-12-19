@@ -136,7 +136,8 @@ public:
         g.drawText (title, area.removeFromTop (46), juce::Justification::centred);
         g.setColour (findColour (themeTextDim));
         g.setFont (juce::FontOptions (16.0f));
-        g.drawFittedText (text, area.removeFromTop (52).reduced (90, 0), juce::Justification::centredTop, 2, 1.0f);
+        g.drawFittedText (text, area.removeFromTop (choices.empty() ? 84 : 52).reduced (90, 0), juce::Justification::centredTop,
+                          choices.empty() ? 4 : 2, 1.0f);
     }
 
     void resized() override
@@ -157,8 +158,13 @@ private:
     std::vector<std::unique_ptr<Choice>> choices;
 };
 
-WelcomeView::WelcomeView (const Preferences& initial)
-    : preferences (initial), nextButton (TRANS ("Next")), backButton (TRANS ("Back")), skipButton (TRANS ("Skip"))
+WelcomeView::WelcomeView (const Preferences& initial, bool onlyReports)
+    : preferences (initial)
+    , asksOnlyForReports (onlyReports)
+    , page (onlyReports ? Page::Reports : Page::Look)
+    , nextButton (TRANS ("Next"))
+    , backButton (TRANS ("Back"))
+    , skipButton (TRANS ("Skip"))
 {
     setOpaque (true);
     setWantsKeyboardFocus (true);
@@ -209,8 +215,17 @@ WelcomeView::WelcomeView (const Preferences& initial)
     pages.push_back (std::move (keys));
 
     pages.push_back (std::make_unique<PageView> (
+        TRANS ("Help us improve SYNTRA"),
+        TRANS ("If SYNTRA ever crashes, it can send us a short technical report so we can fix the problem. Your songs and sounds are never "
+               "part of it. You can change this at any time in the settings.")));
+    reportsSwitch.setButtonText (TRANS ("Send crash reports when SYNTRA crashes"));
+    reportsSwitch.setToggleState (preferences.sendsCrashReports, juce::dontSendNotification);
+    reportsSwitch.setWantsKeyboardFocus (false);
+    reportsSwitch.onClick = [this] { preferences.sendsCrashReports = reportsSwitch.getToggleState(); };
+
+    pages.push_back (std::make_unique<PageView> (
         TRANS ("Start quick guide?"),
-        TRANS ("It shows you around in about three minutes, with a song to play with. You can also start it later in the Help menu.")));
+        TRANS ("It shows you around in about six minutes, with a song to play with. You can also start it later in the Help menu.")));
 
     for (const std::unique_ptr<PageView>& view : pages)
     {
@@ -221,6 +236,9 @@ WelcomeView::WelcomeView (const Preferences& initial)
         button->setWantsKeyboardFocus (false);
         addAndMakeVisible (*button);
     }
+    addChildComponent (reportsSwitch);
+    position = static_cast<float> (page);
+    slideFrom = position;
     nextButton.onClick = [this] { next(); };
     backButton.onClick = [this] { back(); };
     skipButton.onClick = [this] { finish (false); };
@@ -244,8 +262,18 @@ void WelcomeView::chooseKeymap (Keymap keymap)
     refresh();
 }
 
+void WelcomeView::setSendsReports (bool shouldSend)
+{
+    preferences.sendsCrashReports = shouldSend;
+    reportsSwitch.setToggleState (shouldSend, juce::dontSendNotification);
+}
+
 void WelcomeView::chooseOther()
 {
+    if (page == Page::Reports)
+    {
+        setSendsReports (!preferences.sendsCrashReports);
+    }
     if (page == Page::Look)
     {
         chooseTheme (preferences.theme == ThemeLibrary::kLightId ? ThemeLibrary::kDarkId : ThemeLibrary::kLightId);
@@ -263,7 +291,8 @@ void WelcomeView::refresh()
     const bool asksForGuide = page == Page::Guide;
     nextButton.setButtonText (asksForGuide ? TRANS ("Yes") : TRANS ("Next"));
     skipButton.setVisible (asksForGuide);
-    backButton.setVisible (page != Page::Look);
+    reportsSwitch.setVisible (page == Page::Reports);
+    backButton.setVisible (page != Page::Look && !asksOnlyForReports);
     resized();
     repaint();
 }
@@ -278,6 +307,11 @@ void WelcomeView::showPage (Page newPage)
 
 void WelcomeView::next()
 {
+    if (asksOnlyForReports)
+    {
+        finish (false);
+        return;
+    }
     if (page == Page::Guide)
     {
         finish (true);
@@ -289,7 +323,7 @@ void WelcomeView::next()
 
 void WelcomeView::back()
 {
-    if (page != Page::Look)
+    if (page != Page::Look && !asksOnlyForReports)
     {
         showPage (static_cast<Page> (static_cast<int> (page) - 1));
     }
@@ -301,6 +335,7 @@ void WelcomeView::finish (bool startsGuide)
         return;
 
     preferences.isSetUp = true;
+    preferences.knowsCrashReports = true;
     juce::NullCheckedInvocation::invoke (onFinished, preferences, startsGuide);
 }
 
@@ -367,12 +402,13 @@ void WelcomeView::paint (juce::Graphics& g)
                                 barWidth * 0.6f, height + 6.0f, 3.0f);
     }
 
-    for (int i = 0; i < static_cast<int> (pages.size()); ++i)
+    const int numDots = asksOnlyForReports ? 0 : static_cast<int> (pages.size());
+    for (int i = 0; i < numDots; ++i)
     {
         const bool active = i == static_cast<int> (page);
-        const juce::Rectangle<float> dot =
-            juce::Rectangle<float> (active ? 22.0f : 8.0f, 8.0f)
-                .withCentre ({static_cast<float> (dotsArea.getCentreX() + (i - 1) * 26), static_cast<float> (dotsArea.getCentreY())});
+        const juce::Rectangle<float> dot = juce::Rectangle<float> (active ? 22.0f : 8.0f, 8.0f)
+                                               .withCentre ({static_cast<float> (dotsArea.getCentreX() + i * 26 - (numDots - 1) * 13),
+                                                             static_cast<float> (dotsArea.getCentreY())});
         g.setColour (findColour (active ? themeAccent : themeOutline));
         g.fillRoundedRectangle (dot, 4.0f);
     }
@@ -394,6 +430,9 @@ void WelcomeView::resized()
     {
         nextButton.setBounds (footer.removeFromRight (kNextWidth));
     }
+    reportsSwitch.setSize (reportsSwitch.getWidth(), kFooterHeight);
+    reportsSwitch.changeWidthToFitText();
+    reportsSwitch.setCentrePosition (getWidth() / 2, pageBottom - 125);
     backButton.setBounds (footer.removeFromLeft (kBackWidth));
     placePages();
 }

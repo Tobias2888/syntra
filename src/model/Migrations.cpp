@@ -1,27 +1,29 @@
 #include "model/Migrations.h"
 
 #include "model/Ids.h"
+#include "model/versions/ProjectVersion2.h"
+#include "model/versions/ProjectVersion3.h"
 
 namespace syntra
 {
+const FileFormat& getProjectFormat()
+{
+    static const FileFormat format = []
+    {
+        std::vector<std::unique_ptr<FileVersion>> versions;
+        versions.push_back (std::make_unique<ProjectVersion2>());
+        versions.push_back (std::make_unique<ProjectVersion3>());
+        return FileFormat (ids::PROJECT, ids::schemaVersion, std::move (versions));
+    }();
+    jassert (format.getCurrentVersion() == kSchemaVersion);
+    return format;
+}
+
 juce::Result migrateProject (juce::ValueTree& project)
 {
     if (!project.hasType (ids::PROJECT))
         return juce::Result::fail ("Not a SYNTRA project (root element is '" + project.getType().toString() + "')");
 
-    const int version = project.getProperty (ids::schemaVersion, 0);
-
-    if (version > kSchemaVersion)
-        return juce::Result::fail ("This project was saved by a newer SYNTRA version (schema " + juce::String (version) +
-                                   ", this build supports " + juce::String (kSchemaVersion) + "). Please update SYNTRA.");
-
-    if (version < 1)
-        return juce::Result::fail ("Unknown project schema version " + juce::String (version));
-
-    // Future steps go here, e.g.:
-    // if (version < 2) { ...transform tree...; project.setProperty (ids::schemaVersion, 2, nullptr); }
-
-    project.setProperty (ids::schemaVersion, kSchemaVersion, nullptr);
-    return juce::Result::ok();
+    return getProjectFormat().upgrade (project);
 }
 } // namespace syntra

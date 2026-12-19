@@ -88,6 +88,7 @@ private:
     void buildMixer (const Project&, RenderSnapshot&);
     void prepareStretches (const RenderSnapshot& snap);
     bool hasUnmutedClips (const Project& view);
+    bool hasUnmutedLists (const Project& view, const ChannelPlayMap& channels);
     void buildAudioClips (const Project&, const std::map<int, int>& insertPos, RenderSnapshot&);
     void changeListenerCallback (juce::ChangeBroadcaster*) override { triggerAsyncUpdate(); }
     void buildAutomations (const Project&, const ChannelPlayMap&, const std::map<int, int>& insertPos, RenderSnapshot&);
@@ -165,6 +166,7 @@ private:
 
     juce::SharedResourcePointer<AudioSources> audioSources;
     std::set<juce::String> mutedClips;
+    std::set<juce::String> mutedLists;
     AudioDevices deviceManager;
     Renderer renderer;
     // ---- recording knob movements into automation (message thread) ----

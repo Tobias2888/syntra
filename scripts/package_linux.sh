@@ -59,7 +59,7 @@ Version: $version
 Architecture: amd64
 Maintainer: SYNTRA contributors <https://github.com/Tobias2888/syntra/issues>
 Installed-Size: $(installed_size "$pkgroot/usr")
-Depends: libasound2t64 | libasound2, libfreetype6, libfontconfig1, libx11-6, libxext6, libxinerama1, libxrandr2, libxcursor1, libxcomposite1, libgl1, libcurl4t64 | libcurl4, hicolor-icon-theme, shared-mime-info
+Depends: libasound2t64 | libasound2, libfreetype6, libfontconfig1, libx11-6, libxext6, libxinerama1, libxrandr2, libxcursor1, libxi6, libxcomposite1, libgl1, libcurl4t64 | libcurl4, hicolor-icon-theme, shared-mime-info
 Recommends: ffmpeg
 Suggests: jackd | pipewire-jack
 Section: sound
@@ -91,7 +91,7 @@ rmdir "$pkgroot/usr/share/doc"
     echo "license = AGPL-3.0-only"
     echo "provides = syntra"
     echo "conflicts = syntra"
-    for d in alsa-lib freetype2 fontconfig libx11 libxext libxinerama libxrandr libxcursor libxcomposite \
+    for d in alsa-lib freetype2 fontconfig libx11 libxext libxinerama libxrandr libxcursor libxi libxcomposite \
              libglvnd curl hicolor-icon-theme shared-mime-info; do
         echo "depend = $d"
     done
@@ -101,7 +101,7 @@ rmdir "$pkgroot/usr/share/doc"
 chmod 644 "$pkgroot/.PKGINFO"
 meta=(.PKGINFO)
 if command -v bsdtar > /dev/null; then   # .MTREE lets `pacman -Qkk` check the files; pacman installs without it
-    (cd "$pkgroot" && LANG=C bsdtar -czf .MTREE --format=mtree \
+    (cd "$pkgroot" && LANG=C bsdtar -czf .MTREE --uid 0 --gid 0 --format=mtree \
         --options='!all,use-set,type,uid,gid,mode,time,size,md5,sha256,link' .PKGINFO usr)
     meta+=(.MTREE)
 else
