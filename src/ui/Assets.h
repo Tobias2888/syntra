@@ -20,6 +20,7 @@ struct Asset
     Kind kind;
     juce::String value;
     juce::String name;
+    bool sharesChannel = false;
 
     juce::var toDescription() const;
     static std::optional<Asset> fromDescription (const juce::var& description);

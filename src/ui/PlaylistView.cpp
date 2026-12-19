@@ -33,6 +33,7 @@ namespace
     constexpr int kPickerWidth = 128;
     constexpr int kPickerRowHeight = 40;
     constexpr int kRulerHeight = 22;
+    constexpr float kSoloBadgeWidth = 28.0f;
     constexpr int kTrackHeaderWidth = 112;
     constexpr int kScrollBarSize = 12;
     constexpr float kClipHeaderHeight = 14.0f;
@@ -136,6 +137,11 @@ public:
             viewport->autoScroll (position.x, position.y, kPickerRowHeight / 2, kDragScrollSpeed);
         }
         dropRow = getDropRow (details.localPosition.y);
+        dropPosition = details.localPosition.toFloat();
+        const std::optional<Asset> asset = Asset::fromDescription (details.description);
+        const bool isChannel = asset.has_value() && asset->kind == Asset::Kind::Channel;
+        const bool isShared = juce::ModifierKeys::currentModifiers.isShiftDown();
+        dropText = !isChannel ? juce::String() : (isShared ? TRANS ("Same channel") : TRANS ("Shift: same channel"));
         repaint();
     }
 
@@ -147,10 +153,11 @@ public:
 
     void itemDropped (const SourceDetails& details) override
     {
-        const std::optional<Asset> asset = Asset::fromDescription (details.description);
+        std::optional<Asset> asset = Asset::fromDescription (details.description);
         itemDragExit (details);
         if (asset.has_value())
         {
+            asset->sharesChannel = juce::ModifierKeys::currentModifiers.isShiftDown();
             addAssets ({*asset}, getDropRow (details.localPosition.y));
         }
     }
@@ -177,7 +184,12 @@ public:
             g.fillRoundedRectangle (area, 4.0f);
             g.setColour (findColour (isSelected ? themeText : themeTextDim));
             g.setFont (juce::FontOptions (12.0f, isSelected ? juce::Font::bold : juce::Font::plain));
-            g.drawText (pattern.getName(), area.reduced (8.0f, 2.0f).withHeight (15.0f), juce::Justification::centredLeft);
+            juce::Rectangle<float> title = area.reduced (8.0f, 2.0f).withHeight (15.0f);
+            if (pattern.hasSolo())
+            {
+                paintSoloBadge (g, title.removeFromRight (kSoloBadgeWidth));
+            }
+            g.drawText (pattern.getName(), title, juce::Justification::centredLeft);
 
             const juce::Rectangle<float> notes = area.reduced (8.0f, 3.0f).withTrimmedTop (15.0f);
             drawPatternNotes (g, pattern, notes, static_cast<double> (notes.getWidth()) / static_cast<double> (pattern.getLengthTicks()), 0,
@@ -203,6 +215,7 @@ public:
                 g.setFont (juce::FontOptions (12.0f));
                 g.drawText (TRANS ("New pattern"), area, juce::Justification::centred);
             }
+            drawCursorTip (g, getLocalBounds(), dropPosition, dropText, *this);
         }
         deletions.paint (g);
         if (insertion.has_value())
@@ -287,6 +300,17 @@ public:
     }
 
 private:
+    void paintSoloBadge (juce::Graphics& g, juce::Rectangle<float> area) const
+    {
+        const juce::Graphics::ScopedSaveState state (g);
+        const juce::Colour colour = findColour (themeAccent);
+        g.setColour (colour);
+        g.fillRoundedRectangle (area.reduced (0.0f, 1.0f), 3.0f);
+        g.setColour (colour.contrasting (0.9f));
+        g.setFont (juce::FontOptions (9.5f, juce::Font::bold));
+        g.drawText (TRANS ("Solo"), area, juce::Justification::centred);
+    }
+
     int getDropRow (int y) const { return juce::jlimit (0, static_cast<int> (getListedPatterns (context.project).size()), y / kPickerRowHeight); }
 
     void addAssets (const std::vector<Asset>& assets, int row)
@@ -410,6 +434,8 @@ private:
     PopupBox propertiesBox;
     std::optional<int> insertion;
     std::optional<int> dropRow;
+    juce::Point<float> dropPosition;
+    juce::String dropText;
     juce::Image dragImage;
     int dragY = 0;
     DeletionEffect deletions{*this};
@@ -872,8 +898,9 @@ public:
 
     bool scrollAtEdge (const juce::MouseEvent& event)
     {
-        const bool resizes = drag == Drag::Resize || drag == Drag::ResizeLeft;
-        if (!resizes && drag != Drag::Move && drag != Drag::Marquee && drag != Drag::Paint)
+        const bool onRuler = drag == Drag::Loop || drag == Drag::Seek;
+        const bool sideways = onRuler || drag == Drag::Resize || drag == Drag::ResizeLeft;
+        if (!sideways && drag != Drag::Move && drag != Drag::Marquee && drag != Drag::Paint)
             return false;
 
         juce::Point<float> step;
@@ -881,11 +908,11 @@ public:
         {
             step = edgeScroller.getStep (getClipArea().toFloat(), event.mouseDownPosition, event.position);
         }
-        step.y = resizes ? 0.0f : step.y;
+        step.y = sideways ? 0.0f : step.y;
         beginDragAutoRepeat (step.isOrigin() ? 0 : EdgeScroller::kRepeatMs);
         if (!step.isOrigin())
         {
-            scrollBy (step, drag == Drag::Marquee);
+            scrollBy (step, onRuler || drag == Drag::Marquee);
         }
         return true;
     }
@@ -997,12 +1024,13 @@ public:
 
     void itemDropped (const SourceDetails& details) override
     {
-        const std::optional<Asset> asset = Asset::fromDescription (details.description);
+        std::optional<Asset> asset = Asset::fromDescription (details.description);
         const int track = getTrackAt (static_cast<float> (details.localPosition.y));
         itemDragExit (details);
         if (!asset.has_value() || track < 0 || !getClipArea().contains (details.localPosition))
             return;
 
+        asset->sharesChannel = juce::ModifierKeys::currentModifiers.isShiftDown();
         addAssetClip (context, *asset, track, getDropTick (details), context.beginEdit (TRANS ("Place clip")));
     }
 
@@ -2692,7 +2720,7 @@ private:
             g.setFont (juce::FontOptions (11.0f, juce::Font::bold));
             const bool altered = canStretch (clip) && std::abs (clip.getSpeed() - 1.0) > 0.004;
             const juce::String title =
-                getClipTitle (pattern, automation, sound) + (altered ? "  " + formatSpeed (clip.getSpeed()) : "") + formatClipGain (clip);
+                getClipTitle (pattern, automation, sound) + (isPattern && pattern.hasSolo() ? "  (" + TRANS ("Solo") + ")" : juce::String()) + (altered ? "  " + formatSpeed (clip.getSpeed()) : "") + formatClipGain (clip);
             const juce::Rectangle<float> menuArea = getClipMenuArea (clip);
             if (!menuArea.isEmpty())
             {

@@ -6,9 +6,11 @@
 #include "engine/TestToneInstrument.h"
 #include "instruments/SampledInstrument.h"
 #include "instruments/Sampler.h"
+#include "io/ProjectFile.h"
 #include "ui/ChannelActions.h"
 #include "ui/ClipActions.h"
 #include "ui/InstrumentSounds.h"
+#include "ui/PackAssets.h"
 
 #include <juce_audio_formats/juce_audio_formats.h>
 
@@ -43,7 +45,7 @@ namespace
 
     juce::String getProcessorType (const Asset& asset)
     {
-        if (InstrumentSound::fromValue (asset.value).has_value())
+        if (InstrumentSound::fromValue (asset.value).has_value() || isPackInstrument (asset.value))
             return makeBuiltinProcessorType (SampledInstrument::kTypeId);
 
         return asset.kind == Asset::Kind::Sound ? makeBuiltinProcessorType (Sampler::kTypeId) : asset.value;
@@ -54,6 +56,10 @@ namespace
         const std::optional<InstrumentSound> sound = InstrumentSound::fromValue (asset.value);
         if (sound.has_value())
             return SampledInstrument::createState (sound->bank, sound->program);
+
+        const std::optional<KeySounds> packSounds = findPackInstrument (asset.value);
+        if (packSounds.has_value())
+            return SampledInstrument::createState (*packSounds);
 
         return asset.kind == Asset::Kind::Sound ? Sampler::createState (juce::File (asset.value)) : juce::String();
     }
@@ -66,15 +72,38 @@ namespace
         }
     }
 
-    Channel createAssetChannel (UiContext& context, const Asset& asset, juce::UndoManager* undo)
+    bool usesSameChannel (const Project& project, const Asset& asset, const Pattern& target)
+    {
+        if (asset.sharesChannel || (target.isValid() && isInPattern (target, asset.value)))
+            return true;
+
+        const std::vector<Pattern> patterns = project.getPatterns();
+        return std::none_of (patterns.begin(), patterns.end(),
+                             [&asset] (const Pattern& pattern) { return isInPattern (pattern, asset.value); });
+    }
+
+    Channel createAssetChannel (UiContext& context, const Asset& asset, const Pattern& target, juce::UndoManager* undo)
     {
         if (asset.kind == Asset::Kind::Channel)
-            return context.project.findChannel (asset.value);
+        {
+            const Channel original = context.project.findChannel (asset.value);
+            if (!original.isValid() || usesSameChannel (context.project, asset, target))
+                return original;
+
+            io::storeProcessorStates (context.project, context.engine);
+            return cloneChannel (context.project, original, undo);
+        }
 
         Channel channel = context.project.addChannel (asset.name, getProcessorType (asset), undo);
         channel.setProcessorState (getProcessorState (asset), undo);
         offerSounds (context, asset);
         return channel;
+    }
+
+    void copyAssetNotes (UiContext& context, const Asset& asset, const Pattern& target, const Channel& channel, juce::UndoManager* undo)
+    {
+        const juce::String source = asset.kind == Asset::Kind::Channel ? asset.value : channel.getId();
+        copyToPattern (context.getSelectedPattern(), source, target, channel.getId(), undo);
     }
 
     void openAsset (UiContext& context, const Asset& asset, const Channel& channel)
@@ -182,11 +211,11 @@ Channel addAssetChannel (UiContext& context, const Asset& asset, juce::UndoManag
 
 Channel addAssetToPattern (UiContext& context, const Asset& asset, const Pattern& pattern, juce::UndoManager* undo)
 {
-    const Channel channel = createAssetChannel (context, asset, undo);
+    const Channel channel = createAssetChannel (context, asset, pattern, undo);
     if (!channel.isValid())
         return channel;
 
-    copyToPattern (context.getSelectedPattern(), channel.getId(), pattern, channel.getId(), undo);
+    copyAssetNotes (context, asset, pattern, channel, undo);
     if (pattern == context.getSelectedPattern())
     {
         context.selectChannel (channel.getId());
@@ -196,7 +225,7 @@ Channel addAssetToPattern (UiContext& context, const Asset& asset, const Pattern
 
 Pattern addAssetPattern (UiContext& context, const Asset& asset, juce::UndoManager* undo)
 {
-    const Channel channel = createAssetChannel (context, asset, undo);
+    const Channel channel = createAssetChannel (context, asset, {}, undo);
     if (!channel.isValid())
         return {};
 
@@ -204,7 +233,7 @@ Pattern addAssetPattern (UiContext& context, const Asset& asset, juce::UndoManag
     Pattern pattern = context.project.addPattern (asset.name, undo);
     pattern.setColour (juce::Colour (kPatternColours[count % kPatternColours.size()]), undo);
     pattern.setLengthTicks (context.getBarTicks(), undo);
-    copyToPattern (context.getSelectedPattern(), channel.getId(), pattern, channel.getId(), undo);
+    copyAssetNotes (context, asset, pattern, channel, undo);
     context.selectPattern (pattern.getId());
     return pattern;
 }

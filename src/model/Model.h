@@ -96,6 +96,8 @@ public:
     juce::String getChannelId() const { return getString (ids::channelId); }
     int getKeySig() const { return getInt (ids::keySig); }
     juce::String getClef() const { return getString (ids::clef, "treble"); }
+    bool isSolo() const { return getBool (ids::solo); }
+    void setSolo (bool v, juce::UndoManager* um);
     void setKeySig (int v, juce::UndoManager* um) { set (ids::keySig, juce::jlimit (-7, 7, v), um); }
     void setClef (const juce::String& v, juce::UndoManager* um) { set (ids::clef, v, um); }
 
@@ -122,6 +124,8 @@ public:
     std::vector<NoteList> getNoteLists() const;
     /** Returns the note list for a channel; creates it when `create` is true. Invalid if missing. */
     NoteList getNoteList (const juce::String& channelId, bool create, juce::UndoManager* um);
+    bool hasSolo() const;
+    bool isHeard (const NoteList& list, bool isChannelMuted) const { return hasSolo() ? list.isSolo() : !isChannelMuted; }
 };
 
 class MidiEffect : public TreeWrapper
@@ -420,6 +424,7 @@ public:
     // ---- channels
     std::vector<Channel> getChannels() const;
     Channel findChannel (const juce::String& id) const;
+    juce::StringArray getSoloedChannelIds() const;
     Channel addChannel (const juce::String& name, const juce::String& processorType, juce::UndoManager*);
     /** Removes the channel and its note lists in all patterns. */
     void removeChannel (const juce::String& id, juce::UndoManager*);

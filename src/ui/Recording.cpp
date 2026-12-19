@@ -7,6 +7,7 @@ namespace syntra
 namespace
 {
     const juce::Identifier kSilencedChannels ("recordingSilenced");
+    const juce::Identifier kSilencedSolos ("recordingSilencedSolos");
     constexpr juce::uint32 kCountInGraceMs = 600;
     constexpr juce::uint32 kStartGraceMs = 600;
     constexpr double kEarlyBeats = 0.5;
@@ -388,13 +389,38 @@ void Recording::silenceOthers()
         silenced.add (channel.getId());
     }
     project.getUiState().setProperty (kSilencedChannels, silenced.joinIntoString (" "), nullptr);
+
+    juce::StringArray solos;
+    for (const Pattern& pattern : project.getPatterns())
+    {
+        for (NoteList& list : pattern.getNoteLists())
+        {
+            if (!list.isSolo() || list.getChannelId() == silencedFor)
+                continue;
+
+            list.setSolo (false, nullptr);
+            solos.add (pattern.getId() + "/" + list.getChannelId());
+        }
+    }
+    project.getUiState().setProperty (kSilencedSolos, solos.joinIntoString (" "), nullptr);
 }
 
 void Recording::restoreOthers()
 {
     juce::ValueTree uiState = project.getUiState();
     const juce::StringArray silenced = juce::StringArray::fromTokens (uiState[kSilencedChannels].toString(), " ", "");
+    const juce::StringArray solos = juce::StringArray::fromTokens (uiState[kSilencedSolos].toString(), " ", "");
     uiState.removeProperty (kSilencedChannels, nullptr);
+    uiState.removeProperty (kSilencedSolos, nullptr);
+    for (const juce::String& solo : solos)
+    {
+        Pattern pattern = project.findPattern (solo.upToFirstOccurrenceOf ("/", false, false));
+        NoteList list = pattern.isValid() ? pattern.getNoteList (solo.fromFirstOccurrenceOf ("/", false, false), false, nullptr) : NoteList();
+        if (list.isValid())
+        {
+            list.setSolo (true, nullptr);
+        }
+    }
     for (const juce::String& id : silenced)
     {
         Channel channel = project.findChannel (id);

@@ -43,6 +43,8 @@ private:
     void changeListenerCallback (juce::ChangeBroadcaster* source) override;
     void buildAssets (const juce::String& filter);
     void buildInstruments (juce::TreeViewItem& category, const juce::String& filter);
+    void addMatchingSounds (juce::TreeViewItem& category, const juce::Array<juce::File>& folders, const juce::String& filter);
+    void buildPacks (juce::TreeViewItem& category, bool showsInstruments, const juce::String& filter);
     void buildPlugins (juce::TreeViewItem& category, Asset::Kind kind, const juce::String& filter);
     void buildProject (const juce::String& filter);
     void chooseFolder();

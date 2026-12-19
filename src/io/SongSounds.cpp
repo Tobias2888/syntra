@@ -14,6 +14,8 @@ namespace
     constexpr int kHashLength = 32;
     const juce::String kIndexEntry ("samples/index.xml");
     const juce::String kSamplerType ("builtin:sampler");
+    const juce::String kKeySoundsType ("builtin:multisampler");
+    constexpr int kNumKeySounds = 12;
     const juce::String kExtra ("EXTRA");
     const juce::String kFile ("file");
 
@@ -67,16 +69,33 @@ namespace
     std::unique_ptr<juce::XmlElement> readSamplerState (const Channel& channel)
     {
         juce::MemoryBlock state;
-        if (channel.getProcessorType() != kSamplerType || !state.fromBase64Encoding (channel.getProcessorState()))
+        const bool hasSounds = channel.getProcessorType() == kSamplerType || channel.getProcessorType() == kKeySoundsType;
+        if (!hasSounds || !state.fromBase64Encoding (channel.getProcessorState()))
             return nullptr;
 
         return juce::AudioProcessor::getXmlFromBinary (state.getData(), static_cast<int> (state.getSize()));
     }
 
-    juce::String getSamplerPath (const juce::XmlElement* state)
+    juce::StringArray getPathAttributes()
+    {
+        juce::StringArray names{kFile};
+        for (int i = 0; i < kNumKeySounds; ++i)
+        {
+            names.add ("key" + juce::String (i));
+        }
+        return names;
+    }
+
+    juce::StringArray getSamplerPaths (const juce::XmlElement* state)
     {
         const juce::XmlElement* extra = state != nullptr ? state->getChildByName (kExtra) : nullptr;
-        return extra != nullptr ? extra->getStringAttribute (kFile) : juce::String();
+        juce::StringArray paths;
+        for (const juce::String& name : getPathAttributes())
+        {
+            paths.addIfNotAlreadyThere (extra != nullptr ? extra->getStringAttribute (name) : juce::String());
+        }
+        paths.removeEmptyStrings();
+        return paths;
     }
 
     juce::String getFileName (const juce::String& path)
@@ -135,11 +154,21 @@ namespace
         for (Channel& channel : project.getChannels())
         {
             const std::unique_ptr<juce::XmlElement> state = readSamplerState (channel);
-            const std::map<juce::String, juce::String>::const_iterator found = replacements.find (getSamplerPath (state.get()));
-            if (found == replacements.end())
+            juce::XmlElement* extra = state != nullptr ? state->getChildByName (kExtra) : nullptr;
+            bool isChanged = false;
+            for (const juce::String& name : getPathAttributes())
+            {
+                const juce::String path = extra != nullptr ? extra->getStringAttribute (name) : juce::String();
+                const std::map<juce::String, juce::String>::const_iterator found = replacements.find (path);
+                if (path.isNotEmpty() && found != replacements.end())
+                {
+                    extra->setAttribute (name, found->second);
+                    isChanged = true;
+                }
+            }
+            if (!isChanged)
                 continue;
 
-            state->getChildByName (kExtra)->setAttribute (kFile, found->second);
             juce::MemoryBlock block;
             juce::AudioProcessor::copyXmlToBinary (*state, block);
             channel.setProcessorState (block.toBase64Encoding(), nullptr);
@@ -177,7 +206,7 @@ juce::StringArray findSoundPaths (const Project& project)
     }
     for (const Channel& channel : project.getChannels())
     {
-        paths.addIfNotAlreadyThere (getSamplerPath (readSamplerState (channel).get()));
+        paths.mergeArray (getSamplerPaths (readSamplerState (channel).get()));
     }
     paths.removeEmptyStrings();
     return paths;

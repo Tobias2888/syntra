@@ -211,3 +211,42 @@ TEST_CASE ("Muted notes are not played and do not slide", "[sequence][expression
     muted.setMuted (false, nullptr);
     CHECK (compilePattern (p->getCurrentPattern(), {{ch.getId(), {0, 0}}}, 0.0f).events.size() == 4);
 }
+
+TEST_CASE ("A solo silences the other channels of its own pattern only", "[sequence][solo]")
+{
+    const std::unique_ptr<Project> project = Project::createDefault();
+    const Channel kick = project->addChannel ("Kick", "builtin:testtone", nullptr);
+    const Channel bass = project->addChannel ("Bass", "builtin:testtone", nullptr);
+    Pattern first = project->addPattern ("First", nullptr);
+    Pattern second = project->addPattern ("Second", nullptr);
+    for (Pattern* pattern : {&first, &second})
+    {
+        pattern->setLengthTicks (3840, nullptr);
+        pattern->getNoteList (kick.getId(), true, nullptr).addNote (0, 240, 36, 1.0f, nullptr);
+        pattern->getNoteList (bass.getId(), true, nullptr).addNote (0, 240, 40, 1.0f, nullptr);
+    }
+    project->addClip ("pattern", first.getId(), 0, 0, 3840, nullptr);
+    project->addClip ("pattern", second.getId(), 0, 3840, 3840, nullptr);
+    first.getNoteList (bass.getId(), false, nullptr).setSolo (true, nullptr);
+
+    const auto getNoteOns = [&] (const ChannelPlayMap& channels)
+    {
+        std::multiset<std::pair<juce::int64, int>> notes;
+        for (const SeqEvent& event : compileSong (*project, channels, 0.0f).events)
+        {
+            if (event.isNoteOn())
+            {
+                notes.insert ({event.tick, event.channel});
+            }
+        }
+        return notes;
+    };
+    using Notes = std::multiset<std::pair<juce::int64, int>>;
+    const ChannelPlayMap all{{kick.getId(), {0, 0}}, {bass.getId(), {1, 0}}};
+    const ChannelPlayMap heard{{kick.getId(), {0, 0, false, true}}, {bass.getId(), {1, 0, false, true}}};
+    const ChannelPlayMap mutedBass{{kick.getId(), {0, 0, false, true}}, {bass.getId(), {1, 0, false, true, true}}};
+    CHECK (getNoteOns (all).size() == 4);
+    CHECK (getNoteOns (heard) == Notes{{0, 1}, {3840, 0}, {3840, 1}});
+    CHECK (getNoteOns (mutedBass) == Notes{{0, 1}, {3840, 0}});
+    CHECK (project->getSoloedChannelIds() == juce::StringArray (bass.getId()));
+}

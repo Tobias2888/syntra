@@ -169,6 +169,14 @@ juce::String SampledInstrument::createState (int bank, int program)
     return encodeProcessorState (instrument);
 }
 
+juce::String SampledInstrument::createState (const KeySounds& sounds)
+{
+    SampledInstrument instrument;
+    instrument.keySounds = sounds;
+    instrument.apvts.getParameter (kParameters[reverbIndex].id)->setValueNotifyingHost (0.0f);
+    return encodeProcessorState (instrument);
+}
+
 int SampledInstrument::readBank (const juce::String& state)
 {
     juce::MemoryBlock data;
@@ -187,6 +195,7 @@ int SampledInstrument::readBank (const juce::String& state)
 
 void SampledInstrument::setProgram (int newBank, int newProgram)
 {
+    keySounds.reset();
     bank = newBank;
     program = newProgram;
     const int index = SoundLibrary::findEntry (bank, program);
@@ -194,7 +203,17 @@ void SampledInstrument::setProgram (int newBank, int newProgram)
     reload();
 }
 
-void SampledInstrument::reload() { publish (SoundLibrary::getInstance().load (bank, program)); }
+void SampledInstrument::setKeySounds (const KeySounds& sounds)
+{
+    if (keySounds == sounds && published.load() != nullptr)
+        return;
+
+    keySounds = sounds;
+    presetName = {};
+    reload();
+}
+
+void SampledInstrument::reload() { publish (keySounds.has_value() ? keySounds->load() : SoundLibrary::getInstance().load (bank, program)); }
 
 void SampledInstrument::publish (std::shared_ptr<const SampleProgram> newProgram)
 {
@@ -242,17 +261,32 @@ void SampledInstrument::applyPreset (int presetIndex)
 
 double SampledInstrument::getTailLengthSeconds() const
 {
-    return kLongestRelease * static_cast<double> (juce::jmax (1.0f, parameterValue (releaseIndex))) + kReverbSeconds * 0.5;
+    const SampleProgram* sounds = published.load();
+    return (sounds != nullptr ? sounds->tailSeconds : 0.0) +
+           kLongestRelease * static_cast<double> (juce::jmax (1.0f, parameterValue (releaseIndex))) + kReverbSeconds * 0.5;
 }
 
 void SampledInstrument::saveExtraState (juce::ValueTree& extra)
 {
+    if (keySounds.has_value())
+    {
+        keySounds->store (extra);
+        return;
+    }
+
     extra.setProperty ("bank", bank, nullptr);
     extra.setProperty ("program", program, nullptr);
 }
 
 void SampledInstrument::loadExtraState (const juce::ValueTree& extra)
 {
+    const std::optional<KeySounds> stored = KeySounds::restore (extra);
+    if (stored.has_value())
+    {
+        setKeySounds (*stored);
+        return;
+    }
+
     setProgram (static_cast<int> (extra.getProperty ("bank", 0)), static_cast<int> (extra.getProperty ("program", 0)));
 }
 
@@ -271,7 +305,11 @@ void SampledInstrument::prepareToPlay (double newSampleRate, int)
     reverb.setSampleRate (sampleRate);
     reverb.reset();
     quietSamples = 0;
-    if (published.load() == nullptr)
+    if (published.load() == nullptr && keySounds.has_value())
+    {
+        reload();
+    }
+    else if (published.load() == nullptr)
     {
         setProgram (bank, program);
     }
@@ -458,7 +496,7 @@ void SampledInstrument::handleController (const juce::MidiMessage& message, cons
 
             voice.held = false;
             voice.pedalled = false;
-            releaseVoice (voice, settings);
+            releaseVoice (voice, settings, true);
             if (message.isAllSoundOff())
             {
                 voice.volume.release (kShortestRelease * static_cast<float> (sampleRate));
@@ -547,8 +585,11 @@ void SampledInstrument::skipAhead (Voice& voice, double samples) const noexcept
     voice.tickLeft = 0;
 }
 
-void SampledInstrument::releaseVoice (Voice& voice, const Settings& settings) const noexcept
+void SampledInstrument::releaseVoice (Voice& voice, const Settings& settings, bool stops) const noexcept
 {
+    if (voice.region->playsToEnd && !stops)
+        return;
+
     const float shortest = kShortestRelease * static_cast<float> (sampleRate);
     voice.volume.release (juce::jmax (shortest, voice.volume.releaseSamples * settings.releaseFactor));
     voice.modulation.release (voice.modulation.releaseSamples * settings.releaseFactor);

@@ -1,11 +1,22 @@
 # Releasing SYNTRA
 
 1. Set the version in `CMakeLists.txt` (`project(SYNTRA VERSION x.y.z ...)`) and merge that.
-2. Build the packages by hand, each on its own operating system (there are no GitHub workflows). Same steps everywhere:
+2. On GitHub open *Actions > Release > Run workflow*. It builds the packages for Linux, Windows and macOS on GitHub's machines and
+   runs no tests, so run them locally first. Nothing starts it automatically. Without "draft" the packages are only attached to
+   the run, to try them out. With "draft" they also end up in a draft release `vX.Y.Z` that only people with write access see.
+   The address for crash reports comes from the repository variable `SYNTRA_CRASH_REPORT_URL`
+   (*Settings > Secrets and variables > Actions > Variables*), for example `https://<server>/v1/crash`. Without it no crash
+   reports are sent.
+3. Download the `symbols-*` files of the run and keep them (GitHub deletes them after 90 days): crash reports only contain
+   addresses, which need exactly these files (see `server/crash-reports/README.md`).
+4. Try the packages, then publish the draft. That also creates the tag.
+
+## Building the packages by hand
+Each on its own operating system, same steps everywhere:
    ```bash
    python scripts/stage_sounds.py sounds
    python scripts/fetch_ffmpeg.py windows ffmpeg      # or macos; not needed on Linux
-   cmake --preset ci
+   cmake --preset ci -DSYNTRA_CRASH_REPORT_URL=https://<server>/v1/crash   # without it no crash reports are sent
    cmake --build --preset ci --target syntra syntra-cli syntra-mcp syntra-scanner
    ```
    - Linux: `scripts/package_linux.sh build/ci dist X.Y.Z sounds` makes `SYNTRA-X.Y.Z-x86_64.AppImage`,
@@ -19,10 +30,8 @@
      `SYNTRA-X.Y.Z-windows-x64-setup.exe` (English/German, `.snt` file association) and a `.zip`.
    - macOS: `scripts/package_macos.sh build/ci dist X.Y.Z sounds ffmpeg` makes `SYNTRA-X.Y.Z-macos.dmg` (unsigned; the
      README inside explains how to open it past Gatekeeper).
-3. Put the finished packages into one folder (every release contains the AppImage, tar.gz, `.deb`, `.pkg.tar.zst`,
-   `PKGBUILD`, Windows `-setup.exe` and `.zip`, and macOS `.dmg`), run `sha256sum * > SHA256SUMS.txt` there.
-4. Tag main and push the tag (`git tag vX.Y.Z && git push origin vX.Y.Z`), then publish from that folder:
-   `gh release create vX.Y.Z --title "SYNTRA X.Y.Z" --generate-notes *`.
+   Every release contains the AppImage, tar.gz, `.deb`, `.pkg.tar.zst`, `PKGBUILD`, Windows `-setup.exe` and `.zip`, macOS `.dmg`
+   and `SHA256SUMS.txt`.
 
 Scripts: `scripts/package_linux.sh`, `scripts/package_windows.ps1`, `scripts/package_macos.sh`; files in `packaging/`.
 Every package contains the General MIDI SoundFont FluidR3_GM (MIT, ~148 MB) for the ready-made instruments, staged by

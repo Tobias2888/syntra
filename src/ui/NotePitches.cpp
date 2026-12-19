@@ -1,12 +1,85 @@
 #include "ui/NotePitches.h"
 
 #include <algorithm>
+#include <cmath>
 
 namespace syntra
 {
 namespace
 {
     constexpr float kUnheardAlpha = 0.5f;
+    constexpr float kLongestOvershoot = 1.5f;
+
+    using Polygon = std::vector<juce::Point<float>>;
+
+    juce::Point<float> extendEnd (juce::Point<float> end, juce::Point<float> before, float thickness)
+    {
+        const juce::Point<float> direction = end - before;
+        const float length = direction.getDistanceFromOrigin();
+        const float width = std::abs (direction.x);
+        const float height = std::abs (direction.y);
+        if (length <= 0.0f || height <= 0.0f)
+            return end;
+
+        const float longest = thickness * kLongestOvershoot;
+        const float needed = thickness * 0.5f * height;
+        const float overshoot = needed < longest * width ? needed / width : longest;
+        return end + direction * (overshoot / length);
+    }
+
+    Polygon cutPolygon (const Polygon& polygon, const std::function<float (juce::Point<float>)>& getDepth)
+    {
+        Polygon result;
+        for (size_t i = 0; i < polygon.size(); ++i)
+        {
+            const juce::Point<float> from = polygon[i];
+            const juce::Point<float> to = polygon[(i + 1) % polygon.size()];
+            const float fromDepth = getDepth (from);
+            const float toDepth = getDepth (to);
+            if (fromDepth >= 0.0f)
+            {
+                result.push_back (from);
+            }
+            if ((fromDepth >= 0.0f) != (toDepth >= 0.0f))
+            {
+                result.push_back (from + (to - from) * (fromDepth / (fromDepth - toDepth)));
+            }
+        }
+        return result;
+    }
+
+    juce::Path cutPath (const juce::Path& path, juce::Rectangle<float> area)
+    {
+        std::vector<Polygon> polygons;
+        juce::PathFlatteningIterator line (path);
+        while (line.next())
+        {
+            if (polygons.empty() || line.subPathIndex == 0)
+            {
+                polygons.push_back ({});
+            }
+            polygons.back().push_back ({line.x1, line.y1});
+        }
+
+        juce::Path result;
+        for (Polygon& polygon : polygons)
+        {
+            polygon = cutPolygon (polygon, [area] (juce::Point<float> point) { return point.x - area.getX(); });
+            polygon = cutPolygon (polygon, [area] (juce::Point<float> point) { return area.getRight() - point.x; });
+            polygon = cutPolygon (polygon, [area] (juce::Point<float> point) { return point.y - area.getY(); });
+            polygon = cutPolygon (polygon, [area] (juce::Point<float> point) { return area.getBottom() - point.y; });
+            if (polygon.size() < 3)
+                continue;
+
+            result.startNewSubPath (polygon.front());
+            for (size_t i = 1; i < polygon.size(); ++i)
+            {
+                result.lineTo (polygon[i]);
+            }
+            result.closeSubPath();
+        }
+        return result;
+    }
 
     void bendTowards (HeardNote& note, const NoteSpan& slide)
     {
@@ -122,16 +195,26 @@ juce::Path createPitchPath (const HeardNote& note, const NoteScale& scale)
 {
     const auto getPosition = [&scale] (const PitchPoint& point)
     { return juce::Point<float> (scale.tickToX (point.tick), scale.keyToY (point.key)); };
+    Polygon positions;
+    std::transform (note.points.begin(), note.points.end(), std::back_inserter (positions), getPosition);
+    if (positions.size() < 2)
+        return {};
+
+    const juce::Rectangle<float> covered =
+        juce::Rectangle<float>::findAreaContainingPoints (positions.data(), static_cast<int> (positions.size()));
+    positions.front() = extendEnd (positions.front(), positions[1], scale.thickness);
+    positions.back() = extendEnd (positions.back(), positions[positions.size() - 2], scale.thickness);
+
     juce::Path line;
-    line.startNewSubPath (getPosition (note.points.front()));
-    for (size_t i = 1; i < note.points.size(); ++i)
+    line.startNewSubPath (positions.front());
+    for (size_t i = 1; i < positions.size(); ++i)
     {
-        line.lineTo (getPosition (note.points[i]));
+        line.lineTo (positions[i]);
     }
 
     juce::Path shape;
     juce::PathStrokeType (scale.thickness, juce::PathStrokeType::curved, juce::PathStrokeType::butt).createStrokedPath (shape, line);
-    return shape;
+    return cutPath (shape, covered.expanded (0.0f, scale.thickness * 0.5f));
 }
 
 void paintNoteTrace (juce::Graphics& g, const NoteTrace& trace, const NoteScale& scale, juce::Rectangle<float> area, juce::Colour colour)

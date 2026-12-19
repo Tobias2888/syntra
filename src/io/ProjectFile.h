@@ -45,6 +45,8 @@ juce::Result saveProject (Project&, const juce::File& file, EngineFacade* engine
     in its folder and in its samples folder (by file name). */
 std::unique_ptr<Project> loadProject (const juce::File& file, juce::String& error, const SoundFinder& findMoved = {});
 
+bool isNewerProject (const juce::File& file);
+
 /** Where the samples collected inside a project file are unpacked when it is opened. */
 juce::File getCollectedSamplesFolder (const juce::File& projectFile);
 
@@ -62,7 +64,12 @@ public:
     /** Saves now if there are unsaved changes. Returns the file written, or {} if nothing was saved. */
     juce::File saveIfNeeded();
     juce::File getAutosaveFile() const;
-    static juce::File getDefaultDirectory();
+    void setInterval (int seconds);
+    void discard();
+    void markDirty() { dirty = true; }
+
+    std::function<bool()> isNeeded;
+    std::function<void (const juce::File&)> onSaved;
 
 private:
     void timerCallback() override { saveIfNeeded(); }
@@ -74,6 +81,7 @@ private:
     Project& project;
     EngineFacade* engine;
     juce::File directory;
+    juce::File lastFile;
     bool dirty = false;
 };
 } // namespace syntra::io

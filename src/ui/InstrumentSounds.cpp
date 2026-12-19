@@ -3,6 +3,7 @@
 #include "content/InstrumentDownload.h"
 #include "instruments/SampledInstrument.h"
 #include "instruments/SoundLibrary.h"
+#include "ui/PackAssets.h"
 
 #include <juce_audio_formats/juce_audio_formats.h>
 
@@ -14,13 +15,6 @@ namespace
     constexpr int kPreviewBlock = 512;
     constexpr double kPreviewRate = 48000.0;
     const juce::String kValuePrefix ("sound:");
-
-    struct PreviewNote
-    {
-        double start;
-        double length;
-        int key;
-    };
 
     std::vector<PreviewNote> createPreview (const InstrumentSound& sound)
     {
@@ -92,17 +86,27 @@ void addInstrumentMenus (juce::PopupMenu& menu, const std::function<void (const 
 juce::AudioBuffer<float> renderInstrumentPreview (SampledInstrument& instrument, const InstrumentSound& sound, double sampleRate)
 {
     instrument.setProgram (sound.bank, sound.program);
-    instrument.prepareToPlay (sampleRate, kPreviewBlock);
-    juce::MidiBuffer notes;
+    const std::vector<PreviewNote> notes = createPreview (sound);
     double end = 0.0;
-    for (const PreviewNote& note : createPreview (sound))
+    for (const PreviewNote& note : notes)
     {
         end = juce::jmax (end, note.start + note.length);
+    }
+    return renderPreviewNotes (instrument, notes, end + 1.0, sampleRate);
+}
+
+juce::AudioBuffer<float> renderPreviewNotes (SampledInstrument& instrument, const std::vector<PreviewNote>& previewNotes, double seconds,
+                                             double sampleRate)
+{
+    instrument.prepareToPlay (sampleRate, kPreviewBlock);
+    juce::MidiBuffer notes;
+    for (const PreviewNote& note : previewNotes)
+    {
         notes.addEvent (juce::MidiMessage::noteOn (1, note.key, 0.8f), juce::roundToInt (note.start * sampleRate));
         notes.addEvent (juce::MidiMessage::noteOff (1, note.key), juce::roundToInt ((note.start + note.length) * sampleRate) - 1);
     }
 
-    juce::AudioBuffer<float> audio (2, juce::roundToInt ((end + 1.0) * sampleRate));
+    juce::AudioBuffer<float> audio (2, juce::roundToInt (seconds * sampleRate));
     for (int position = 0; position < audio.getNumSamples(); position += kPreviewBlock)
     {
         const int length = juce::jmin (kPreviewBlock, audio.getNumSamples() - position);
@@ -116,8 +120,23 @@ juce::AudioBuffer<float> renderInstrumentPreview (SampledInstrument& instrument,
     return audio;
 }
 
+void playPreview (UiContext& context, std::function<juce::AudioBuffer<float> (double sampleRate)> render)
+{
+    juce::AudioIODevice* device = context.engine.getDeviceManager().getCurrentAudioDevice();
+    const double sampleRate = device != nullptr ? device->getCurrentSampleRate() : kPreviewRate;
+    context.playRendered ([render = std::move (render), sampleRate] (const juce::File& file)
+                          { writePreview (render (sampleRate), file, sampleRate); });
+}
+
 void playInstrument (UiContext& context, const Asset& asset)
 {
+    const std::optional<KeySounds> packSounds = findPackInstrument (asset.value);
+    if (packSounds.has_value())
+    {
+        playPackInstrument (context, *packSounds);
+        return;
+    }
+
     const std::optional<InstrumentSound> sound = InstrumentSound::fromValue (asset.value);
     if (!sound.has_value())
         return;
@@ -127,11 +146,9 @@ void playInstrument (UiContext& context, const Asset& asset)
         return;
     }
 
-    juce::AudioIODevice* device = context.engine.getDeviceManager().getCurrentAudioDevice();
-    const double sampleRate = device != nullptr ? device->getCurrentSampleRate() : kPreviewRate;
     const std::shared_ptr<SampledInstrument> instrument = std::make_shared<SampledInstrument>();
-    context.playRendered ([instrument, sound = *sound, sampleRate] (const juce::File& file)
-                          { writePreview (renderInstrumentPreview (*instrument, sound, sampleRate), file, sampleRate); });
+    playPreview (context,
+                 [instrument, sound = *sound] (double sampleRate) { return renderInstrumentPreview (*instrument, sound, sampleRate); });
 }
 
 juce::String getSoundsStatus()

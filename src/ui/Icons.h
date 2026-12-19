@@ -30,7 +30,6 @@ enum class Icon
     Star,
     Note,
     Expand,
-    Transpose,
     Microphone,
     Pencil,
     Brush,

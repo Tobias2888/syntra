@@ -1,0 +1,155 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<PROJECT schemaVersion="2" savedWith="0.2.0" ppq="960" name="Demo A: production" bpm="124.0"
+         timeSigNum="4" timeSigDen="4" swing="0.0" masterVolume="0.800000011920929">
+  <CHANNELS>
+    <CHANNEL id="c48c09b3-a11d-4664-b4d1-f5d3bdff4497" mute="1" name="Kick" colour="ff5fa8d3"
+             processorType="builtin:testtone" mixerInsert="1" volume="0.800000011920929"
+             pan="0.0"/>
+    <CHANNEL id="477bfeb9-acdc-4f1e-b256-90ccf62c1b5c" name="Bass" colour="ffe07a5f"
+             processorType="builtin:testtone" mixerInsert="2" volume="0.800000011920929"
+             pan="0.0"/>
+    <CHANNEL id="0080f52e-e860-4f47-a153-85f36acc1530" mute="1" name="Lead" colour="ff81b29a"
+             processorType="builtin:testtone" mixerInsert="3" volume="0.800000011920929"
+             pan="0.0"/>
+  </CHANNELS>
+  <PATTERNS>
+    <PATTERN id="412f6917-f753-4c9a-a32b-7811bac6db1a" name="Beat" lengthTicks="3840">
+      <NOTELIST channelId="c48c09b3-a11d-4664-b4d1-f5d3bdff4497">
+        <NOTE start="0" length="240" key="36" velocity="1.0"/>
+        <NOTE start="960" length="240" key="36" velocity="1.0"/>
+        <NOTE start="1920" length="240" key="36" velocity="1.0"/>
+        <NOTE start="2880" length="240" key="36" velocity="1.0"/>
+      </NOTELIST>
+      <NOTELIST channelId="477bfeb9-acdc-4f1e-b256-90ccf62c1b5c">
+        <NOTE start="0" length="900" key="40" velocity="0.8999999761581421"/>
+        <NOTE start="960" length="900" key="40" velocity="0.8999999761581421"/>
+        <NOTE start="1920" length="900" key="43" velocity="0.8999999761581421"/>
+        <NOTE start="2880" length="900" key="38" velocity="0.8999999761581421"/>
+      </NOTELIST>
+    </PATTERN>
+    <PATTERN id="0fe63415-382b-4a80-a996-7ede9a04db37" name="Melody" lengthTicks="3840">
+      <NOTELIST channelId="0080f52e-e860-4f47-a153-85f36acc1530">
+        <NOTE start="0" length="480" key="72" velocity="0.800000011920929"/>
+        <NOTE start="480" length="480" key="76" velocity="0.699999988079071"/>
+        <NOTE start="960" length="960" key="79" velocity="0.800000011920929"/>
+        <NOTE start="2400" length="480" key="77" velocity="0.699999988079071"/>
+        <NOTE start="2880" length="960" key="74" velocity="0.800000011920929"/>
+      </NOTELIST>
+    </PATTERN>
+  </PATTERNS>
+  <PLAYLIST numTracks="16">
+    <TRACK index="0" name="Track 1"/>
+    <TRACK index="1" name="Track 2"/>
+    <TRACK index="2" name="Track 3"/>
+    <TRACK index="3" name="Track 4"/>
+    <TRACK index="4" name="Track 5"/>
+    <TRACK index="5" name="Track 6"/>
+    <TRACK index="6" name="Track 7"/>
+    <TRACK index="7" name="Track 8"/>
+    <TRACK index="8" name="Track 9"/>
+    <TRACK index="9" name="Track 10"/>
+    <TRACK index="10" name="Track 11"/>
+    <TRACK index="11" name="Track 12"/>
+    <TRACK index="12" name="Track 13"/>
+    <TRACK index="13" name="Track 14"/>
+    <TRACK index="14" name="Track 15"/>
+    <TRACK index="15" name="Track 16"/>
+    <CLIP id="878800b4-4420-4b0b-81b4-e7d1ea273a17" kind="pattern" refId="412f6917-f753-4c9a-a32b-7811bac6db1a"
+          track="0" start="0" length="3840"/>
+    <CLIP id="f7326d65-1538-45b4-87c9-e7494dd39d8d" kind="pattern" refId="412f6917-f753-4c9a-a32b-7811bac6db1a"
+          track="0" start="3840" length="3840"/>
+    <CLIP id="6842f34b-c39e-4700-813d-9ba753e271ee" kind="pattern" refId="412f6917-f753-4c9a-a32b-7811bac6db1a"
+          track="0" start="7680" length="3840"/>
+    <CLIP id="def0af86-ff90-46c6-81dd-a583d1ee5cb3" kind="pattern" refId="0fe63415-382b-4a80-a996-7ede9a04db37"
+          track="1" start="7680" length="3840"/>
+    <CLIP id="d20f2557-ffbc-4376-9bd0-cf5cf6d5743d" kind="pattern" refId="412f6917-f753-4c9a-a32b-7811bac6db1a"
+          track="0" start="11520" length="3840"/>
+    <CLIP id="6312fa1d-c7b7-4bb6-bf10-e852684fe32e" kind="pattern" refId="0fe63415-382b-4a80-a996-7ede9a04db37"
+          track="1" start="11520" length="3840"/>
+    <CLIP id="67dd1626-ed12-4c77-8c0f-f6d780e39917" kind="pattern" refId="412f6917-f753-4c9a-a32b-7811bac6db1a"
+          track="0" start="15360" length="3840"/>
+    <CLIP id="e76fd4c8-ff06-4c2e-829c-1322dbe99589" kind="pattern" refId="0fe63415-382b-4a80-a996-7ede9a04db37"
+          track="1" start="15360" length="3840"/>
+    <CLIP id="6a1b7aa4-5c0b-4120-9384-834955d3d3fd" kind="pattern" refId="412f6917-f753-4c9a-a32b-7811bac6db1a"
+          track="0" start="19200" length="3840"/>
+    <CLIP id="4c9be948-9a27-450b-ba9e-83cf47373302" kind="pattern" refId="0fe63415-382b-4a80-a996-7ede9a04db37"
+          track="1" start="19200" length="3840"/>
+    <CLIP id="cbc04a9e-3047-49ae-9a8a-0e77d73ae3fd" kind="pattern" refId="412f6917-f753-4c9a-a32b-7811bac6db1a"
+          track="0" start="23040" length="3840"/>
+    <CLIP id="f875a103-eabe-4416-89a3-ae3608a138c9" kind="pattern" refId="0fe63415-382b-4a80-a996-7ede9a04db37"
+          track="1" start="23040" length="3840"/>
+    <CLIP id="84372d2c-9af2-45a6-949d-be1472fc6070" kind="pattern" refId="412f6917-f753-4c9a-a32b-7811bac6db1a"
+          track="0" start="26880" length="3840"/>
+    <CLIP id="4537b26a-e8bf-4ead-8ee8-417f9e8c1227" kind="pattern" refId="0fe63415-382b-4a80-a996-7ede9a04db37"
+          track="1" start="26880" length="3840"/>
+    <CLIP id="91b632f3-56b9-4e14-a19d-d3f8581f6609" kind="automation" refId="6f2a161a-7b7f-40a4-952c-5ea3fc954953"
+          track="2" start="7680" length="15360"/>
+    <CLIP id="b5a6efb2-1719-47cd-99b6-6f53c9db4ad1" kind="automation" refId="28a455f3-1e6d-4343-9477-781f8b67c73f"
+          track="3" start="0" length="30720"/>
+  </PLAYLIST>
+  <AUDIO_FILES/>
+  <AUTOMATIONS>
+    <AUTOMATION id="6f2a161a-7b7f-40a4-952c-5ea3fc954953" target="insert:3/slot:0/param:cutoff"
+                name="Filter sweep">
+      <POINT tick="0" value="0.1000000014901161" tension="0.4000000059604645"/>
+      <POINT tick="15360" value="0.8999999761581421"/>
+    </AUTOMATION>
+    <AUTOMATION id="28a455f3-1e6d-4343-9477-781f8b67c73f" target="tempo" name="Tempo">
+      <POINT tick="0" value="0.3714285790920258" shape="hold"/>
+      <POINT tick="15360" value="0.4285714328289032" shape="hold"/>
+    </AUTOMATION>
+  </AUTOMATIONS>
+  <TEMPO_MAP/>
+  <TIME_SIGS/>
+  <MIXER>
+    <INSERT index="0" name="Master" volume="0.800000011920929" pan="0.0">
+      <SLOT index="0" processorType="builtin:limiter" mix="1.0" processorState="250.VMjLgDO....O+fWarAhckI2bo8la8HRLt.iHfTlai8FYo41Y8HRUTYTK3HxO9.BOSkkSTIUPeAkTOMTQSM0SRABc4AWYIQVOhvVZskFckImHfXWYxMWZu4VOhDiH9vCTAIUPMMkO7.UPRETSfjFY8HxXkkFao41Yh.hcgwVck0iHsDiKvHxK9vCTAIUPMARZj0iHmEVZtIBH1EFa0UVOh.iKvHxK9vCTAIUPMARZj0iHxUFakE1bkIBH1EFa0UVOhTSNtjSN4jSN1DCN0LCLxbyLh7hO77BTAIUPMMkO7TDVTIUPu3COuLUVNQkTA8ETR8zPEM0TOIkO.."/>
+    </INSERT>
+    <INSERT index="1" name="Insert 1" volume="0.800000011920929" pan="0.0">
+      <ROUTE targetInsert="2" level="0.800000011920929" isSidechain="1"/>
+    </INSERT>
+    <INSERT index="2" name="Insert 2" volume="0.800000011920929" pan="0.0">
+      <SLOT index="0" processorType="builtin:compressor" mix="1.0" processorState="374.VMjLgzV....O+fWarAhckI2bo8la8HRLt.iHfTlai8FYo41Y8HRUTYTK3HxO9.BOSkkSTIUPeAkTOMTQSM0SRABc4AWYIQVOhL1asAmbkM2buImHfXWYxMWZu4VOhDiH9vCTAIUPMMkO7.UPRETSfjFY8HRXzQWXislHfXWXrUWY8HRLt.iHu3COPEjTA0DHoQVOhrlakUlHfXWXrUWY8HhMt.iHu3COPEjTA0DHoQVOhzVXqUVcvIBH1EFa0UVOh.iKvHxK9vCTAIUPMARZj0iHxEFco8lHfXWXrUWY8HBNt.iHu3COPEjTA0DHoQVOhHWYrUVXyUlHfXWXrUWY8HRLx.iKvHxK9vCTAIUPMARZj0iHykFYkMFZgklah.hcgwVck0iHw3BLh7hO7.UPRETSfjFY8HBcnIWYyg1arQlHfXWXrUWY8HRKy.iKvHxK9vyKPEjTA0zT9vSQXQkTA8hO77xTY4DUREzWPI0SCUzTS8jT9.."/>
+    </INSERT>
+    <INSERT index="3" name="Insert 3" volume="0.800000011920929" pan="0.0">
+      <SLOT index="0" processorType="builtin:filter" mix="1.0" processorState="283.VMjLgHQ....O+fWarAhckI2bo8la8HRLt.iHfTlai8FYo41Y8HRUTYTK3HxO9.BOSkkSTIUPeAkTOMTQSM0SRABc4AWYIQVOhXVZrQWYxIBH1Ulbyk1at0iHwHhO7.UPRETSS4COPEjTA0DHoQVOhLVcz8lYlIBH1EFa0UVOhPCLv3BLh7hO7.UPRETSfjFY8HBYxklckIBH1EFa0UVOh.iKvHxK9vCTAIUPMARZj0iHs8FYkIBH1EFa0UVOh.iKvHxK9vCTAIUPMARZj0iHxU1bu4VXtMVYh.hcgwVck0iHv3BMv.CLv.CLyTyM1HyM3XSNh7hO77BTAIUPMMkO7TDVTIUPu3COuLUVNQkTA8ETR8zPEM0TOIkO.."/>
+      <ROUTE targetInsert="4" level="0.6000000238418579" isSidechain="0"/>
+      <ROUTE targetInsert="0" level="0.800000011920929" isSidechain="0"/>
+    </INSERT>
+    <INSERT index="4" name="Insert 4" volume="0.800000011920929" pan="0.0">
+      <SLOT index="0" processorType="builtin:delay" mix="1.0" processorState="492.VMjLgLd....O+fWarAhckI2bo8la8HRLt.iHfTlai8FYo41Y8HRUTYTK3HxO9.BOSkkSTIUPeAkTOMTQSM0SRABc4AWYIQVOhPVYrEVdh.hckI2bo8la8HRLh3COPEjTA0zT9vCTAIUPMARZj0iHjklcoMWZu4lHfXWXrUWY8HRMt.iHu3COPEjTA0DHoQVOhPlb4IBH1EFa0UVOhDiKvHxK9vCTAIUPMARZj0iHlUVYjIVXislHfXWXrUWY8HBLtjCM4jSN4jCN3.yM4.yMwHxK9vCTAIUPMARZj0iHnk1YnMVczIBH1EFa0UVOhbSN4jiK4jSN0DSL2DCN2TiHu3COPEjTA0DHoQVOhv1a2MVczIBH1EFa0UVOhDiLv3BLv.CLxHCN3fSL3LiMh7hO7.UPRETSfjFY8HBbo41Yv8lamIBH1EFa0UVOh.iKvHxK9vCTAIUPMARZj0iHykmaiIBH1EFa0UVOhDiKvHxK9vCTAIUPMARZj0iHzkVakIBH1EFa0UVOhLyMz3RN4jSN1jCM3HCMxDSNh7hO7.UPRETSfjFY8HxckQmHfXWXrUWY8HBLtLCM4jSN4jSNz.yL4TyL0TiHu3COu.UPRETSS4COEgEUREzK9vyKSkkSTIUPeAkTOMTQSM0SR4C."/>
+      <SLOT index="1" processorType="builtin:reverb" mix="1.0" processorState="371.VMjLgnV....O+fWarAhckI2bo8la8HRLt.iHfTlai8FYo41Y8HRUTYTK3HxO9.BOSkkSTIUPeAkTOMTQSM0SRABc4AWYIQVOhHWY1UlbhIBH1Ulbyk1at0iHwHhO7.UPRETSS4COPEjTA0DHoQVOhPVXsAWZtclHfXWXrUWY8HBLtTiHu3COPEjTA0DHoQVOhPlb4IBH1EFa0UVOhDiKvHxK9vCTAIUPMARZj0iHlIWYkoWYh.hcgwVck0iHv3BLh7hO7.UPRETSfjFY8HBbxUFYkwVX4IBH1EFa0UVOhDCLt.iHu3COPEjTA0DHoQVOhLWZ5UlHfXWXrUWY8HRLt.iHu3COPEjTA0DHoQVOhbWYzIBH1EFa0UVOh.iKy.CLv.CLvDSL4HCL4HSNh7hO7.UPRETSfjFY8HxcoQFcnIBH1EFa0UVOhDiKvHxK9vyKPEjTA0zT9vSQXQkTA8hO77xTY4DUREzWPI0SCUzTS8jT9.."/>
+    </INSERT>
+    <INSERT index="5" name="Insert 5" volume="0.800000011920929" pan="0.0"/>
+    <INSERT index="6" name="Insert 6" volume="0.800000011920929" pan="0.0"/>
+    <INSERT index="7" name="Insert 7" volume="0.800000011920929" pan="0.0"/>
+    <INSERT index="8" name="Insert 8" volume="0.800000011920929" pan="0.0"/>
+    <INSERT index="9" name="Insert 9" volume="0.800000011920929" pan="0.0"/>
+    <INSERT index="10" name="Insert 10" volume="0.800000011920929" pan="0.0"/>
+    <INSERT index="11" name="Insert 11" volume="0.800000011920929" pan="0.0"/>
+    <INSERT index="12" name="Insert 12" volume="0.800000011920929" pan="0.0"/>
+    <INSERT index="13" name="Insert 13" volume="0.800000011920929" pan="0.0"/>
+    <INSERT index="14" name="Insert 14" volume="0.800000011920929" pan="0.0"/>
+    <INSERT index="15" name="Insert 15" volume="0.800000011920929" pan="0.0"/>
+    <INSERT index="16" name="Insert 16" volume="0.800000011920929" pan="0.0"/>
+    <INSERT index="17" name="Insert 17" volume="0.800000011920929" pan="0.0"/>
+    <INSERT index="18" name="Insert 18" volume="0.800000011920929" pan="0.0"/>
+    <INSERT index="19" name="Insert 19" volume="0.800000011920929" pan="0.0"/>
+    <INSERT index="20" name="Insert 20" volume="0.800000011920929" pan="0.0"/>
+    <INSERT index="21" name="Insert 21" volume="0.800000011920929" pan="0.0"/>
+    <INSERT index="22" name="Insert 22" volume="0.800000011920929" pan="0.0"/>
+    <INSERT index="23" name="Insert 23" volume="0.800000011920929" pan="0.0"/>
+    <INSERT index="24" name="Insert 24" volume="0.800000011920929" pan="0.0"/>
+    <INSERT index="25" name="Insert 25" volume="0.800000011920929" pan="0.0"/>
+    <INSERT index="26" name="Insert 26" volume="0.800000011920929" pan="0.0"/>
+    <INSERT index="27" name="Insert 27" volume="0.800000011920929" pan="0.0"/>
+    <INSERT index="28" name="Insert 28" volume="0.800000011920929" pan="0.0"/>
+    <INSERT index="29" name="Insert 29" volume="0.800000011920929" pan="0.0"/>
+    <INSERT index="30" name="Insert 30" volume="0.800000011920929" pan="0.0"/>
+    <INSERT index="31" name="Insert 31" volume="0.800000011920929" pan="0.0"/>
+    <INSERT index="32" name="Insert 32" volume="0.800000011920929" pan="0.0"/>
+  </MIXER>
+  <CONTROLLER_MAPPINGS/>
+  <UI_STATE channelSolo="477bfeb9-acdc-4f1e-b256-90ccf62c1b5c" channelSoloMuted="0080f52e-e860-4f47-a153-85f36acc1530"/>
+</PROJECT>

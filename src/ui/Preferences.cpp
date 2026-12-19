@@ -44,6 +44,10 @@ namespace
     constexpr const char* kRecordReplacesKey = "recordReplaces";
     constexpr const char* kRecordCountInKey = "recordCountIn";
     constexpr const char* kRecordQuantizeKey = "recordQuantize";
+    constexpr const char* kAutosaveKey = "autosaveMinutes";
+    constexpr const char* kSendsReportsKey = "sendCrashReports";
+    constexpr const char* kKnowsReportsKey = "knowsCrashReports";
+    constexpr const char* kAsksAfterCrashKey = "askAfterCrash";
     constexpr int kMaximumCountIn = 2;
     constexpr int kSmallestScale = 80;
     constexpr int kLargestScale = 200;
@@ -101,6 +105,10 @@ Preferences Preferences::load (const juce::PropertiesFile& file)
         }
     }
     result.mergesFolders = file.getBoolValue (kMergesFoldersKey, result.mergesFolders);
+    result.autosaveMinutes = juce::jlimit (0, kLongestAutosaveMinutes, file.getIntValue (kAutosaveKey, result.autosaveMinutes));
+    result.sendsCrashReports = file.getBoolValue (kSendsReportsKey, result.sendsCrashReports);
+    result.knowsCrashReports = file.getBoolValue (kKnowsReportsKey, result.knowsCrashReports);
+    result.asksAfterCrash = file.getBoolValue (kAsksAfterCrashKey, result.asksAfterCrash);
     result.runsMcp = file.getBoolValue (AppSettings::kMcpEnabledKey, result.runsMcp);
 
     RecordingOptions& recording = result.recording;
@@ -182,6 +190,10 @@ void Preferences::store (juce::PropertiesFile& file) const
     file.setValue (kProjectFolderKey, projectFolder == getDefaultProjectFolder() ? juce::String() : projectFolder.getFullPathName());
     file.setValue (kAlternativeFoldersKey, alternativeFolders.joinIntoString ("\n"));
     file.setValue (kMergesFoldersKey, mergesFolders);
+    file.setValue (kAutosaveKey, autosaveMinutes);
+    file.setValue (kSendsReportsKey, sendsCrashReports);
+    file.setValue (kKnowsReportsKey, knowsCrashReports);
+    file.setValue (kAsksAfterCrashKey, asksAfterCrash);
     file.setValue (AppSettings::kMcpEnabledKey, runsMcp);
     file.setValue (kRecordMetronomeKey, recording.metronome);
     file.setValue (kRecordOthersKey, recording.playsOtherChannels);

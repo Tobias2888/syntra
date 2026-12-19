@@ -16,9 +16,15 @@ namespace
     {
         juce::ValueTree pattern;
         juce::ValueTree before;
+        juce::ValueTree channels;
+        juce::ValueTree channelsBefore;
         bool hasPlayed = false;
 
-        bool hasChanged() const { return pattern.isValid() && !pattern.isEquivalentTo (before); }
+        bool hasChanged() const
+        {
+            return (pattern.isValid() && !pattern.isEquivalentTo (before)) ||
+                   (channels.isValid() && !channels.isEquivalentTo (channelsBefore));
+        }
     };
 
     struct ListenPractice
@@ -248,10 +254,11 @@ namespace
 
         static bool isSolo (MainComponent& song, size_t index)
         {
-            const std::vector<Channel> channels = song.getContext().project.getChannels();
+            const UiContext& context = song.getContext();
+            const std::vector<Channel> channels = getPatternChannels (context.project, context.getSelectedPattern());
             for (size_t i = 0; i < channels.size(); ++i)
             {
-                if (channels[i].isMuted() != (i != index))
+                if (context.isChannelHeard (channels[i].getId()) != (i == index))
                     return false;
             }
             return !channels.empty();
@@ -259,8 +266,10 @@ namespace
 
         static bool isEverythingOn (MainComponent& song)
         {
-            const std::vector<Channel> channels = song.getContext().project.getChannels();
-            return std::none_of (channels.begin(), channels.end(), [] (const Channel& channel) { return channel.isMuted(); });
+            const UiContext& context = song.getContext();
+            const std::vector<Channel> channels = getPatternChannels (context.project, context.getSelectedPattern());
+            return std::all_of (channels.begin(), channels.end(),
+                                [&context] (const Channel& channel) { return context.isChannelHeard (channel.getId()); });
         }
 
         std::function<juce::Rectangle<int>()> inSong (const SongArea& getArea) const
@@ -317,8 +326,7 @@ namespace
         {
             addStart (
                 {TRANS ("Welcome to the quick guide"),
-                 TRANS (
-                     "It takes about three minutes and shows you everything you need for your first beat. Press Next, or use these keys:"),
+                 TRANS ("It takes about six minutes and shows you everything you need for your first beat. Press Next, or use these keys:"),
                  {{TRANS ("Enter"), TRANS ("Next")}, {TRANS ("Esc"), TRANS ("Skip")}}},
                 std::nullopt);
             addStart ({TRANS ("New song"),
@@ -506,8 +514,8 @@ namespace
                      inRack (&ChannelRack::getControlsArea), openDrums);
 
             addSoloStep ({TRANS ("Hear one sound alone"),
-                          TRANS ("This one saves you a lot of time: hold Ctrl and click a light, and you hear only that sound. It is "
-                                 "called solo, and it works in the playlist and the mixer too."),
+                          TRANS ("This one saves you a lot of time: hold Ctrl and click a light, and you hear only that sound "
+                                 "in this pattern. It is called solo, and it works in the playlist and the mixer too."),
                           {},
                           TRANS ("Hold Ctrl and click the light of \"Clap\".")},
                          false);
@@ -540,8 +548,9 @@ namespace
                 {
                     openPattern (song, 0, PanelId::ChannelRack);
                     UiContext& context = song.getContext();
-                    practice->pattern = context.project.getChannels().front().getTree().getParent();
-                    practice->before = practice->pattern.createCopy();
+                    remember (*practice, song);
+                    practice->channels = context.project.getChannels().front().getTree().getParent();
+                    practice->channelsBefore = practice->channels.createCopy();
                     if (startsSolo)
                     {
                         context.toggleChannelSolo (context.project.getChannels()[kClap].getId());

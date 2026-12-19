@@ -58,6 +58,8 @@ public:
     void selectChannel (const juce::String& id);
     void selectInsert (int index);
 
+    bool isChannelHeard (const juce::String& channelId) const;
+    void toggleChannel (const juce::String& channelId, juce::UndoManager* undo);
     void toggleChannelSolo (const juce::String& channelId);
     void toggleTrackSolo (int trackIndex);
     void toggleInsertSolo (int insertIndex);
@@ -115,6 +117,7 @@ public:
     juce::File getRecordingFolder() const;
     std::function<void (const juce::String& automationId)> showAutomation;
     std::function<void (const juce::MessageBoxOptions&, std::function<void (int)>)> showMessage;
+    std::function<void (const juce::String& packId)> showPackMaker;
     juce::ValueTree noteClipboard;
     juce::ValueTree stepBlock;
     juce::ValueTree noteBlock;

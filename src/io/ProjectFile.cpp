@@ -1,5 +1,7 @@
 #include "io/ProjectFile.h"
 
+#include "model/Migrations.h"
+
 #include "io/Flp.h"
 
 #include "engine/BuiltinProcessor.h"
@@ -223,7 +225,10 @@ juce::Result saveProject (Project& project, const juce::File& file, EngineFacade
                                return it->second;
                            });
         if (auto x = copy.createXml())
+        {
+            getProjectFormat().stamp (*x);
             xml = x->toString();
+        }
     }
     else
         xml = project.toXmlString();
@@ -352,12 +357,22 @@ std::unique_ptr<Project> loadProject (const juce::File& file, juce::String& erro
     return project;
 }
 
+bool isNewerProject (const juce::File& file)
+{
+    juce::ZipFile zip (file);
+    const juce::ZipFile::ZipEntry* entry = zip.getEntry ("project.xml");
+    const std::unique_ptr<juce::InputStream> stream (entry != nullptr ? zip.createStreamForEntry (*entry) : nullptr);
+    const juce::String text = stream != nullptr ? stream->readEntireStreamAsString() : file.loadFileAsString();
+    const std::unique_ptr<juce::XmlElement> xml = juce::XmlDocument (text).getDocumentElement (true);
+    return xml != nullptr && getProjectFormat().isNewer (juce::ValueTree::fromXml (*xml));
+}
+
 // ---- Autosaver -----------------------------------------------------------------------------------
 Autosaver::Autosaver (Project& p, EngineFacade* e, juce::File dir, int intervalSeconds)
     : project (p), engine (e), directory (std::move (dir))
 {
     project.getState().addListener (this);
-    startTimer (intervalSeconds * 1000);
+    setInterval (intervalSeconds);
 }
 
 Autosaver::~Autosaver()
@@ -366,9 +381,15 @@ Autosaver::~Autosaver()
     project.getState().removeListener (this);
 }
 
-juce::File Autosaver::getDefaultDirectory()
+void Autosaver::setInterval (int seconds)
 {
-    return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("SYNTRA").getChildFile ("autosave");
+    if (seconds <= 0)
+    {
+        stopTimer();
+        return;
+    }
+
+    startTimer (seconds * 1000);
 }
 
 juce::File Autosaver::getAutosaveFile() const
@@ -379,16 +400,28 @@ juce::File Autosaver::getAutosaveFile() const
 
 juce::File Autosaver::saveIfNeeded()
 {
-    if (!dirty)
+    if (!dirty || (isNeeded != nullptr && !isNeeded()))
         return {};
     const auto file = getAutosaveFile();
     const auto result = saveProject (project, file, engine, SoundStorage::LinksOnly);
     if (result.failed())
     {
-        DBG ("Autosave failed: " << result.getErrorMessage());
+        juce::Logger::writeToLog ("Autosave failed: " + result.getErrorMessage());
         return {};
     }
+    if (lastFile != file)
+        lastFile.deleteFile();
+    lastFile = file;
     dirty = false;
+    juce::NullCheckedInvocation::invoke (onSaved, file);
     return file;
+}
+
+void Autosaver::discard()
+{
+    if (lastFile != juce::File())
+        lastFile.deleteFile();
+    lastFile = juce::File();
+    dirty = false;
 }
 } // namespace syntra::io

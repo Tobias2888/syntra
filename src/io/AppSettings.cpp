@@ -82,7 +82,7 @@ void AppSettings::addRecentProject (const juce::File& f)
     auto list = getRecentProjects();
     list.removeString (f.getFullPathName());
     list.insert (0, f.getFullPathName());
-    while (list.size() > 20)
+    while (list.size() > 100)
         list.remove (list.size() - 1);
     props->setValue ("recentProjects", list.joinIntoString ("\n"));
 }

@@ -537,6 +537,8 @@ std::unique_ptr<RenderSnapshot> Engine::buildSnapshot()
     const auto channels = view.getChannels();
     const bool anySolo = std::any_of (channels.begin(), channels.end(), [] (const Channel& c) { return c.isSolo(); });
 
+    const juce::StringArray soloedInPatterns = view.getSoloedChannelIds();
+
     ChannelPlayMap playMap;
     snap->channels.reserve (channels.size());
     for (auto& ch : channels)
@@ -558,7 +560,8 @@ std::unique_ptr<RenderSnapshot> Engine::buildSnapshot()
         r.gainR = gain * juce::jmin (1.0f, 1.0f + pan);
         r.volume = ch.getVolume();
         r.pan = pan;
-        r.muted = ch.isMuted() || (anySolo && !ch.isSolo());
+        const bool playsInSolo = soloedInPatterns.contains (ch.getId());
+        r.muted = (ch.isMuted() && !playsInSolo) || (anySolo && !ch.isSolo());
         auto insertIt = insertPosForIndex.find (ch.getMixerInsert());
         r.insertPos = insertIt != insertPosForIndex.end() ? insertIt->second : 0;
         r.latency = juce::jmax (0, r.processor->getLatencySamples());
@@ -575,7 +578,7 @@ std::unique_ptr<RenderSnapshot> Engine::buildSnapshot()
             }
         }
 
-        playMap[ch.getId()] = {(int) snap->channels.size(), juce::roundToInt (ch.getPitch()), r.startsInsideNotes};
+        playMap[ch.getId()] = {(int) snap->channels.size(), juce::roundToInt (ch.getPitch()), r.startsInsideNotes, true, ch.isMuted() && playsInSolo};
         snap->channels.push_back (std::move (r));
     }
 
@@ -588,7 +591,8 @@ std::unique_ptr<RenderSnapshot> Engine::buildSnapshot()
                                                    {
                                                        return x.first == y.first && x.second.index == y.second.index &&
                                                               x.second.transpose == y.second.transpose &&
-                                                              x.second.playsRecordings == y.second.playsRecordings;
+                                                              x.second.playsRecordings == y.second.playsRecordings &&
+                                                              x.second.isMuted == y.second.isMuted;
                                                    });
     };
     if (sequencesDirty || !sameLayout (playMap, cachedPlayMap))
@@ -609,7 +613,9 @@ std::unique_ptr<RenderSnapshot> Engine::buildSnapshot()
     buildAudioClips (view, insertPosForIndex, *snap);
     prepareStretches (*snap);
     computeDelayCompensation (*snap);
-    snap->resumesNotes = hasUnmutedClips (view);
+    const bool clipsReturn = hasUnmutedClips (view);
+    const bool listsReturn = hasUnmutedLists (view, playMap);
+    snap->resumesNotes = clipsReturn || listsReturn;
     return snap;
 }
 
@@ -660,6 +666,32 @@ bool Engine::hasUnmutedClips (const Project& view)
         else if (before.count (clip.getId()) > 0)
         {
             hasUnmuted = true;
+        }
+    }
+    return hasUnmuted;
+}
+
+bool Engine::hasUnmutedLists (const Project& view, const ChannelPlayMap& channels)
+{
+    const std::set<juce::String> before = std::exchange (mutedLists, {});
+    bool hasUnmuted = false;
+    for (const Pattern& pattern : view.getPatterns())
+    {
+        for (const NoteList& list : pattern.getNoteLists())
+        {
+            const ChannelPlayMap::const_iterator channel = channels.find (list.getChannelId());
+            if (channel == channels.end())
+                continue;
+
+            const juce::String id = pattern.getId() + "/" + list.getChannelId();
+            if (!channel->second.plays (pattern, list))
+            {
+                mutedLists.insert (id);
+            }
+            else if (before.count (id) > 0)
+            {
+                hasUnmuted = true;
+            }
         }
     }
     return hasUnmuted;

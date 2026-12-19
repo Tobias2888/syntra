@@ -258,7 +258,7 @@ Each milestone ends with an **integration check**. Whichever session finishes it
 ### M0: Bootstrap (A first; B starts content research right after Step 0)
 **A**
 - Step 0 repo setup (§4). Root CMake with targets `syntra` (GUI app), `syntra-core` (static lib: model, engine, hosting, fx, io), `syntra-ui` (static lib, B), `syntra-cli`, `syntra-tests`.
-- CI: removed again on 2026-12-17 (the GitHub workflows are not wanted); build and test locally.
+- CI: removed again on 2026-12-17; build and test locally. `release.yml` is back (2026-12-19) for the packages only, started by hand, no tests.
 - `.clang-format`, `CLAUDE.md` (build commands, ownership, protocol summary, RT rules).
 - Contract code: `src/model` (Ids, wrappers, XML round-trip, migrations skeleton), `EngineFacade.h`, `FakeEngine`, `ProcessorRegistry`, `BuiltinProcessor`, `TestToneInstrument`.
 - Minimal app: a window opens and the default audio device plays a test tone on a key press. `syntra-cli --version`.

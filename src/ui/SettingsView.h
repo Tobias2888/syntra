@@ -57,6 +57,7 @@ private:
     std::unique_ptr<juce::Component> createRecordingPage();
     std::unique_ptr<juce::Component> createPluginPage();
     std::unique_ptr<juce::Component> createGraphicsPage();
+    void addAutosaveChoice (OptionsPage& page);
     void addMcpSection (OptionsPage& page);
     void bindSwitch (juce::ToggleButton& button, bool& value);
     void replacePage (Page page, std::unique_ptr<juce::Component> content);

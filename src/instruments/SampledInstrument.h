@@ -2,6 +2,7 @@
 
 #include "engine/BuiltinProcessor.h"
 #include "instruments/InstrumentParameters.h"
+#include "instruments/KeySounds.h"
 #include "instruments/SampleProgram.h"
 
 #include <array>
@@ -18,8 +19,11 @@ public:
     SampledInstrument();
 
     static juce::String createState (int bank, int program);
+    static juce::String createState (const KeySounds& sounds);
     static int readBank (const juce::String& state);
     void setProgram (int newBank, int newProgram);
+    void setKeySounds (const KeySounds& sounds);
+    const std::optional<KeySounds>& getKeySounds() const noexcept { return keySounds; }
     void reload();
     bool isLoaded() const noexcept { return published.load() != nullptr; }
     int getBank() const noexcept { return bank; }
@@ -128,7 +132,7 @@ private:
     void startNote (int key, int channel, int velocity, const SampleProgram& sounds, const Settings& settings) noexcept;
     Voice& findFreeVoice() noexcept;
     void skipAhead (Voice& voice, double samples) const noexcept;
-    void releaseVoice (Voice& voice, const Settings& settings) const noexcept;
+    void releaseVoice (Voice& voice, const Settings& settings, bool stops = false) const noexcept;
     std::array<float, 2> getGains (const Voice& voice, const Settings& settings) const noexcept;
     void updateVoice (Voice& voice, const Settings& settings) const noexcept;
     void updateFilter (Voice& voice, float frequency) const noexcept;
@@ -139,6 +143,7 @@ private:
     int bank = 0;
     int program = 0;
     juce::String presetName;
+    std::optional<KeySounds> keySounds;
     std::vector<std::shared_ptr<const SampleProgram>> programs;
     std::atomic<const SampleProgram*> published{nullptr};
     std::atomic<const SampleProgram*> inUse{nullptr};

@@ -14,6 +14,8 @@ namespace
     constexpr const char* kFavoriteKey = "favoriteProjects";
     constexpr const char* kGroupsKey = "songGroups";
     constexpr const char* kTabKey = "startPageTab";
+    constexpr const char* kFoldersListedKey = "projectFoldersListed";
+    constexpr int kMaximumFound = 100;
     constexpr int kRecentMenuSize = 10;
 
     std::vector<SongGroup>::iterator findGroup (std::vector<SongGroup>& groups, const juce::String& id)
@@ -37,6 +39,34 @@ void ProjectLibrary::migrateFavorites()
 }
 
 juce::StringArray ProjectLibrary::getRecents() const { return load (kRecentKey); }
+
+void ProjectLibrary::addSongsFrom (const juce::StringArray& folders)
+{
+    if (properties.getBoolValue (kFoldersListedKey))
+        return;
+
+    juce::Array<juce::File> found;
+    for (const juce::String& folder : folders)
+    {
+        if (juce::File::isAbsolutePath (folder))
+        {
+            found.addArray (juce::File (folder).findChildFiles (juce::File::findFiles | juce::File::ignoreHiddenFiles, false, "*.snt"));
+        }
+    }
+    std::sort (found.begin(), found.end(), [] (const juce::File& first, const juce::File& second)
+               { return first.getLastModificationTime() > second.getLastModificationTime(); });
+
+    juce::StringArray recents = getRecents();
+    for (const juce::File& song : found)
+    {
+        if (recents.size() < kMaximumFound)
+        {
+            recents.addIfNotAlreadyThere (song.getFullPathName());
+        }
+    }
+    store (kRecentKey, recents);
+    properties.setValue (kFoldersListedKey, true);
+}
 
 void ProjectLibrary::removeRecent (const juce::String& path)
 {

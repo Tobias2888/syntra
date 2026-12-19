@@ -1,5 +1,6 @@
 add_executable(syntra-tests
     TestMain.cpp
+    model/FileFormatTests.cpp
     model/ModelTests.cpp
     engine/ProcessorTests.cpp
     engine/RendererTests.cpp
@@ -14,6 +15,7 @@ add_executable(syntra-tests
     mcp/ToolRegistryTests.cpp
     mcp/McpProtocolTests.cpp
     io/IoTests.cpp
+    io/SessionTests.cpp
     io/SongSoundsTests.cpp
     io/ExportTests.cpp
     io/MusicXmlTests.cpp
@@ -42,6 +44,7 @@ add_executable(syntra-tests
     ui/MetronomeTests.cpp
     ui/FolderMergeTests.cpp
     ui/NoteToolsTests.cpp
+    ui/PackTests.cpp
     ui/PanelTests.cpp
     ui/PluginTests.cpp
     ui/RoutingTests.cpp
@@ -78,5 +81,10 @@ if(Python3_FOUND AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     set_tests_properties(mcp_end_to_end PROPERTIES TIMEOUT 180)
 endif()
 if(Python3_FOUND AND Python3_VERSION VERSION_GREATER_EQUAL 3.11)
+    add_test(NAME crash-report-server COMMAND ${Python3_EXECUTABLE} -B ${PROJECT_SOURCE_DIR}/server/crash-reports/test_server.py)
+    if(UNIX)
+        add_test(NAME crash_reports_end_to_end
+            COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/io/test_crash_reports.py --tests $<TARGET_FILE:syntra-tests>)
+    endif()
     add_test(NAME content-scripts COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/content/test_fetch_content.py)
 endif()

@@ -49,6 +49,10 @@ struct ChannelPlayInfo
     int index = -1;
     int transpose = 0; // semitones (channel pitch)
     bool playsRecordings = false;
+    bool followsSolo = false;
+    bool isMuted = false;
+
+    bool plays (const Pattern& pattern, const NoteList& list) const { return !followsSolo || pattern.isHeard (list, isMuted); }
 };
 using ChannelPlayMap = std::map<juce::String, ChannelPlayInfo>;
 

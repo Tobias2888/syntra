@@ -19,7 +19,6 @@
 #include "ui/Shortcuts.h"
 #include "ui/SongNotes.h"
 #include "ui/TimeGrid.h"
-#include "ui/TransposeBox.h"
 #include "ui/VelocityLfo.h"
 
 #include <limits>
@@ -217,18 +216,6 @@ public:
         }
 
         return false;
-    }
-
-    void showTransposeBox (juce::Component& owner)
-    {
-        const bool onlySelection = selection.size() > 1;
-        const std::vector<Note> notes = onlySelection ? selection : getNotes();
-        if (notes.empty())
-            return;
-
-        std::unique_ptr<TransposeBox> window = std::make_unique<TransposeBox> (context, notes, onlySelection);
-        window->onClose = [this] { transposeBox.dismiss(); };
-        transposeBox.show (owner, owner.getLocalBounds(), std::move (window));
     }
 
     bool hasNotes() const { return !getNotes().empty(); }
@@ -1787,8 +1774,9 @@ private:
 
     void scrollAtEdge (const juce::MouseEvent& event)
     {
-        const bool resizes = drag == Drag::Resize || drag == Drag::ResizeStart;
-        if (!resizes && drag != Drag::Move && drag != Drag::Marquee && drag != Drag::Paint)
+        const bool onRuler = drag == Drag::Loop || drag == Drag::Seek;
+        const bool sideways = onRuler || drag == Drag::Resize || drag == Drag::ResizeStart;
+        if (!sideways && drag != Drag::Move && drag != Drag::Marquee && drag != Drag::Paint)
             return;
 
         juce::Point<float> step;
@@ -1796,7 +1784,7 @@ private:
         {
             step = edgeScroller.getStep (getNoteArea().toFloat(), event.mouseDownPosition, event.position);
         }
-        step.y = resizes ? 0.0f : step.y;
+        step.y = sideways ? 0.0f : step.y;
         beginDragAutoRepeat (step.isOrigin() ? 0 : EdgeScroller::kRepeatMs);
         if (step.isOrigin())
             return;
@@ -1805,7 +1793,7 @@ private:
         const float scrollBefore = scrollY;
         const double lastTick = getContentEnd() - static_cast<double> (getNoteArea().getWidth()) / grid.pixelsPerTick;
         const double tick = juce::jmax (0.0, tickBefore + static_cast<double> (step.x) / grid.pixelsPerTick);
-        grid.scrollTick = drag == Drag::Marquee ? juce::jmin (tick, juce::jmax (tickBefore, lastTick)) : tick;
+        grid.scrollTick = onRuler || drag == Drag::Marquee ? juce::jmin (tick, juce::jmax (tickBefore, lastTick)) : tick;
         scrollY += step.y;
         updateScrollBars();
         carryDragStart (tickBefore, scrollBefore);
@@ -1928,7 +1916,7 @@ private:
 
     void seek (const juce::MouseEvent& event)
     {
-        const juce::int64 tick = grid.xToTick (event.position.x - static_cast<float> (kKeyboardWidth));
+        const juce::int64 tick = grid.xToTick (keepInView (event.position).x - static_cast<float> (kKeyboardWidth));
         const juce::int64 target = event.mods.isAltDown() ? tick : grid.snapNearest (tick);
         context.engine.setPositionTicks (target);
         pasteTick = target;
@@ -2100,9 +2088,9 @@ private:
 
         fitPattern (end, undo);
         updateTip (position);
-        if (drag == Drag::Move && keyDelta != 0 && previewKey >= 0)
+        if (drag == Drag::Move && previewKey >= 0)
         {
-            startPreview (yToKey (position.y));
+            startPreview (grabbed.getKey());
         }
     }
 
@@ -2743,7 +2731,6 @@ private:
     juce::TextButton lfoButton{"LFO"};
     LfoSettings lfoSettings;
     PopupBox lfoBox;
-    PopupBox transposeBox;
     int heightBeforeDrag = 0;
     juce::ScrollBar horizontal;
     juce::ScrollBar vertical;
@@ -2793,7 +2780,6 @@ private:
 PianoRoll::PianoRoll (UiContext& c)
     : ModelView (c)
     , slideButton (Icon::Slide, TRANS ("Slide notes: draw one over a note and the sound glides to its pitch") + " (Alt+S)")
-    , transposeButton (Icon::Transpose, TRANS ("Transpose: moves all notes, or only the selected ones, to another key"))
     , tools ({EditTool::Draw, EditTool::Paint, EditTool::Select, EditTool::Slice}, [this] (EditTool tool) { canvas->setTool (tool); })
     , noteToolsButton (Icon::Wand, TRANS ("Tools that change many notes at once, such as quantise or glue"))
     , pianoButton (Icon::ToPiano, TRANS ("The notes move towards the piano and sound when they reach its keys") + " (Alt+N)")
@@ -2835,8 +2821,6 @@ PianoRoll::PianoRoll (UiContext& c)
     chordBox.onChange = [this] { canvas->setChord (chordBox.getSelectedId() - 2); };
     slideButton.onClick = [this] { toggleSlideMode(); };
     addAndMakeVisible (slideButton);
-    transposeButton.onClick = [this] { canvas->showTransposeBox (transposeButton); };
-    addAndMakeVisible (transposeButton);
     canvas->onSliced = [this]
     {
         if (context.slicesOnce)
@@ -2938,8 +2922,6 @@ void PianoRoll::resized()
     channelBox.setBounds (header.removeFromLeft (isRoomy ? 170 : 120));
     snapBox.setBounds (header.removeFromRight (82));
     header.removeFromRight (isRoomy ? 58 : 44);
-    transposeButton.setBounds (header.removeFromRight (24));
-    header.removeFromRight (4);
     rootBox.setBounds (header.removeFromRight (56));
     header.removeFromRight (4);
     scaleBox.setBounds (header.removeFromRight (isRoomy ? 124 : 92));
@@ -2989,7 +2971,6 @@ void PianoRoll::modelChanged()
     rootBox.setSelectedItemIndex (scale.getRoot(), juce::dontSendNotification);
     rootBox.setEnabled (scale.isActive());
     canvas->refresh();
-    transposeButton.setEnabled (canvas->hasNotes());
     noteToolsButton.setEnabled (canvas->hasNotes());
     repaint();
 }

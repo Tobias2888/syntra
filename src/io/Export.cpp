@@ -193,6 +193,34 @@ juce::Result writeAudioFile (const juce::AudioBuffer<float>& buffer, double samp
     return writeWithJuce (buffer, sampleRate, options, file);
 }
 
+static void applyPatternSolos (Project& project)
+{
+    const juce::StringArray soloed = project.getSoloedChannelIds();
+    for (Pattern& pattern : project.getPatterns())
+    {
+        const bool hasSolo = pattern.hasSolo();
+        for (NoteList& list : pattern.getNoteLists())
+        {
+            const bool isReplaced = hasSolo || soloed.contains (list.getChannelId());
+            if (isReplaced && !pattern.isHeard (list, project.findChannel (list.getChannelId()).isMuted()))
+            {
+                list.clear (nullptr);
+            }
+        }
+    }
+    for (Pattern& pattern : project.getPatterns())
+    {
+        for (NoteList& list : pattern.getNoteLists())
+        {
+            list.setSolo (false, nullptr);
+        }
+    }
+    for (const juce::String& id : soloed)
+    {
+        project.findChannel (id).setMuted (false, nullptr);
+    }
+}
+
 std::vector<ExportPart> planExport (const Project& project, const ExportOptions& options, const juce::File& target)
 {
     const juce::String extension = extensionFor (options.format);
@@ -200,9 +228,10 @@ std::vector<ExportPart> planExport (const Project& project, const ExportOptions&
         return {{target.hasFileExtension (extension.substring (1)) ? target : target.withFileExtension (extension), std::nullopt}};
 
     std::set<int> inserts;
+    const juce::StringArray soloed = project.getSoloedChannelIds();
     for (const Channel& channel : project.getChannels())
     {
-        if (!channel.isMuted())
+        if (!channel.isMuted() || soloed.contains (channel.getId()))
         {
             inserts.insert (channel.getMixerInsert());
         }
@@ -242,6 +271,7 @@ std::unique_ptr<Project> createExportProject (const Project& project, const Expo
     if (!part.insert.has_value())
         return copy;
 
+    applyPatternSolos (*copy);
     for (Channel& channel : copy->getChannels())
     {
         if (channel.getMixerInsert() != *part.insert)

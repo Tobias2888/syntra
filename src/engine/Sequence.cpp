@@ -177,7 +177,7 @@ namespace
         for (auto& list : pattern.getNoteLists())
         {
             auto it = channels.find (list.getChannelId());
-            if (it == channels.end() || it->second.index < 0)
+            if (it == channels.end() || it->second.index < 0 || !it->second.plays (pattern, list))
                 continue;
             addNoteList (out, list, it->second, swing, from, to, shift);
         }
@@ -329,7 +329,7 @@ std::map<int, std::vector<ClipLevel>> compileClipLevels (const Project& project,
         for (const NoteList& list : pattern.getNoteLists())
         {
             const ChannelPlayMap::const_iterator found = channels.find (list.getChannelId());
-            if (found == channels.end() || found->second.index < 0 || list.getNotes().empty())
+            if (found == channels.end() || found->second.index < 0 || list.getNotes().empty() || !found->second.plays (pattern, list))
                 continue;
 
             levels[found->second.index].push_back (level);

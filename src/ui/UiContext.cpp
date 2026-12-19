@@ -5,7 +5,6 @@
 #include "ui/AudioInputs.h"
 #include "ui/ChannelActions.h"
 #include "ui/InstrumentSounds.h"
-#include "ui/Transposition.h"
 
 namespace syntra
 {
@@ -91,7 +90,6 @@ void UiContext::selectChannel (const juce::String& id) { project.setSelectedChan
 void UiContext::setScale (const Scale& scale, juce::UndoManager* undo)
 {
     const juce::String channelId = getSelectedChannel().getId();
-    rememberKeys (project, channelId, getScale());
     scale.storeForChannel (project.getUiState(), channelId, undo);
 }
 
@@ -552,16 +550,42 @@ void UiContext::markNote (const juce::String& channelId, int key, bool isDown)
 
 bool UiContext::isNoteDown (const juce::String& channelId, int key) const { return notesDown.count ({channelId, key}) > 0; }
 
-void UiContext::toggleChannelSolo (const juce::String& channelId)
+bool UiContext::isChannelHeard (const juce::String& channelId) const
 {
-    juce::UndoManager* undo = beginEdit (TRANS ("Solo"));
-    std::vector<MuteItem> items;
-    for (const Channel& channel : project.getChannels())
+    Pattern pattern = getSelectedPattern();
+    const bool isMuted = project.findChannel (channelId).isMuted();
+    return pattern.isValid() ? pattern.isHeard (pattern.getNoteList (channelId, false, nullptr), isMuted) : !isMuted;
+}
+
+void UiContext::toggleChannel (const juce::String& channelId, juce::UndoManager* undo)
+{
+    Pattern pattern = getSelectedPattern();
+    if (pattern.isValid() && pattern.hasSolo())
     {
-        items.push_back ({channel.getId(), channel.isMuted(), [channel, undo] (bool muted) { Channel (channel).setMuted (muted, undo); }});
+        NoteList list = pattern.getNoteList (channelId, true, undo);
+        list.setSolo (!list.isSolo(), undo);
+        return;
     }
 
-    toggleSolo ("channel", items, channelId);
+    Channel channel = project.findChannel (channelId);
+    channel.setMuted (!channel.isMuted(), undo);
+}
+
+void UiContext::toggleChannelSolo (const juce::String& channelId)
+{
+    Pattern pattern = getSelectedPattern();
+    if (!pattern.isValid() || !project.findChannel (channelId).isValid())
+        return;
+
+    juce::UndoManager* undo = beginEdit (TRANS ("Solo"));
+    const std::vector<NoteList> before = pattern.getNoteLists();
+    const bool isAlone = std::all_of (before.begin(), before.end(), [&channelId] (const NoteList& list)
+                                      { return list.isSolo() == (list.getChannelId() == channelId); });
+    pattern.getNoteList (channelId, true, undo);
+    for (NoteList& list : pattern.getNoteLists())
+    {
+        list.setSolo (!isAlone && list.getChannelId() == channelId, undo);
+    }
 }
 
 void UiContext::toggleTrackSolo (int trackIndex)

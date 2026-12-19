@@ -6,6 +6,13 @@ namespace syntra
 {
 class SampledInstrument;
 
+struct PreviewNote
+{
+    double start;
+    double length;
+    int key;
+};
+
 struct InstrumentSound
 {
     int bank = 0;
@@ -27,6 +34,10 @@ void addInstrumentMenus (juce::PopupMenu& menu, const std::function<void (const 
 
 void playInstrument (UiContext& context, const Asset& asset);
 juce::AudioBuffer<float> renderInstrumentPreview (SampledInstrument& instrument, const InstrumentSound& sound, double sampleRate);
+
+juce::AudioBuffer<float> renderPreviewNotes (SampledInstrument& instrument, const std::vector<PreviewNote>& notes, double seconds,
+                                             double sampleRate);
+void playPreview (UiContext& context, std::function<juce::AudioBuffer<float> (double sampleRate)> render);
 
 juce::String getSoundsStatus();
 void downloadSounds();

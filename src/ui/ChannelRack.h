@@ -3,6 +3,7 @@
 #include "ui/Assets.h"
 #include "ui/BeatShow.h"
 #include "ui/Controls.h"
+#include "ui/EdgeScroller.h"
 #include "ui/Icons.h"
 #include "ui/KeyboardCursor.h"
 #include "ui/LoopBar.h"
@@ -43,6 +44,7 @@ public:
     bool isShowingBeats() const { return beatShow != nullptr; }
     juce::Rectangle<int> getStepsArea() const;
     void scrollWhilePulling();
+    void scrollTimelineAtEdge (const juce::MouseEvent& event);
     juce::Rectangle<int> getControlsArea() const;
     juce::Rectangle<int> getLightArea (int row) const;
 
@@ -194,6 +196,7 @@ private:
     TimeGrid grid;
     LoopBar loopBar{context, PlayMode::Pattern, grid};
     TimelineDrag timelineDrag = TimelineDrag::None;
+    EdgeScroller timelineScroller;
     juce::String timelineTip;
     juce::Point<float> timelineTipPosition;
     Playhead playhead{[this] { return getPlayheadPosition(); }, false};

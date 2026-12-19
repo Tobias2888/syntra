@@ -70,6 +70,23 @@ void NoteList::removeNote (const Note& n, juce::UndoManager* um) { tree.removeCh
 void NoteList::clear (juce::UndoManager* um) { tree.removeAllChildren (um); }
 
 // ---- Pattern -----------------------------------------------------------------------------------
+void NoteList::setSolo (bool v, juce::UndoManager* um)
+{
+    if (v)
+    {
+        set (ids::solo, true, um);
+        return;
+    }
+
+    tree.removeProperty (ids::solo, um);
+}
+
+bool Pattern::hasSolo() const
+{
+    const std::vector<NoteList> lists = getNoteLists();
+    return std::any_of (lists.begin(), lists.end(), [] (const NoteList& list) { return list.isSolo(); });
+}
+
 std::vector<NoteList> Pattern::getNoteLists() const { return childrenOfType<NoteList> (tree, ids::NOTELIST); }
 
 NoteList Pattern::getNoteList (const juce::String& channelId, bool create, juce::UndoManager* um)
@@ -339,6 +356,22 @@ Channel Project::addChannel (const juce::String& name, const juce::String& proce
     return Channel (t);
 }
 
+juce::StringArray Project::getSoloedChannelIds() const
+{
+    juce::StringArray soloed;
+    for (const Pattern& pattern : getPatterns())
+    {
+        for (const NoteList& list : pattern.getNoteLists())
+        {
+            if (list.isSolo())
+            {
+                soloed.addIfNotAlreadyThere (list.getChannelId());
+            }
+        }
+    }
+    return soloed;
+}
+
 void Project::removeChannel (const juce::String& id, juce::UndoManager* um)
 {
     for (auto& pattern : getPatterns())
@@ -556,7 +589,10 @@ MixerInsert Project::addInsert (juce::UndoManager* um)
 juce::String Project::toXmlString() const
 {
     if (auto xml = state.createXml())
+    {
+        getProjectFormat().stamp (*xml);
         return xml->toString();
+    }
     return {};
 }
 

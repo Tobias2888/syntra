@@ -1,5 +1,6 @@
 #include "ui/BeatShow.h"
 #include "ui/ChannelRack.h"
+#include "ui/CrashQuestion.h"
 #include "ui/DemoProject.h"
 #include "ui/Localisation.h"
 #include "ui/MainComponent.h"
@@ -257,7 +258,7 @@ TEST_CASE ("The guide lets you solo a sound while the beat plays", "[ui][guide]"
     context.toggleChannelSolo (clap);
     CHECK (fixture.guide->getStep().isDone());
     fixture.guide->next();
-    CHECK (fixture.project->getChannels()[0].isMuted());
+    CHECK_FALSE (context.isChannelHeard (fixture.project->getChannels()[0].getId()));
     CHECK_FALSE (fixture.guide->getStep().isDone());
     context.toggleChannelSolo (clap);
     CHECK (fixture.guide->getStep().isDone());
@@ -334,6 +335,11 @@ TEST_CASE ("The first start stores what was chosen", "[ui][welcome]")
     welcome.chooseKeymap (Keymap::FlStudio);
     CHECK_FALSE (welcome.getPreferences().spacePauses);
     welcome.next();
+    CHECK (welcome.getPage() == WelcomeView::Page::Reports);
+    CHECK_FALSE (welcome.getPreferences().sendsCrashReports);
+    const bool sendsReports = GENERATE (true, false);
+    welcome.setSendsReports (sendsReports);
+    welcome.next();
     CHECK (welcome.getPage() == WelcomeView::Page::Guide);
     CHECK_FALSE (stored.has_value());
 
@@ -344,6 +350,65 @@ TEST_CASE ("The first start stores what was chosen", "[ui][welcome]")
     CHECK (stored->theme == ThemeLibrary::kLightId);
     CHECK (stored->keymap == Keymap::FlStudio);
     CHECK (guideWanted == startsGuide);
+    CHECK (stored->canSendCrashReports() == sendsReports);
+}
+
+TEST_CASE ("The question after a crash starts without consent", "[ui][crash]")
+{
+    LookAndFeelScope scope;
+    CrashQuestion::Answer given;
+    int numAnswers = 0;
+    CrashQuestion question (
+        [&given, &numAnswers] (const CrashQuestion::Answer& answer)
+        {
+            given = answer;
+            ++numAnswers;
+        });
+    CHECK_FALSE (question.getAlwaysBox().getToggleState());
+    CHECK_FALSE (question.getNeverBox().getToggleState());
+
+    SECTION ("sending once changes nothing else")
+    {
+        question.answer (true);
+        CHECK (given.sends);
+        CHECK_FALSE (given.alwaysSends);
+        CHECK (given.asksAgain);
+    }
+    SECTION ("always sending makes the other choice pointless")
+    {
+        question.getNeverBox().setToggleState (true, juce::sendNotificationSync);
+        question.getAlwaysBox().setToggleState (true, juce::sendNotificationSync);
+        CHECK_FALSE (question.getNeverBox().isEnabled());
+        CHECK_FALSE (question.getNeverBox().getToggleState());
+        CHECK_FALSE (question.getRefuseButton().isEnabled());
+        question.answer (true);
+        CHECK (given.alwaysSends);
+        CHECK (given.asksAgain);
+    }
+    SECTION ("the question can be switched off")
+    {
+        question.getNeverBox().setToggleState (true, juce::sendNotificationSync);
+        question.answer (false);
+        CHECK_FALSE (given.sends);
+        CHECK_FALSE (given.alwaysSends);
+        CHECK_FALSE (given.asksAgain);
+    }
+    question.answer (true);
+    CHECK (numAnswers == 1);
+}
+
+TEST_CASE ("Earlier users are only asked about crash reports", "[ui][welcome]")
+{
+    LookAndFeelScope scope;
+    WelcomeView welcome ({}, true);
+    bool isFinished = false;
+    welcome.onFinished = [&isFinished] (const Preferences& chosen, bool startsGuide)
+    { isFinished = chosen.knowsCrashReports && !startsGuide; };
+    welcome.setSize (1180, 700);
+    welcome.back();
+    CHECK (welcome.getPage() == WelcomeView::Page::Reports);
+    welcome.next();
+    CHECK (isFinished);
 }
 
 TEST_CASE ("The beat show swaps every column after it was played and ends with the original", "[ui][guide][rack]")

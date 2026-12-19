@@ -26,7 +26,6 @@
 #include "ui/StretchSettings.h"
 #include "ui/SyntraLookAndFeel.h"
 #include "ui/TempoDetection.h"
-#include "ui/TransposeBox.h"
 #include "ui/VelocityLfo.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -352,22 +351,60 @@ TEST_CASE ("Right-click resets a knob with a menu and Ctrl+right-click opens the
     CHECK (knob.getValue() == 0.8);
 }
 
-TEST_CASE ("Soloing a channel restores the previous mutes", "[ui][rack]")
+TEST_CASE ("Soloing a channel only affects the open pattern", "[ui][rack]")
 {
     UiFixture ui;
     std::vector<Channel> channels = ui.project->getChannels();
+    const auto isHeard = [&] (size_t index) { return ui.context.isChannelHeard (channels[index].getId()); };
+    Pattern first = ui.project->addPattern ("First", nullptr);
+    Pattern second = ui.project->addPattern ("Second", nullptr);
+    for (size_t i = 0; i < 3; ++i)
+    {
+        first.getNoteList (channels[i].getId(), true, nullptr);
+        second.getNoteList (channels[i].getId(), true, nullptr);
+    }
+    ui.context.selectPattern (first.getId());
     channels[2].setMuted (true, nullptr);
 
     ui.context.toggleChannelSolo (channels[2].getId());
-    CHECK_FALSE (channels[2].isMuted());
-    CHECK (channels[0].isMuted());
-    ui.context.toggleChannelSolo (channels[0].getId());
-    CHECK_FALSE (channels[0].isMuted());
+    CHECK (isHeard (2));
+    CHECK_FALSE (isHeard (0));
     CHECK (channels[2].isMuted());
-    ui.context.toggleChannelSolo (channels[0].getId());
     CHECK_FALSE (channels[0].isMuted());
-    CHECK_FALSE (channels[1].isMuted());
-    CHECK (channels[2].isMuted());
+
+    ui.context.selectPattern (second.getId());
+    CHECK_FALSE (second.hasSolo());
+    CHECK (isHeard (0));
+    CHECK_FALSE (isHeard (2));
+
+    ui.context.selectPattern (first.getId());
+    ui.context.toggleChannelSolo (channels[0].getId());
+    CHECK (isHeard (0));
+    CHECK_FALSE (isHeard (2));
+    ui.context.toggleChannel (channels[1].getId(), nullptr);
+    CHECK (isHeard (0));
+    CHECK (isHeard (1));
+    ui.context.toggleChannelSolo (channels[0].getId());
+    CHECK (isHeard (0));
+    CHECK_FALSE (isHeard (1));
+    ui.context.toggleChannelSolo (channels[0].getId());
+    CHECK_FALSE (first.hasSolo());
+    CHECK (isHeard (1));
+    CHECK_FALSE (isHeard (2));
+}
+
+TEST_CASE ("A solo does not move to another pattern with its channel", "[ui][rack]")
+{
+    UiFixture ui;
+    const juce::String id = ui.project->getChannels().front().getId();
+    Pattern source = ui.project->addPattern ("Source", nullptr);
+    Pattern target = ui.project->addPattern ("Target", nullptr);
+    NoteList list = source.getNoteList (id, true, nullptr);
+    list.addNote (0, kPpq, 60, 0.8f, nullptr);
+    list.setSolo (true, nullptr);
+    copyToPattern (source, id, target, id, nullptr);
+    CHECK (target.getNoteList (id, false, nullptr).getNotes().size() == 1);
+    CHECK_FALSE (target.hasSolo());
 }
 
 TEST_CASE ("Channel actions edit steps and channels", "[ui][rack]")
@@ -613,6 +650,109 @@ TEST_CASE ("Dragging notes past the edge scrolls the piano roll along", "[ui][pi
         const int moved = 60 - note.getKey();
         CHECK (moved >= 2);
         CHECK (moved <= 8);
+    }
+}
+
+TEST_CASE ("Dragging a note back to its old key plays it again", "[ui][pianoroll]")
+{
+    UiFixture ui;
+    const Channel pad = ui.project->addChannel ("Violin", "builtin:testtone", nullptr);
+    Pattern pattern = ui.project->addPattern ("Preview", nullptr);
+    ui.project->setCurrentPattern (pattern.getId());
+    ui.context.selectChannel (pad.getId());
+    const Note note = pattern.getNoteList (pad.getId(), true, nullptr).addNote (0, kPpq, 60, 0.8f, nullptr);
+    PianoRoll roll (ui.context);
+    roll.setSize (640, 460);
+    roll.setVisible (true);
+    const juce::Point<int> middle (62 + 20, 36 + 22 + (460 - 36 - 22 - 72 - 12) / 2);
+    juce::Component* target = roll.getComponentAt (middle);
+    REQUIRE (target != nullptr);
+    const juce::Point<float> start = target->getLocalPoint (&roll, middle).toFloat();
+
+    target->mouseDown (makeEvent (*target, start, start, kLeft));
+    CHECK (ui.context.isNoteDown (pad.getId(), 60));
+    const auto dragTo = [&] (float offset, const std::function<bool()>& isDone)
+    {
+        target->mouseDrag (makeEvent (*target, start.translated (0.0f, offset), start, kLeft));
+        for (int i = 0; i < 200 && !isDone(); ++i)
+        {
+            juce::Thread::sleep (5);
+            juce::Timer::callPendingTimersSynchronously();
+        }
+    };
+
+    dragTo (40.0f, [&] { return note.getKey() < 60; });
+    const int moved = note.getKey();
+    REQUIRE (moved < 60);
+    CHECK (ui.context.isNoteDown (pad.getId(), moved));
+    CHECK_FALSE (ui.context.isNoteDown (pad.getId(), 60));
+
+    dragTo (1.0f, [&] { return note.getKey() == 60; });
+    CHECK (note.getKey() == 60);
+    CHECK (ui.context.isNoteDown (pad.getId(), 60));
+    CHECK_FALSE (ui.context.isNoteDown (pad.getId(), moved));
+    target->mouseUp (makeEvent (*target, start, start, kLeft));
+    CHECK_FALSE (ui.context.isNoteDown (pad.getId(), 60));
+}
+
+TEST_CASE ("Dragging in the timeline past the edge scrolls along", "[ui][timeline]")
+{
+    UiFixture ui;
+    Pattern pattern = ui.project->addPattern ("Long", nullptr);
+    pattern.setLengthTicks (kPpq * 4 * 16, nullptr);
+    ui.project->setCurrentPattern (pattern.getId());
+    ui.context.selectChannel (ui.project->getChannels().front().getId());
+    const juce::ModifierKeys right (juce::ModifierKeys::rightButtonModifier);
+    const auto check = [&] (juce::Component& view, juce::Point<int> from, PlayMode mode)
+    {
+        view.setVisible (true);
+        juce::Component* target = view.getComponentAt (from);
+        REQUIRE (target != nullptr);
+        const juce::Point<float> start = target->getLocalPoint (&view, from).toFloat();
+        const auto hold = [&] (int x, juce::ModifierKeys mods, int repeats)
+        {
+            const juce::Point<float> end = target->getLocalPoint (&view, juce::Point<int> (x, from.y)).toFloat();
+            target->mouseDown (makeEvent (*target, start, start, mods));
+            for (int i = 0; i < repeats; ++i)
+            {
+                target->mouseDrag (makeEvent (*target, end, start, mods));
+                juce::Thread::sleep (10);
+            }
+            const juce::int64 tick = ui.engine->getTransportState().tick;
+            target->mouseUp (makeEvent (*target, end, start, mods));
+            return tick;
+        };
+
+        const int outside = view.getWidth() + 60;
+        const juce::int64 once = hold (outside, kLeft, 1);
+        const juce::int64 far = hold (outside, kLeft, 40);
+        CHECK (far > once);
+        CHECK (hold (0, kLeft, 80) == 0);
+
+        hold (outside, right, 1);
+        const juce::int64 shortLoop = ui.context.getLoop (mode).getEnd();
+        hold (outside, right, 40);
+        CHECK (ui.context.getLoop (mode).getEnd() > shortLoop);
+    };
+
+    SECTION ("Playlist")
+    {
+        PlaylistView playlist (ui.context);
+        playlist.setSize (800, 300);
+        check (playlist, {400, 36 + 10}, PlayMode::Song);
+    }
+    SECTION ("Piano roll")
+    {
+        PianoRoll roll (ui.context);
+        roll.setSize (640, 460);
+        ui.context.setPlayMode (PlayMode::Pattern);
+        check (roll, {300, 36 + 10}, PlayMode::Pattern);
+    }
+    SECTION ("Channel rack")
+    {
+        ChannelRack rack (ui.context);
+        rack.setSize (700, 400);
+        check (rack, {400, 30 + 9}, PlayMode::Pattern);
     }
 }
 
@@ -896,9 +1036,13 @@ TEST_CASE ("Instruments can be dropped on the pattern list without opening the p
     CHECK_FALSE (target->isInterestedInDragSource ({Asset{Asset::Kind::Effect, "x", "x"}.toDescription(), picker, {}}));
 
     target->itemDropped ({channel.toDescription(), picker, {30, 60}});
-    CHECK (isInPattern (patterns[1], kick.getId()));
+    CHECK_FALSE (isInPattern (patterns[1], kick.getId()));
+    const std::vector<Channel> bassChannels = getPatternChannels (*ui.project, patterns[1]);
+    const std::vector<Channel>::const_iterator copy = std::find_if (bassChannels.begin(), bassChannels.end(), [&kick] (const Channel& other)
+                                                                    { return other.getName() == kick.getName(); });
+    REQUIRE (copy != bassChannels.end());
     CHECK (countNotes (patterns[0], kick) > 0);
-    CHECK (countNotes (patterns[1], kick) == countNotes (patterns[0], kick));
+    CHECK (countNotes (patterns[1], *copy) == countNotes (patterns[0], kick));
     CHECK (ui.context.getSelectedPattern() == patterns[0]);
 
     target->itemDropped ({sound.toDescription(), picker, {30, 60}});
@@ -936,10 +1080,44 @@ TEST_CASE ("Copying a channel brings its notes along", "[ui][rack][patterns]")
         Pattern source = drums;
         source.setLengthTicks (kPpq * 16, nullptr);
         const Pattern created = addAssetPattern (ui.context, asset, ui.context.beginEdit ("Add"));
-        CHECK (countNotes (created, kick) == numNotes);
+        const std::vector<Channel> copies = getPatternChannels (*ui.project, created);
+        REQUIRE (copies.size() == 1);
+        CHECK (copies.front() != kick);
+        CHECK (countNotes (created, copies.front()) == numNotes);
         CHECK (created.getLengthTicks() == kPpq * 16);
         CHECK (ui.project->getUndoManager().undo());
         CHECK (ui.project->getPatterns().size() == patterns.size());
+    }
+    SECTION ("another pattern gets its own channel that survives the original")
+    {
+        Channel copy = addAssetToPattern (ui.context, asset, patterns[1], ui.context.beginEdit ("Add"));
+        CHECK (copy != kick);
+        CHECK (countNotes (patterns[1], copy) == numNotes);
+        copy.setVolume (0.1f, nullptr);
+        CHECK (kick.getVolume() != copy.getVolume());
+        deleteChannel (ui.context, kick.getId());
+        CHECK (ui.project->findChannel (copy.getId()).isValid());
+        CHECK (countNotes (patterns[1], copy) == numNotes);
+    }
+    SECTION ("a shared channel stays the same until it is made unique")
+    {
+        Asset shared = asset;
+        shared.sharesChannel = true;
+        CHECK (addAssetToPattern (ui.context, shared, patterns[1], nullptr) == kick);
+        CHECK (isInPattern (patterns[1], kick.getId()));
+
+        const size_t numChannels = ui.project->getChannels().size();
+        makeChannelUnique (ui.context, kick.getId());
+        const Channel own = ui.context.getSelectedChannel();
+        CHECK (own != kick);
+        CHECK_FALSE (isInPattern (drums, kick.getId()));
+        CHECK (countNotes (drums, own) == numNotes);
+        CHECK (countNotes (patterns[1], kick) == numNotes);
+        makeChannelUnique (ui.context, own.getId());
+        CHECK (ui.project->getChannels().size() == numChannels + 1);
+        CHECK (ui.project->getUndoManager().undo());
+        CHECK (isInPattern (drums, kick.getId()));
+        CHECK (ui.project->getChannels().size() == numChannels);
     }
     SECTION ("notes that are already there stay")
     {
@@ -2157,168 +2335,6 @@ TEST_CASE ("Every channel remembers its own scale", "[ui][scale]")
     const std::unique_ptr<Project> loaded = Project::fromXmlString (ui.project->toXmlString(), error);
     REQUIRE (loaded != nullptr);
     CHECK (Scale::loadForChannel (loaded->getUiState(), violin.getId()).isRoot (62));
-}
-
-TEST_CASE ("Notes are transposed to the chosen key", "[ui][scale][pianoroll]")
-{
-    UiFixture ui;
-    const int minor = Scale::getTypeNames().indexOf (TRANS ("Minor"));
-    const Channel violin = ui.project->addChannel ("Violin", "builtin:testtone", nullptr);
-    Pattern pattern = ui.project->addPattern ("Intro", nullptr);
-    ui.project->setCurrentPattern (pattern.getId());
-    ui.context.selectChannel (violin.getId());
-    NoteList list = pattern.getNoteList (violin.getId(), true, nullptr);
-    const std::vector<int> keys{63, 65, 68, 61, 63, 66, 63, 66, 70, 63, 65, 68};
-    for (size_t i = 0; i < keys.size(); ++i)
-    {
-        list.addNote (static_cast<juce::int64> (i / 3) * kPpq * 4, kPpq * 4, keys[i], 0.8f, nullptr);
-    }
-    const auto getKeys = [&list]
-    {
-        std::vector<int> result;
-        for (const Note& note : list.getNotes())
-        {
-            result.push_back (note.getKey());
-        }
-        std::ranges::sort (result);
-        return result;
-    };
-    const auto getShifted = [&keys] (int shift)
-    {
-        std::vector<int> result;
-        for (const int key : keys)
-        {
-            result.push_back (key + shift);
-        }
-        std::ranges::sort (result);
-        return result;
-    };
-
-    const auto getRoot = [&ui] { return ui.context.getScale().getRoot(); };
-
-    SECTION ("The box shows the notes in the new key until it is closed")
-    {
-        ui.context.setScale ({minor, 3});
-        {
-            TransposeBox box (ui.context, list.getNotes(), false);
-            CHECK (box.getTypeBox().getSelectedItemIndex() == minor);
-            CHECK (box.getSourceBox().getSelectedItemIndex() == 3);
-            CHECK (box.getTargetBox().getSelectedItemIndex() == 3);
-            CHECK_FALSE (box.isGuessing());
-            CHECK_FALSE (box.getAcceptButton().isEnabled());
-            CHECK (getKeys() == getShifted (0));
-
-            box.getTargetBox().setSelectedItemIndex (0, juce::sendNotificationSync);
-            CHECK (box.getAcceptButton().isEnabled());
-            CHECK (getKeys() == getShifted (-3));
-            CHECK (getRoot() == 0);
-        }
-        CHECK (getKeys() == getShifted (0));
-        CHECK (getRoot() == 3);
-
-        {
-            TransposeBox box (ui.context, list.getNotes(), false);
-            box.getTargetBox().setSelectedItemIndex (0, juce::sendNotificationSync);
-            box.accept();
-        }
-        CHECK (getKeys() == getShifted (-3));
-        CHECK (getRoot() == 0);
-        CHECK (guessKey (list.getNotes(), ui.context.getScale()).scale.getRoot() == 0);
-        CHECK (ui.project->getUndoManager().undo());
-        CHECK (getKeys() == getShifted (0));
-        CHECK (getRoot() == 3);
-    }
-
-    SECTION ("A scale that was changed before is the new key")
-    {
-        ui.context.setScale ({minor, 3});
-        ui.context.setScale ({minor, 0});
-        TransposeBox box (ui.context, list.getNotes(), false);
-        CHECK (box.getTypeBox().getSelectedItemIndex() == minor);
-        CHECK (box.getSourceBox().getSelectedItemIndex() == 3);
-        CHECK (box.getTargetBox().getSelectedItemIndex() == 0);
-        CHECK_FALSE (box.isGuessing());
-        CHECK (getKeys() == getShifted (-3));
-    }
-
-    SECTION ("Without a scale the key is guessed and can be corrected")
-    {
-        ui.context.setScale ({-1, 0});
-        TransposeBox box (ui.context, list.getNotes(), false);
-        CHECK (box.isGuessing());
-        CHECK (box.getTypeBox().getSelectedItemIndex() == minor);
-        CHECK (box.getSourceBox().getSelectedItemIndex() == 3);
-        box.getSourceBox().setSelectedItemIndex (10, juce::sendNotificationSync);
-        CHECK_FALSE (box.isGuessing());
-        CHECK (box.getTargetBox().getSelectedItemIndex() == 10);
-        CHECK (getKeys() == getShifted (0));
-        box.getTargetBox().setSelectedItemIndex (0, juce::sendNotificationSync);
-        CHECK (getKeys() == getShifted (2));
-        box.getSourceBox().setSelectedItemIndex (3, juce::sendNotificationSync);
-        CHECK (getKeys() == getShifted (-3));
-        box.getTypeBox().setSelectedItemIndex (0, juce::sendNotificationSync);
-        CHECK (getKeys() == getShifted (-3));
-        box.accept();
-        CHECK (getKeys() == getShifted (-3));
-        CHECK_FALSE (ui.context.getScale().isActive());
-    }
-
-    SECTION ("Selected notes keep the scale of the channel")
-    {
-        ui.context.setScale ({minor, 3});
-        std::vector<Note> some = list.getNotes();
-        some.resize (3);
-        const std::vector<int> before{some[0].getKey(), some[1].getKey(), some[2].getKey()};
-        const int untouched = list.getNotes().back().getKey();
-        TransposeBox box (ui.context, some, true);
-        box.getTargetBox().setSelectedItemIndex (5, juce::sendNotificationSync);
-        box.accept();
-        CHECK (getRoot() == 3);
-        for (size_t i = 0; i < some.size(); ++i)
-        {
-            CHECK (some[i].getKey() == before[i] + 2);
-        }
-        CHECK (list.getNotes().back().getKey() == untouched);
-        CHECK (guessKey (some, ui.context.getScale()).scale.getRoot() == 5);
-        CHECK (guessKey (list.getNotes(), ui.context.getScale()).scale.getRoot() == 3);
-    }
-
-    SECTION ("Other patterns still know their old key")
-    {
-        Pattern chorus = ui.project->addPattern ("Chorus", nullptr);
-        NoteList other = chorus.getNoteList (violin.getId(), true, nullptr);
-        for (const int key : keys)
-        {
-            other.addNote (0, kPpq, key, 0.8f, nullptr);
-        }
-        ui.context.setScale ({minor, 3});
-        TransposeBox box (ui.context, list.getNotes(), false);
-        box.getTargetBox().setSelectedItemIndex (0, juce::sendNotificationSync);
-        box.accept();
-        CHECK (guessKey (other.getNotes(), ui.context.getScale()).scale.getRoot() == 3);
-        CHECK (other.getNotes().front().getKey() == keys.front());
-    }
-
-    SECTION ("Distances are short and stay on the keyboard")
-    {
-        CHECK (getKeyShift (3, 0) == -3);
-        CHECK (getKeyShift (0, 11) == -1);
-        CHECK (getKeyShift (11, 0) == 1);
-        CHECK (getKeyShift (0, 6) + getKeyShift (6, 0) == 0);
-        CHECK (moveKey (1, -3) == 10);
-        CHECK (moveKey (126, 3) == 117);
-    }
-
-    SECTION ("The button needs notes")
-    {
-        {
-            PianoRoll roll (ui.context);
-            CHECK (roll.getTransposeButton().isEnabled());
-        }
-        list.clear (nullptr);
-        PianoRoll roll (ui.context);
-        CHECK_FALSE (roll.getTransposeButton().isEnabled());
-    }
 }
 
 TEST_CASE ("Slide notes are drawn over notes and bend the sound", "[ui][pianoroll][slide]")

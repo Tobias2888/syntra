@@ -129,7 +129,7 @@ TEST_CASE ("Loading rejects invalid and newer projects", "[model]")
     error = {};
     const auto newer = "<PROJECT schemaVersion=\"" + juce::String (kSchemaVersion + 1) + "\"/>";
     CHECK (Project::fromXmlString (newer, error) == nullptr);
-    CHECK (error.contains ("newer SYNTRA"));
+    CHECK (error.contains ("update SYNTRA"));
 }
 
 TEST_CASE ("Fader law", "[model]")

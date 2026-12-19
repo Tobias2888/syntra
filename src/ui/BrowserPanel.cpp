@@ -1,6 +1,7 @@
 #include "ui/BrowserPanel.h"
 
 #include "content/InstrumentDownload.h"
+#include "content/PackLibrary.h"
 #include "engine/ProcessorRegistry.h"
 #include "hosting/PluginManager.h"
 #include "instruments/SoundLibrary.h"
@@ -8,6 +9,7 @@
 #include "ui/InstrumentSounds.h"
 #include "ui/NameText.h"
 #include "ui/ObjectActions.h"
+#include "ui/PackAssets.h"
 #include "ui/PluginLibrary.h"
 #include "ui/Theme.h"
 
@@ -219,12 +221,14 @@ BrowserPanel::BrowserPanel (UiContext& c)
 
     PluginManager::getInstance().getKnownPluginList().addChangeListener (this);
     InstrumentDownload::getInstance().addChangeListener (this);
+    PackLibrary::getInstance().addChangeListener (this);
     shownProject = describeProject();
     rebuild();
 }
 
 BrowserPanel::~BrowserPanel()
 {
+    PackLibrary::getInstance().removeChangeListener (this);
     InstrumentDownload::getInstance().removeChangeListener (this);
     PluginManager::getInstance().getKnownPluginList().removeChangeListener (this);
     search.removeKeyListener (this);
@@ -488,6 +492,84 @@ void BrowserPanel::buildInstruments (juce::TreeViewItem& category, const juce::S
     }
 }
 
+void BrowserPanel::addMatchingSounds (juce::TreeViewItem& category, const juce::Array<juce::File>& folders, const juce::String& filter)
+{
+    for (const juce::File& folder : folders)
+    {
+        for (const juce::DirectoryEntry& entry :
+             juce::RangedDirectoryIterator (folder, true, getSoundWildcard(), juce::File::findFiles | juce::File::ignoreHiddenFiles))
+        {
+            const juce::File file = entry.getFile();
+            if (category.getNumSubItems() >= kMaximumMatches)
+                return;
+            if (matches (file.getFileNameWithoutExtension(), filter))
+            {
+                category.addSubItem (new FileItem (context, file, file.getFileNameWithoutExtension()));
+            }
+        }
+    }
+}
+
+void BrowserPanel::buildPacks (juce::TreeViewItem& category, bool showsInstruments, const juce::String& filter)
+{
+    const juce::Colour colour = showsInstruments ? kInstrumentColour : kSoundColour;
+    BrowserItem* packs = nullptr;
+    if (filter.isEmpty())
+    {
+        packs = new BrowserItem (TRANS ("Packs"), colour);
+        category.addSubItem (packs);
+    }
+
+    for (const SoundPack& pack : PackLibrary::getInstance().getPacks())
+    {
+        const std::vector<Asset> assets = showsInstruments ? getPackInstruments (pack) : getPackSounds (pack);
+        if (assets.empty())
+            continue;
+
+        juce::TreeViewItem* parent = &category;
+        if (packs != nullptr)
+        {
+            BrowserItem* item = new BrowserItem (pack.name, colour);
+            item->onMenu = [this, id = pack.id]
+            {
+                juce::PopupMenu menu;
+                menu.addItem (TRANS ("Edit pack") + "...", [this, id] { juce::NullCheckedInvocation::invoke (context.showPackMaker, id); });
+                menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition());
+            };
+            packs->addSubItem (item);
+            parent = item;
+        }
+        for (const Asset& asset : assets)
+        {
+            if (!matches (asset.name + "\n" + pack.name, filter))
+                continue;
+
+            BrowserItem* item = new BrowserItem (asset.name, colour);
+            item->asset = asset;
+            item->onSelect = [this, asset]
+            {
+                if (asset.kind == Asset::Kind::Sound)
+                {
+                    context.playSound (juce::File (asset.value));
+                }
+                else
+                {
+                    playInstrument (context, asset);
+                }
+            };
+            item->onOpen = [this, asset] { addToRack (context, asset); };
+            parent->addSubItem (item);
+        }
+    }
+    if (packs != nullptr && packs->getNumSubItems() == 0)
+    {
+        BrowserItem* item = new BrowserItem (TRANS ("Make or import a pack") + "...", colour.withAlpha (0.5f));
+        item->onOpen = [this] { juce::NullCheckedInvocation::invoke (context.showPackMaker, juce::String()); };
+        item->onSelect = item->onOpen;
+        packs->addSubItem (item);
+    }
+}
+
 void BrowserPanel::buildPlugins (juce::TreeViewItem& category, Asset::Kind kind, const juce::String& filter)
 {
     const bool isInstrument = kind == Asset::Kind::Instrument;
@@ -557,6 +639,7 @@ void BrowserPanel::buildAssets (const juce::String& filter)
         }
         (isInstrument ? instruments : effects)->addSubItem (item);
     }
+    buildPacks (*instruments, true, filter);
     buildPlugins (*instruments, Asset::Kind::Instrument, filter);
     buildPlugins (*effects, Asset::Kind::Effect, filter);
 
@@ -566,21 +649,9 @@ void BrowserPanel::buildAssets (const juce::String& filter)
     const juce::Array<juce::File> userFolders = loadUserFolders();
     if (filter.isNotEmpty())
     {
-        folders.addArray (userFolders);
-        for (const juce::File& folder : folders)
-        {
-            for (const juce::DirectoryEntry& entry :
-                 juce::RangedDirectoryIterator (folder, true, getSoundWildcard(), juce::File::findFiles | juce::File::ignoreHiddenFiles))
-            {
-                const juce::File file = entry.getFile();
-                if (sounds->getNumSubItems() >= kMaximumMatches)
-                    return;
-                if (matches (file.getFileNameWithoutExtension(), filter))
-                {
-                    sounds->addSubItem (new FileItem (context, file, file.getFileNameWithoutExtension()));
-                }
-            }
-        }
+        addMatchingSounds (*sounds, folders, filter);
+        buildPacks (*sounds, false, filter);
+        addMatchingSounds (*sounds, userFolders, filter);
         return;
     }
 
@@ -588,6 +659,7 @@ void BrowserPanel::buildAssets (const juce::String& filter)
     {
         sounds->addSubItem (new FileItem (context, folder, folder.getFileName()));
     }
+    buildPacks (*sounds, false, filter);
 
     BrowserItem* own = addCategory (*root, TRANS ("My folders"), kSoundColour);
     const juce::File music = juce::File::getSpecialLocation (juce::File::userMusicDirectory);
