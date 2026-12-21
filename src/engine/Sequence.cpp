@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <set>
+#include <tuple>
 
 namespace syntra
 {
@@ -288,6 +289,53 @@ CompiledSequence compileSong (const Project& project, const ChannelPlayMap& chan
     seq.length = juce::jmax (bar, ((songEnd + bar - 1) / bar) * bar);
     sortEvents (seq.events);
     return seq;
+}
+
+void holdOverlappingNotes (CompiledSequence& sequence)
+{
+    struct HeldKey
+    {
+        int numDown = 0;
+        std::vector<size_t> starts;
+        std::vector<size_t> ends;
+    };
+
+    std::map<std::tuple<int, int, int>, HeldKey> heldKeys;
+    bool hasChanges = false;
+    for (size_t i = 0; i < sequence.events.size(); ++i)
+    {
+        const SeqEvent& event = sequence.events[i];
+        if (!event.isNoteOn() && !event.isNoteOff())
+            continue;
+
+        HeldKey& held = heldKeys[{event.channel, event.midiChannel(), event.key}];
+        if (event.isNoteOn())
+        {
+            ++held.numDown;
+            held.starts.push_back (i);
+            continue;
+        }
+
+        held.ends.push_back (i);
+        if (--held.numDown > 0)
+            continue;
+
+        const juce::int64 end = event.tick;
+        hasChanges = hasChanges || held.starts.size() > 1;
+        for (const size_t start : held.starts)
+        {
+            sequence.events[start].length = end - sequence.events[start].tick;
+        }
+        for (const size_t note : held.ends)
+        {
+            sequence.events[note].tick = end;
+        }
+        held = {};
+    }
+    if (hasChanges)
+    {
+        sortEvents (sequence.events);
+    }
 }
 
 float ClipLevel::levelAt (double tick) const noexcept

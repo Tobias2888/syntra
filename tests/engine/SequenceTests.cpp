@@ -250,3 +250,55 @@ TEST_CASE ("A solo silences the other channels of its own pattern only", "[seque
     CHECK (getNoteOns (mutedBass) == Notes{{0, 1}, {3840, 0}});
     CHECK (project->getSoloedChannelIds() == juce::StringArray (bass.getId()));
 }
+
+namespace
+{
+std::vector<juce::int64> getOffTicks (const CompiledSequence& sequence, int key)
+{
+    std::vector<juce::int64> ticks;
+    for (const SeqEvent& event : sequence.events)
+    {
+        if (event.isNoteOff() && event.key == key)
+        {
+            ticks.push_back (event.tick);
+        }
+    }
+    return ticks;
+}
+} // namespace
+
+TEST_CASE ("A short note does not cut a longer one on the same key", "[sequence]")
+{
+    const std::unique_ptr<Project> project = Project::createDefault();
+    const Channel piano = project->addChannel ("Piano", "builtin:testtone", nullptr);
+    Pattern pattern = project->getCurrentPattern();
+    pattern.setLengthTicks (7680, nullptr);
+    NoteList list = pattern.getNoteList (piano.getId(), true, nullptr);
+    list.addNote (0, 2880, 67, 0.8f, nullptr);
+    list.addNote (0, 240, 67, 0.8f, nullptr);
+    list.addNote (1920, 240, 67, 0.8f, nullptr);
+    list.addNote (2880, 480, 67, 0.8f, nullptr);
+    list.addNote (0, 240, 64, 0.8f, nullptr);
+    list.addNote (3840, 960, 60, 0.8f, nullptr);
+    list.addNote (4320, 960, 60, 0.8f, nullptr);
+
+    CompiledSequence sequence = compilePattern (pattern, {{piano.getId(), {0, 0}}}, 0.0f);
+    const std::vector<juce::int64> written{240, 2160, 2880, 3360};
+    CHECK (getOffTicks (sequence, 67) == written);
+
+    holdOverlappingNotes (sequence);
+    const std::vector<juce::int64> held{2880, 2880, 2880, 3360};
+    const std::vector<juce::int64> chained{5280, 5280};
+    CHECK (getOffTicks (sequence, 67) == held);
+    CHECK (getOffTicks (sequence, 64) == std::vector<juce::int64>{240});
+    CHECK (getOffTicks (sequence, 60) == chained);
+    REQUIRE (sequence.events.size() == 14);
+    for (size_t i = 0; i < sequence.events.size(); ++i)
+    {
+        const SeqEvent& event = sequence.events[i];
+        CHECK ((i == 0 || sequence.events[i - 1].tick <= event.tick));
+        CHECK ((!event.isNoteOn() || event.key != 67 || event.tick + event.length == (event.tick < 2880 ? 2880 : 3360)));
+        const bool startsAtJoin = event.isNoteOn() && event.tick == 2880;
+        CHECK ((!startsAtJoin || sequence.events[i - 1].isNoteOff()));
+    }
+}

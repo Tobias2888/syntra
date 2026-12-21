@@ -1,6 +1,7 @@
 #include "ui/ObjectActions.h"
 
 #include "io/ProjectFile.h"
+#include "notation/SheetConversion.h"
 #include "ui/ChannelActions.h"
 
 namespace syntra
@@ -8,6 +9,8 @@ namespace syntra
 namespace
 {
     constexpr int kDeleteConfirmed = 1;
+    constexpr int kConvertChosen = 1;
+    constexpr int kSheetBars = 4;
 
     template <typename Item> juce::String findNeighbourId (const std::vector<Item>& items, const juce::String& id)
     {
@@ -44,6 +47,30 @@ namespace
                     onConfirmed();
                 }
             });
+    }
+
+    juce::String describeConversion (const Project& project, const Pattern& pattern)
+    {
+        if (pattern.isSheetMusic())
+            return TRANS ("Every note stays exactly as it sounds now. In the piano roll you can then place notes anywhere, which sheet "
+                          "music cannot show.");
+
+        const SheetConversion conversion = previewSheetConversion (project, pattern);
+        juce::StringArray lines{TRANS ("Sheet music only knows certain note lengths and positions, down to 32nd notes and triplets. Notes "
+                                       "in between are moved to the closest one.")};
+        lines.add (TRANS ("Notes that change: %1 of %2.")
+                       .replace ("%1", juce::String (conversion.numMoved))
+                       .replace ("%2", juce::String (conversion.numNotes)));
+        if (conversion.numSlides > 0)
+        {
+            lines.add (TRANS ("Slides that become normal notes: %1.").replace ("%1", juce::String (conversion.numSlides)));
+        }
+        if (conversion.numDetuned > 0)
+        {
+            lines.add (TRANS ("Notes that lose their fine tuning: %1.").replace ("%1", juce::String (conversion.numDetuned)));
+        }
+        lines.add (TRANS ("You can undo this. Going back to the piano roll later does not bring back the old timing."));
+        return lines.joinIntoString ("\n\n");
     }
 
     juce::String createQuestion (const juce::String& name, const juce::String& details)
@@ -203,5 +230,77 @@ void askToDeletePattern (UiContext& context, const juce::String& patternId, std:
                  juce::NullCheckedInvocation::invoke (beforeDelete);
                  deletePattern (context, patternId);
              });
+}
+
+Pattern createPattern (UiContext& context, bool isSheetMusic)
+{
+    const size_t count = getListedPatterns (context.project).size();
+    juce::UndoManager* undo = context.beginEdit (TRANS ("Add pattern"));
+    Pattern pattern = context.project.addPattern (TRANS ("Pattern") + " " + juce::String (static_cast<int> (count) + 1), undo);
+    pattern.setColour (juce::Colour (kPatternColours[count % kPatternColours.size()]), undo);
+    pattern.setLengthTicks (context.getBarTicks() * (isSheetMusic ? kSheetBars : 1), undo);
+    if (isSheetMusic)
+    {
+        pattern.setSheetMusic (true, undo);
+    }
+    context.selectPattern (pattern.getId());
+    return pattern;
+}
+
+juce::String getConversionName (const Pattern& pattern)
+{
+    return pattern.isSheetMusic() ? TRANS ("Convert to piano roll...") : TRANS ("Convert to sheet music...");
+}
+
+void convertPattern (UiContext& context, const juce::String& patternId)
+{
+    const Pattern pattern = context.project.findPattern (patternId);
+    if (!pattern.isValid())
+        return;
+
+    context.stop();
+    if (pattern.isSheetMusic())
+    {
+        convertToPianoRoll (pattern, context.beginEdit (TRANS ("Convert to piano roll")));
+    }
+    else
+    {
+        convertToSheet (context.project, pattern, context.beginEdit (TRANS ("Convert to sheet music")));
+    }
+    context.selectPattern (patternId);
+    juce::NullCheckedInvocation::invoke (context.showPanel, PanelId::PianoRoll);
+}
+
+void askToConvertPattern (UiContext& context, const juce::String& patternId)
+{
+    const Pattern pattern = context.project.findPattern (patternId);
+    if (!pattern.isValid())
+        return;
+
+    const std::vector<NoteList> lists = pattern.getNoteLists();
+    if (std::ranges::all_of (lists, [] (const NoteList& list) { return list.getNotes().empty(); }))
+    {
+        convertPattern (context, patternId);
+        return;
+    }
+    if (context.showMessage == nullptr)
+        return;
+
+    const juce::String title =
+        pattern.isSheetMusic() ? TRANS ("Convert \"%1\" to the piano roll?") : TRANS ("Convert \"%1\" to sheet music?");
+    context.showMessage (
+        juce::MessageBoxOptions()
+            .withIconType (juce::MessageBoxIconType::QuestionIcon)
+            .withTitle (title.replace ("%1", pattern.getName()))
+            .withMessage (describeConversion (context.project, pattern))
+            .withButton (juce::MessageBoxButtonOptions (TRANS ("Convert"), kConvertChosen).withPreferredAction())
+            .withButton (juce::MessageBoxButtonOptions (TRANS ("Cancel"), 0).withRole (juce::MessageBoxButtonRole::cancel)),
+        [target = juce::WeakReference<UiContext> (&context), patternId] (int result)
+        {
+            if (target != nullptr && result == kConvertChosen)
+            {
+                convertPattern (*target, patternId);
+            }
+        });
 }
 } // namespace syntra

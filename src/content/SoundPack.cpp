@@ -1,5 +1,7 @@
 #include "content/SoundPack.h"
 
+#include "content/versions/PackVersion2.h"
+
 namespace syntra
 {
 namespace
@@ -17,7 +19,12 @@ namespace
 
 const FileFormat& getPackFormat()
 {
-    static const FileFormat format ("PACK", "formatVersion", {});
+    static const FileFormat format = []
+    {
+        std::vector<std::unique_ptr<FileVersion>> versions;
+        versions.push_back (std::make_unique<PackVersion2>());
+        return FileFormat ("PACK", "formatVersion", std::move (versions));
+    }();
     return format;
 }
 
@@ -39,6 +46,7 @@ KeySounds SoundPack::getKeySounds (const PackInstrument& instrument) const
     KeySounds result;
     result.name = instrument.name;
     result.playsToEnd = instrument.playsToEnd;
+    result.transposition = instrument.transposition;
     for (size_t i = 0; i < instrument.files.size(); ++i)
     {
         result.files[i] = instrument.files[i].isNotEmpty() ? getFile (instrument.files[i]).getFullPathName() : juce::String();
@@ -77,6 +85,7 @@ juce::String SoundPack::toXml() const
         element->setAttribute ("id", instrument.id);
         element->setAttribute ("name", instrument.name);
         element->setAttribute ("playsToEnd", instrument.playsToEnd ? 1 : 0);
+        element->setAttribute ("transposition", instrument.transposition);
         for (size_t i = 0; i < instrument.files.size(); ++i)
         {
             if (instrument.files[i].isEmpty())
@@ -114,7 +123,8 @@ std::optional<SoundPack> SoundPack::fromXml (const juce::String& text, juce::Str
         if (!child.hasType ("INSTRUMENT") || !isSafeId (child["id"].toString()))
             continue;
 
-        PackInstrument instrument{child["id"].toString(), child["name"].toString().substring (0, kMaximumName), child["playsToEnd"], {}};
+        PackInstrument instrument{child["id"].toString(), child["name"].toString().substring (0, kMaximumName), child["playsToEnd"], {},
+                                   child["transposition"]};
         for (const juce::ValueTree& key : child)
         {
             const int index = key["index"];

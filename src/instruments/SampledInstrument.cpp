@@ -177,7 +177,11 @@ juce::String SampledInstrument::createState (const KeySounds& sounds)
     return encodeProcessorState (instrument);
 }
 
-int SampledInstrument::readBank (const juce::String& state)
+int SampledInstrument::readBank (const juce::String& state) { return readSetting (state, "bank"); }
+
+int SampledInstrument::readProgram (const juce::String& state) { return readSetting (state, "program"); }
+
+int SampledInstrument::readSetting (const juce::String& state, const juce::Identifier& name)
 {
     juce::MemoryBlock data;
     if (!data.fromBase64Encoding (state))
@@ -187,10 +191,10 @@ int SampledInstrument::readBank (const juce::String& state)
     const juce::ValueTree tree = xml != nullptr ? juce::ValueTree::fromXml (*xml) : juce::ValueTree();
     for (const juce::ValueTree& child : tree)
     {
-        if (child.hasProperty ("bank"))
-            return child.getProperty ("bank");
+        if (child.hasProperty (name))
+            return child.getProperty (name);
     }
-    return tree.getProperty ("bank", 0);
+    return tree.getProperty (name, 0);
 }
 
 void SampledInstrument::setProgram (int newBank, int newProgram)

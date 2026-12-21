@@ -18,4 +18,8 @@ void askToDeleteChannel (UiContext& context, const juce::String& channelId, std:
 void removeChannelFromPattern (UiContext& context, const juce::String& channelId);
 void askToRemoveChannel (UiContext& context, const juce::String& channelId, std::function<void()> beforeRemove = {});
 void askToDeletePattern (UiContext& context, const juce::String& patternId, std::function<void()> beforeDelete = {});
+Pattern createPattern (UiContext& context, bool isSheetMusic);
+juce::String getConversionName (const Pattern& pattern);
+void convertPattern (UiContext& context, const juce::String& patternId);
+void askToConvertPattern (UiContext& context, const juce::String& patternId);
 } // namespace syntra

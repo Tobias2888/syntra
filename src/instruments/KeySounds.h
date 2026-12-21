@@ -17,6 +17,7 @@ struct KeySounds
     juce::String name;
     std::array<juce::String, kNumKeys> files;
     bool playsToEnd = false;
+    int transposition = 0;
 
     bool operator== (const KeySounds& other) const = default;
 

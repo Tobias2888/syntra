@@ -33,6 +33,12 @@ int findGmProgram (const Channel& channel);
 /** findTransposition (findGmProgram (channel)). */
 InstrumentTransposition findTransposition (const Channel& channel);
 
+/** The keys a pack instrument can be in, the first one is not transposing. */
+const std::vector<InstrumentTransposition>& getInstrumentKeys();
+
+/** The entry of getInstrumentKeys() with `chromatic` semitones, not transposing if there is none. */
+InstrumentTransposition findInstrumentKey (int chromatic);
+
 /** `fifths` moved by `shift` fifths, kept between -7 and 7 (G sharp major becomes A flat major). */
 int shiftKeySignature (int fifths, int shift);
 } // namespace syntra::io

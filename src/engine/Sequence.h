@@ -67,6 +67,10 @@ CompiledSequence compilePattern (const Pattern&, const ChannelPlayMap&, float sw
     The length is the end of the last clip rounded up to a whole bar (at least one bar). */
 CompiledSequence compileSong (const Project&, const ChannelPlayMap&, float swing);
 
+/** For playback only: overlapping notes on the same key and MIDI channel all end with the last of them. A note-off names
+    only the key, so the end of a short note would otherwise cut the longer one it lies on. Exports keep the written lengths. */
+void holdOverlappingNotes (CompiledSequence&);
+
 inline constexpr double kAutomationMinBpm = 20.0, kAutomationMaxBpm = 300.0;
 
 inline double automationToBpm (float value) noexcept

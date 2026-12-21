@@ -284,4 +284,56 @@ std::vector<NoteValue> splitDuration (juce::int64 start, juce::int64 end, const 
     values.insert (values.end(), rest.begin(), rest.end());
     return values;
 }
+
+std::vector<TripletSpan> findTriplets (const std::set<juce::int64>& ticks, const ScoreMeter& meter)
+{
+    constexpr juce::int64 kQuarterTriplet = kPpq * 2 / 3;
+    const juce::int64 beat = meter.isCompound() ? kEighth : static_cast<juce::int64> (kPpq);
+    const juce::int64 measure = meter.getMeasure();
+    std::vector<TripletSpan> spans;
+    const auto getInside = [&ticks] (juce::int64 start, juce::int64 end)
+    { return std::vector<juce::int64> (ticks.upper_bound (start), ticks.lower_bound (end)); };
+    juce::int64 start = 0;
+    while (start + beat <= measure)
+    {
+        const juce::int64 longEnd = start + 2 * kPpq;
+        const std::vector<juce::int64> both = longEnd <= measure ? getInside (start, longEnd) : std::vector<juce::int64>();
+        const bool isLong = !meter.isCompound() && start % (2 * kPpq) == 0 && !both.empty() &&
+                            std::ranges::all_of (both, [start] (juce::int64 tick) { return (tick - start) % kQuarterTriplet == 0; });
+        if (isLong)
+        {
+            spans.push_back ({start, longEnd});
+            start = longEnd;
+            continue;
+        }
+
+        const std::vector<juce::int64> inside = getInside (start, start + beat);
+        if (std::ranges::any_of (inside, [start] (juce::int64 tick) { return (tick - start) % kShortest != 0; }))
+        {
+            spans.push_back ({start, start + beat});
+        }
+        start += beat;
+    }
+    return spans;
+}
+
+std::vector<NoteValue> splitTripletDuration (juce::int64 length)
+{
+    std::vector<NoteValue> values;
+    while (length > 0)
+    {
+        const juce::int64 written = length * 3 / 2;
+        const NoteValue* value = findValue (written);
+        if (value == nullptr)
+        {
+            const std::vector<NoteValue>::const_iterator longest =
+                std::ranges::find_if (kValues, [written] (const NoteValue& each) { return !each.isDotted && each.ticks <= written; });
+            value = longest != kValues.end() ? &*longest : &kValues.back();
+        }
+        const juce::int64 ticks = juce::jmin (length, value->ticks * 2 / 3);
+        values.push_back ({ticks, value->type, value->isDotted, value->numBeams});
+        length -= ticks;
+    }
+    return values;
+}
 } // namespace syntra

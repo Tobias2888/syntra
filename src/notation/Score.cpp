@@ -7,6 +7,7 @@
 #include "instruments/SoundLibrary.h"
 #include "io/MusicXml.h"
 #include "notation/KeySignatures.h"
+#include "notation/WrittenScore.h"
 
 #include <algorithm>
 #include <numeric>
@@ -81,21 +82,18 @@ namespace
 
     void detectDrums (ChannelNotes& part)
     {
-        const juce::String type = part.channel.getProcessorType();
-        const bool isKit = type == makeBuiltinProcessorType (SampledInstrument::kTypeId) &&
-                           SampledInstrument::readBank (part.channel.getProcessorState()) == SoundLibrary::kDrumBank;
-        part.isDrums = isKit || part.clef == "percussion";
+        part.isDrums = isDrumKit (part.channel) || part.clef == "percussion";
         if (part.isDrums || !hasSingleKey (part.notes))
             return;
 
-        const std::optional<int> drum = findDrumByName (part.channel.getName());
-        part.isDrums = drum.has_value() || type == makeBuiltinProcessorType (Sampler::kTypeId);
+        const std::optional<int> drum = findDrumKey (part.channel);
+        part.isDrums = drum.has_value();
         if (!part.isDrums)
             return;
 
         for (ScoreNote& note : part.notes)
         {
-            note.key = drum.value_or (kOtherDrum);
+            note.key = *drum;
         }
     }
 
@@ -173,7 +171,7 @@ namespace
         return findKeySignature (keys, suggestions);
     }
 
-    juce::String chooseClef (const std::vector<ScoreNote>& notes)
+    juce::String chooseClefFor (const std::vector<ScoreNote>& notes)
     {
         const int sum = std::accumulate (notes.begin(), notes.end(), 0, [] (int total, const ScoreNote& note) { return total + note.key; });
         return sum < kBassClefPitch * static_cast<int> (notes.size()) ? "bass" : "treble";
@@ -193,7 +191,7 @@ namespace
         const std::vector<ScoreNote> notes = quantize (source.notes, end);
         if (!source.clef.isEmpty() || !needsTwoHands (notes))
         {
-            part.staves.push_back ({source.clef.isEmpty() ? chooseClef (notes) : source.clef, createVoices (notes, beat)});
+            part.staves.push_back ({source.clef.isEmpty() ? chooseClefFor (notes) : source.clef, createVoices (notes, beat)});
             return part;
         }
 
@@ -232,6 +230,36 @@ int Score::countStaves() const
 {
     return std::accumulate (parts.begin(), parts.end(), 0,
                             [] (int total, const ScorePart& part) { return total + static_cast<int> (part.staves.size()); });
+}
+
+bool isDrumKit (const Channel& channel)
+{
+    return channel.getProcessorType() == makeBuiltinProcessorType (SampledInstrument::kTypeId) &&
+           SampledInstrument::readBank (channel.getProcessorState()) == SoundLibrary::kDrumBank;
+}
+
+std::optional<int> findDrumKey (const Channel& channel)
+{
+    const std::optional<int> named = findDrumByName (channel.getName());
+    const bool isSampler = channel.getProcessorType() == makeBuiltinProcessorType (Sampler::kTypeId);
+    return named.has_value() || !isSampler ? named : std::optional<int> (kOtherDrum);
+}
+
+juce::String chooseClef (const Channel& channel)
+{
+    if (isDrumKit (channel))
+        return "percussion";
+    if (channel.getProcessorType() != makeBuiltinProcessorType (SampledInstrument::kTypeId))
+        return "treble";
+
+    const int program = SampledInstrument::readProgram (channel.getProcessorState());
+    const auto isBetween = [program] (int first, int last) { return program >= first && program <= last; };
+    if (isBetween (0, 7) || isBetween (16, 23) || program == 46)
+        return "grand";
+    if (isBetween (32, 39) || isBetween (42, 43) || isBetween (57, 58) || program == 47 || program == 70)
+        return "bass";
+
+    return program == 41 ? "alto" : "treble";
 }
 
 DrumSign getDrumSign (int drumKey)
@@ -293,6 +321,15 @@ juce::Result createScore (Project& project, const SheetOptions& options, Score& 
     const Pattern pattern = options.isSong ? Pattern() : project.findPattern (options.patternId);
     if (!options.isSong && !pattern.isValid())
         return juce::Result::fail ("Unknown pattern");
+    const Pattern sheet = options.isSong ? joinPatterns (project) : pattern;
+    if (sheet.isSheetMusic())
+    {
+        WrittenScore exact = createWrittenScore (project, sheet, options.channelId);
+        transposeForPlayers (project, options.isConcertPitch, exact);
+        score = exact.score;
+        score.title = options.title;
+        return exact.notes.empty() ? juce::Result::fail ("There are no notes to export") : juce::Result::ok();
+    }
 
     const CompiledSequence sequence = options.isSong ? compileSong (project, map, 0.0f) : compilePattern (pattern, map, 0.0f);
     const std::vector<ChannelNotes> parts = collectNotes (project, options, sequence);

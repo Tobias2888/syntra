@@ -9,6 +9,7 @@
 #include "glyph.h"
 #include "object.h"
 #include "resources.h"
+#include "staff.h"
 #include "toolkit.h"
 
 #include <algorithm>
@@ -27,14 +28,17 @@ namespace
     constexpr int kFullSizeStaves = 7;
     constexpr int kSmallestScale = 30;
     constexpr float kTextScale = 0.82f;
+    constexpr float kLineTolerance = 0.2f;
 
     juce::String toString (const std::string& text) { return juce::String::fromUTF8 (text.c_str(), static_cast<int> (text.size())); }
 
     class SheetContext final : public vrv::DeviceContext
     {
     public:
-        explicit SheetContext (std::vector<SheetShape>& target)
-            : shapes (target)
+        SheetContext (SheetPage& target, int& measureCounter)
+            : page (target)
+            , shapes (target.shapes)
+            , measure (measureCounter)
             , regular (juce::Typeface::createSystemTypefaceFor (syntraResources::InterRegular_ttf, syntraResources::InterRegular_ttfSize))
             , bold (juce::Typeface::createSystemTypefaceFor (syntraResources::InterSemiBold_ttf, syntraResources::InterSemiBold_ttfSize))
         {
@@ -112,6 +116,10 @@ namespace
             path.startNewSubPath (toPoint ({x1, y1}));
             path.lineTo (toPoint ({x2, y2}));
             stroke (path, hasRoundCaps());
+            if (!graphics.empty() && graphics.back().isStaff && y1 == y2)
+            {
+                addStaffLine ({x1, y1}, {x2, y2});
+            }
         }
 
         void DrawPolyline (int count, vrv::Point points[], bool isClosed) override
@@ -203,8 +211,21 @@ namespace
 
         void StartGraphic (vrv::Object* object, const std::string&, const std::string&, vrv::GraphicID, bool) override
         {
-            graphics.push_back (
-                {transform, isOneOf (object, {vrv::TEMPO, vrv::REH, vrv::ENDING}), isOneOf (object, {vrv::MNUM, vrv::DIR, vrv::DYNAM})});
+            if (isOneOf (object, {vrv::MEASURE}))
+            {
+                ++measure;
+            }
+            if (isOneOf (object, {vrv::STAFF}))
+            {
+                page.staves.push_back ({measure, vrv_cast<vrv::Staff*> (object)->GetN() - 1, {}, 0.0f, {}});
+            }
+            int element = graphics.empty() ? -1 : graphics.back().element;
+            if (isOneOf (object, {vrv::NOTE, vrv::REST, vrv::MREST}))
+            {
+                element = static_cast<int> (page.elements.size());
+                page.elements.push_back ({toString (object->GetID()), {}, {}});
+            }
+            pushGraphic (object, element);
             boldDepth += graphics.back().isBold ? 1 : 0;
             italicDepth += graphics.back().isItalic ? 1 : 0;
         }
@@ -220,7 +241,20 @@ namespace
             graphics.pop_back();
         }
 
-        void ResumeGraphic (vrv::Object* object, std::string id) override { StartGraphic (object, {}, id, vrv::PRIMARY, false); }
+        void StartCustomGraphic (const std::string& name, std::string, std::string) override
+        {
+            pushGraphic (nullptr, graphics.empty() ? -1 : graphics.back().element);
+            graphics.back().isHead = name == "notehead";
+        }
+
+        void EndCustomGraphic() override { EndGraphic (nullptr, nullptr); }
+
+        void ResumeGraphic (vrv::Object* object, std::string) override
+        {
+            pushGraphic (object, -1);
+            boldDepth += graphics.back().isBold ? 1 : 0;
+            italicDepth += graphics.back().isItalic ? 1 : 0;
+        }
         void EndResumedGraphic (vrv::Object* object, vrv::View* view) override { EndGraphic (object, view); }
 
         void RotateGraphic (const vrv::Point& centre, double angle) override
@@ -239,7 +273,61 @@ namespace
             juce::AffineTransform transform;
             bool isBold;
             bool isItalic;
+            int element = -1;
+            bool isStaff = false;
+            bool isSignature = false;
+            bool isHead = false;
         };
+
+        void pushGraphic (const vrv::Object* object, int element)
+        {
+            const bool isSignature = isOneOf (object, {vrv::CLEF, vrv::KEYSIG, vrv::METERSIG});
+            graphics.push_back ({transform, isOneOf (object, {vrv::TEMPO, vrv::REH, vrv::ENDING}),
+                                 isOneOf (object, {vrv::MNUM, vrv::DIR, vrv::DYNAM}), element, isOneOf (object, {vrv::STAFF}),
+                                 isSignature || (!graphics.empty() && graphics.back().isSignature)});
+        }
+
+        void addStaffLine (const vrv::Point& from, const vrv::Point& to)
+        {
+            const juce::Point<float> start = toPoint (from).transformedBy (getTransform());
+            const juce::Point<float> end = toPoint (to).transformedBy (getTransform());
+            SheetStaff& staff = page.staves.back();
+            staff.x = {start.x, end.x};
+            staff.contentLeft = juce::jmax (staff.contentLeft, start.x);
+            if (staff.lines.empty() || start.y > staff.lines.back() + kLineTolerance)
+            {
+                staff.lines.push_back (start.y);
+            }
+        }
+
+        void addShape (SheetShape shape)
+        {
+            if (graphics.empty())
+            {
+                shapes.push_back (std::move (shape));
+                return;
+            }
+
+            const Graphic& graphic = graphics.back();
+            const juce::Rectangle<float> bounds = shape.path.getBounds().expanded (shape.strokeWidth * 0.5f);
+            shape.element = graphic.element;
+            shapes.push_back (std::move (shape));
+            if (graphic.element >= 0)
+            {
+                SheetElement& element = page.elements[static_cast<size_t> (graphic.element)];
+                element.bounds = element.bounds.isEmpty() ? bounds : element.bounds.getUnion (bounds);
+                if (graphic.isHead || element.head.isEmpty())
+                {
+                    element.head = bounds;
+                }
+            }
+            if (graphic.isSignature && !page.staves.empty())
+            {
+                SheetStaff& staff = page.staves.back();
+                const bool isAtStart = staff.x.isEmpty() || bounds.getX() < staff.x.getStart() + staff.x.getLength() * 0.5f;
+                staff.contentLeft = isAtStart ? juce::jmax (staff.contentLeft, bounds.getRight()) : staff.contentLeft;
+            }
+        }
 
         static bool isOneOf (const vrv::Object* object, std::initializer_list<vrv::ClassId> classes)
         {
@@ -282,13 +370,10 @@ namespace
             return width;
         }
 
-        const juce::Path& getGlyphPath (const vrv::Glyph& glyph)
+    public:
+        static juce::Path createGlyphPath (const vrv::Glyph& glyph)
         {
-            const std::map<const vrv::Glyph*, juce::Path>::const_iterator known = glyphPaths.find (&glyph);
-            if (known != glyphPaths.end())
-                return known->second;
-
-            juce::Path& path = glyphPaths[&glyph];
+            juce::Path path;
             const std::unique_ptr<juce::XmlElement> xml = juce::parseXML (toString (glyph.GetXML()));
             if (xml == nullptr)
                 return path;
@@ -298,6 +383,16 @@ namespace
                 path.addPath (juce::Drawable::parseSVGPath (element->getStringAttribute ("d")), juce::AffineTransform::verticalFlip (0.0f));
             }
             return path;
+        }
+
+    private:
+        const juce::Path& getGlyphPath (const vrv::Glyph& glyph)
+        {
+            const std::map<const vrv::Glyph*, juce::Path>::const_iterator known = glyphPaths.find (&glyph);
+            if (known != glyphPaths.end())
+                return known->second;
+
+            return glyphPaths[&glyph] = createGlyphPath (glyph);
         }
 
         juce::AffineTransform getTransform() const
@@ -316,7 +411,7 @@ namespace
             placed.applyTransform (position.followedBy (getTransform()));
             if (!placed.isEmpty())
             {
-                shapes.push_back ({std::move (placed)});
+                addShape ({std::move (placed)});
             }
         }
 
@@ -339,7 +434,7 @@ namespace
 
             const juce::AffineTransform position = getTransform();
             path.applyTransform (position);
-            shapes.push_back ({std::move (path), width * std::sqrt (std::abs (position.getDeterminant())), isRound});
+            addShape ({std::move (path), width * std::sqrt (std::abs (position.getDeterminant())), isRound});
         }
 
         void draw (const juce::Path& path)
@@ -382,7 +477,9 @@ namespace
             lineWidth = 0.0f;
         }
 
+        SheetPage& page;
         std::vector<SheetShape>& shapes;
+        int& measure;
         juce::Typeface::Ptr regular;
         juce::Typeface::Ptr bold;
         std::map<const vrv::Glyph*, juce::Path> glyphPaths;
@@ -449,30 +546,67 @@ namespace
     }
 } // namespace
 
-juce::Result renderSheet (Project& project, const SheetOptions& options, std::vector<SheetPage>& pages)
+struct SheetRenderer::Engraver
 {
-    Score score;
-    const juce::Result created = createScore (project, options, score);
-    if (created.failed())
-        return created;
+    SheetToolkit toolkit;
+    juce::Result state = juce::Result::ok();
+};
 
-    const juce::File fonts = getFontFolder();
-    if (!installFonts (fonts))
-        return juce::Result::fail ("The music font could not be unpacked to " + fonts.getFullPathName());
+SheetRenderer::SheetRenderer() = default;
+
+SheetRenderer::~SheetRenderer() = default;
+
+juce::Result SheetRenderer::prepare()
+{
+    if (engraver != nullptr)
+        return engraver->state;
 
     vrv::EnableLog (vrv::LOG_OFF);
-    SheetToolkit toolkit;
-    if (!toolkit.SetResourcePath (fonts.getFullPathName().toStdString()) ||
-        !toolkit.SetOptions (createSettings (score.countStaves()).toStdString()) ||
-        !toolkit.LoadData (createScoreXml (score)->toString().toStdString()))
+    engraver = std::make_unique<Engraver>();
+    const juce::File fonts = getFontFolder();
+    if (!installFonts (fonts))
+    {
+        engraver->state = juce::Result::fail ("The music font could not be unpacked to " + fonts.getFullPathName());
+    }
+    else if (!engraver->toolkit.SetResourcePath (fonts.getFullPathName().toStdString()))
+    {
+        engraver->state = juce::Result::fail ("The sheet music could not be drawn");
+    }
+    return engraver->state;
+}
+
+juce::Path SheetRenderer::getSymbol (char32_t character)
+{
+    const vrv::Glyph* glyph = prepare().wasOk() ? engraver->toolkit.getResources().GetGlyph (character) : nullptr;
+    return glyph != nullptr ? SheetContext::createGlyphPath (*glyph) : juce::Path();
+}
+
+juce::Result SheetRenderer::render (const Score& score, std::vector<SheetPage>& pages, std::vector<ScoreSymbol>* symbols)
+{
+    if (symbols != nullptr)
+    {
+        symbols->clear();
+    }
+    return renderXml (createScoreXml (score, symbols)->toString(), score.countStaves(), pages);
+}
+
+juce::Result SheetRenderer::renderXml (const juce::String& xml, int numStaves, std::vector<SheetPage>& pages)
+{
+    const juce::Result ready = prepare();
+    if (ready.failed())
+        return ready;
+
+    SheetToolkit& toolkit = engraver->toolkit;
+    if (!toolkit.SetOptions (createSettings (numStaves).toStdString()) || !toolkit.LoadData (xml.toStdString()))
         return juce::Result::fail ("The sheet music could not be drawn");
 
     pages.clear();
+    int measure = -1;
     for (int number = 1; number <= toolkit.GetPageCount(); ++number)
     {
         SheetPage page;
         page.size = juce::Point<float> (kPageWidth, kPageHeight) * kPointsPerUnit;
-        SheetContext context (page.shapes);
+        SheetContext context (page, measure);
         context.SetResources (&toolkit.getResources());
         if (!toolkit.RenderToDeviceContext (number, &context))
             return juce::Result::fail ("The sheet music could not be drawn");
@@ -480,6 +614,13 @@ juce::Result renderSheet (Project& project, const SheetOptions& options, std::ve
         pages.push_back (std::move (page));
     }
     return pages.empty() ? juce::Result::fail ("There are no notes to export") : juce::Result::ok();
+}
+
+juce::Result renderSheet (Project& project, const SheetOptions& options, std::vector<SheetPage>& pages)
+{
+    Score score;
+    const juce::Result created = createScore (project, options, score);
+    return created.failed() ? created : SheetRenderer().render (score, pages);
 }
 
 juce::Result exportSheetPdf (Project& project, const SheetOptions& options, const juce::File& file)

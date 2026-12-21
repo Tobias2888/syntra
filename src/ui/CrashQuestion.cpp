@@ -10,6 +10,27 @@ namespace
     constexpr int kButtonHeight = 34;
     constexpr int kButtonWidth = 130;
     constexpr int kBoxHeight = 28;
+
+    class QuestionWindow final : public juce::DialogWindow
+    {
+    public:
+        QuestionWindow (juce::Component& centre, std::unique_ptr<CrashQuestion> question)
+            : DialogWindow (TRANS ("Send crash report?"), centre.findColour (themePanel), true, true)
+        {
+            setContentOwned (question.release(), true);
+            setUsingNativeTitleBar (true);
+            setAssociatedComponent (&centre);
+            centreAroundComponent (&centre, getWidth(), getHeight());
+        }
+
+        void closeButtonPressed() override { static_cast<CrashQuestion*> (getContentComponent())->answer (false); }
+
+        bool escapeKeyPressed() override
+        {
+            closeButtonPressed();
+            return true;
+        }
+    };
 } // namespace
 
 CrashQuestion::CrashQuestion (std::function<void (const Answer&)> newOnAnswer)
@@ -30,16 +51,22 @@ CrashQuestion::CrashQuestion (std::function<void (const Answer&)> newOnAnswer)
     setSize (kWidth, kHeight);
 }
 
+std::unique_ptr<juce::DialogWindow> CrashQuestion::createWindow (juce::Component& centre, std::function<void (const Answer&)> onAnswer)
+{
+    return std::make_unique<QuestionWindow> (centre, std::make_unique<CrashQuestion> (std::move (onAnswer)));
+}
+
 juce::DialogWindow* CrashQuestion::launch (juce::Component& centre, std::function<void (const Answer&)> onAnswer)
 {
-    juce::DialogWindow::LaunchOptions options;
-    options.content.setOwned (new CrashQuestion (std::move (onAnswer)));
-    options.dialogTitle = TRANS ("Send crash report?");
-    options.dialogBackgroundColour = centre.findColour (themePanel);
-    options.componentToCentreAround = &centre;
-    options.useNativeTitleBar = true;
-    options.resizable = false;
-    return options.launchAsync();
+    juce::DialogWindow* window = createWindow (centre, std::move (onAnswer)).release();
+    const juce::Displays::Display* display = juce::Desktop::getInstance().getDisplays().getDisplayForRect (centre.getScreenBounds());
+    if (display != nullptr)
+    {
+        window->setCentrePosition (display->userBounds.toNearestInt().getCentre());
+    }
+    window->setVisible (true);
+    window->enterModalState (true, nullptr, true);
+    return window;
 }
 
 void CrashQuestion::refresh()

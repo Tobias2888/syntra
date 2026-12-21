@@ -74,6 +74,7 @@ ClipProperties::ClipProperties (UiContext& c, const Clip& newClip)
     , volume (std::make_unique<Knob> (c, TRANS ("Volume"), juce::Range<double> (kQuietest, kLoudest), 0.0))
     , header (c)
     , uniqueButton (TRANS ("Make unique"))
+    , editButton (TRANS ("Edit sound") + "...")
 {
     pitch->onEdit = [this] (float value, juce::UndoManager* undo) { setClipPitch (clip, isPattern ? std::round (value) : value, undo); };
     volume->onEdit = [this] (float value, juce::UndoManager* undo)
@@ -126,6 +127,24 @@ ClipProperties::ClipProperties (UiContext& c, const Clip& newClip)
     uniqueButton.setTooltip (TRANS ("Gives this clip its own copy of the pattern, so that changes no longer affect the other clips"));
     uniqueButton.setWantsKeyboardFocus (false);
     uniqueButton.onClick = [this] { makeClipsUnique (context, {clip}); };
+    editButton.setTooltip (TRANS ("Cut, silence, fade or remove noise"));
+    editButton.setWantsKeyboardFocus (false);
+    editButton.onClick = [this]
+    {
+        UiContext& target = context;
+        const SoundTarget sound{SoundTarget::Kind::Clip, clip.getId()};
+        juce::NullCheckedInvocation::invoke (onClose);
+        juce::MessageManager::callAsync (
+            [shown = juce::WeakReference<UiContext> (&target), sound]
+            {
+                if (shown != nullptr)
+                {
+                    juce::NullCheckedInvocation::invoke (shown->editSound, sound);
+                }
+            });
+    };
+    addChildComponent (editButton);
+    editButton.setVisible (!isPattern);
     addChildComponent (header);
     addChildComponent (uniqueButton);
     header.setVisible (isPattern);
@@ -229,7 +248,7 @@ void ClipProperties::paint (juce::Graphics& g)
     g.setFont (juce::FontOptions (14.0f, juce::Font::bold));
     if (!isPattern)
     {
-        g.drawText (getTitle(), area.removeFromTop (kTitleHeight), juce::Justification::topLeft);
+        g.drawText (getTitle(), area.removeFromTop (kTitleHeight).withRight (editButton.getX() - 6), juce::Justification::topLeft);
     }
 
     g.setColour (findColour (themeTextDim));
@@ -252,6 +271,8 @@ void ClipProperties::paint (juce::Graphics& g)
 
 void ClipProperties::resized()
 {
+    const int editWidth = editButton.getBestWidthForHeight (kTitleHeight - 2);
+    editButton.setBounds (getLocalBounds().reduced (kMargin).removeFromTop (kTitleHeight - 2).removeFromRight (editWidth));
     juce::Rectangle<int> area = getLocalBounds().reduced (kMargin).withTrimmedTop (isPattern ? kPatternTitleHeight : kTitleHeight);
     juce::Rectangle<int> knobs = area.removeFromTop (kKnobSize);
     header.setBounds (getLocalBounds().reduced (kMargin).withHeight (PatternHeader::kHeight));

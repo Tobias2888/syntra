@@ -7,6 +7,7 @@
 #include "ui/InstrumentSounds.h"
 #include "ui/PluginLibrary.h"
 #include "ui/ProcessorEdit.h"
+#include "ui/SoundReplacement.h"
 
 namespace syntra
 {
@@ -200,6 +201,7 @@ InstrumentPanel::InstrumentPanel (UiContext& c)
            },
            [this] { return getLocalBounds().removeFromTop (kHeaderHeight).reduced (8, 5).withTrimmedRight (28).removeFromRight (230); }})
     , helperButton (Icon::Wand, TRANS ("Play helper: turns single notes into chords, arpeggios or repeated notes and adds groove"))
+    , soundButton (Icon::Slice, TRANS ("Edit sound: cut, silence, fade or remove noise"))
     , keyboard (keyboardState, juce::MidiKeyboardComponent::horizontalKeyboard)
 {
     setOpaque (true);
@@ -208,6 +210,12 @@ InstrumentPanel::InstrumentPanel (UiContext& c)
     viewport.setViewedComponent (&content, false);
     helperButton.onClick = [this] { playHelper.toggle(); };
     addAndMakeVisible (helperButton);
+    soundButton.onClick = [this]
+    {
+        const SoundTarget target{SoundTarget::Kind::Channel, channelId};
+        juce::NullCheckedInvocation::invoke (context.editSound, target);
+    };
+    addChildComponent (soundButton);
     viewport.setScrollBarsShown (true, false);
     viewport.setWantsKeyboardFocus (false);
     presetBox.setWantsKeyboardFocus (false);
@@ -294,8 +302,10 @@ void InstrumentPanel::modelChanged()
         rebuild();
     }
     helperButton.setVisible (channel.isValid());
+    const bool hadSoundButton = soundButton.isVisible();
+    soundButton.setVisible (channel.isValid() && hasEditableSound (channel));
     helperButton.setToggleState (playHelper.isActive(), juce::dontSendNotification);
-    if (playHelper.refresh())
+    if (playHelper.refresh() || soundButton.isVisible() != hadSoundButton)
     {
         resized();
     }
@@ -452,6 +462,10 @@ std::vector<KeyTarget> InstrumentPanel::getKeyTargets()
     {
         targets.push_back (makeKeyTarget (*this, helperButton));
     }
+    if (soundButton.isVisible())
+    {
+        targets.push_back (makeKeyTarget (*this, soundButton));
+    }
     controls.addKeyTargets (*this, targets);
     playHelper.addKeyTargets (*this, targets);
 
@@ -530,7 +544,7 @@ void InstrumentPanel::paint (juce::Graphics& g)
     g.drawText (channel.getName(), header.removeFromLeft (nameWidth), juce::Justification::centredLeft);
     g.setFont (juce::FontOptions (12.0f));
     g.setColour (findColour (themeTextDim));
-    const int right = presetBox.isVisible() ? previousPreset.getX() - 6 : helperButton.getX() - 6;
+    const int right = presetBox.isVisible() ? previousPreset.getX() - 6 : (soundButton.isVisible() ? soundButton : helperButton).getX() - 6;
     g.drawText (getProcessorName (channel.getProcessorType()), header.withRight (juce::jmax (header.getX(), right)),
                 juce::Justification::centredLeft);
 }
@@ -543,6 +557,11 @@ void InstrumentPanel::resized()
     header.removeFromRight (3);
     helperButton.setBounds (header.removeFromRight (24));
     header.removeFromRight (3);
+    if (soundButton.isVisible())
+    {
+        soundButton.setBounds (header.removeFromRight (24));
+        header.removeFromRight (3);
+    }
     nextPreset.setBounds (header.removeFromRight (24));
     header.removeFromRight (3);
     presetBox.setBounds (header.removeFromRight (juce::jmin (170, header.getWidth() / 2)));

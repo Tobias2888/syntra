@@ -11,6 +11,7 @@
 #include "ui/ObjectActions.h"
 #include "ui/PackAssets.h"
 #include "ui/PluginLibrary.h"
+#include "ui/SoundReplacement.h"
 #include "ui/TimeSignature.h"
 
 namespace syntra
@@ -795,6 +796,15 @@ private:
                          row.context.selectChannel (row.channelId);
                          juce::NullCheckedInvocation::invoke (row.context.showPanel, PanelId::Instrument);
                      });
+        if (hasEditableSound (getChannel()))
+        {
+            addMenuItem (menu, TRANS ("Edit sound") + "...",
+                         [] (ChannelRow& row)
+                         {
+                             const SoundTarget target{SoundTarget::Kind::Channel, row.channelId};
+                             juce::NullCheckedInvocation::invoke (row.context.editSound, target);
+                         });
+        }
         addMenuItem (menu, TRANS ("Rename"), [] (ChannelRow& row) { row.rename(); });
         const juce::Component::SafePointer<ChannelRow> self (this);
         menu.addSubMenu (TRANS ("Colour"),

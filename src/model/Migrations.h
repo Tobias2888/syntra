@@ -8,7 +8,7 @@
 
 namespace syntra
 {
-inline constexpr int kSchemaVersion = 3;
+inline constexpr int kSchemaVersion = 4;
 
 const FileFormat& getProjectFormat();
 

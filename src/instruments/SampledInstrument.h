@@ -21,6 +21,7 @@ public:
     static juce::String createState (int bank, int program);
     static juce::String createState (const KeySounds& sounds);
     static int readBank (const juce::String& state);
+    static int readProgram (const juce::String& state);
     void setProgram (int newBank, int newProgram);
     void setKeySounds (const KeySounds& sounds);
     const std::optional<KeySounds>& getKeySounds() const noexcept { return keySounds; }
@@ -46,6 +47,7 @@ protected:
     void loadExtraState (const juce::ValueTree& extra) override;
 
 private:
+    static int readSetting (const juce::String& state, const juce::Identifier& name);
     static constexpr int kNumVoices = 96;
     static constexpr int kNumChannels = 17;
 

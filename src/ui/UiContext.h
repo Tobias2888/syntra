@@ -6,6 +6,7 @@
 #include "ui/Recording.h"
 #include "ui/Scale.h"
 #include "ui/ScrollOptions.h"
+#include "ui/SoundTarget.h"
 #include "ui/StretchOptions.h"
 #include "ui/TimeGrid.h"
 
@@ -118,6 +119,7 @@ public:
     std::function<void (const juce::String& automationId)> showAutomation;
     std::function<void (const juce::MessageBoxOptions&, std::function<void (int)>)> showMessage;
     std::function<void (const juce::String& packId)> showPackMaker;
+    std::function<void (const SoundTarget& target)> editSound;
     juce::ValueTree noteClipboard;
     juce::ValueTree stepBlock;
     juce::ValueTree noteBlock;

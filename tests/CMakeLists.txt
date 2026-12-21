@@ -16,6 +16,7 @@ add_executable(syntra-tests
     mcp/ToolRegistryTests.cpp
     mcp/McpProtocolTests.cpp
     io/IoTests.cpp
+    io/ServerAddressTests.cpp
     io/SessionTests.cpp
     io/SongSoundsTests.cpp
     io/ExportTests.cpp
@@ -33,6 +34,7 @@ add_executable(syntra-tests
     instruments/DrumSynthTests.cpp
     instruments/SynthTests.cpp
     ui/AudioInputTests.cpp
+    notation/SheetEditTests.cpp
     notation/SheetMusicTests.cpp
     ui/AutomationTests.cpp
     ui/EffectTests.cpp
@@ -49,6 +51,8 @@ add_executable(syntra-tests
     ui/PanelTests.cpp
     ui/PluginTests.cpp
     ui/RoutingTests.cpp
+    ui/SheetEditorTests.cpp
+    ui/SoundEditorTests.cpp
     ui/StartPageTests.cpp
     ui/ThemeTests.cpp
     ui/TimeSignatureTests.cpp

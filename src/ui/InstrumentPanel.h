@@ -71,6 +71,7 @@ private:
     IconButton nextPreset;
     PresetMenu ownPresets;
     IconButton helperButton;
+    IconButton soundButton;
     juce::TextButton openButton;
     juce::MidiKeyboardState keyboardState;
     juce::MidiKeyboardComponent keyboard;

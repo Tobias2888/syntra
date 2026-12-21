@@ -73,9 +73,10 @@ SYNTRA_ID (state) // MIDI_FX (base64)
 
 // PATTERN / NOTELIST / NOTE
 SYNTRA_ID (lengthTicks)
+SYNTRA_ID (editor) // "piano_roll" (default) | "sheet": how the notes of a pattern are written
 SYNTRA_ID (channelId)
 SYNTRA_ID (keySig) // -7..7 (number of flats < 0 / sharps > 0)
-SYNTRA_ID (clef)   // "treble" | "bass" | "alto" | "tenor" | "percussion"
+SYNTRA_ID (clef)   // "treble" | "bass" | "alto" | "tenor" | "percussion" | "grand" (treble and bass staff, sheet songs)
 SYNTRA_ID (start)
 SYNTRA_ID (length)
 SYNTRA_ID (key)       // MIDI note 0..127
@@ -83,6 +84,9 @@ SYNTRA_ID (velocity)  // 0..1
 SYNTRA_ID (finePitch) // cents -100..100
 SYNTRA_ID (release)   // release velocity 0..1
 SYNTRA_ID (slide)
+SYNTRA_ID (voice)      // sheet songs: 0 = first voice, 1 = second voice
+SYNTRA_ID (staff)      // sheet songs, "grand" clef: 0 = upper staff, 1 = lower staff
+SYNTRA_ID (accidental) // sheet songs: chosen spelling, -2..2 semitones from the natural note (missing = automatic)
 // NOTE also uses `muted` (declared with the clip ids): a muted note stays in the pattern but is not played
 
 // PLAYLIST / TRACK / CLIP

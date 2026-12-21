@@ -54,6 +54,7 @@ private:
     juce::Viewport pickerViewport;
     std::unique_ptr<PatternPicker> picker;
     juce::TextButton addPatternButton;
+    IconButton addSheetButton;
     juce::ComboBox snapBox;
     juce::TextButton tempoButton;
     juce::TextButton stretchButton;

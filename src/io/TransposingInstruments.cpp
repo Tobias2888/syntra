@@ -73,7 +73,46 @@ int findGmProgram (const Channel& channel)
     return static_cast<int> (extra.getProperty ("bank", 0)) == kDrumBank ? kDrumBank + program : program;
 }
 
-InstrumentTransposition findTransposition (const Channel& channel) { return findTransposition (findGmProgram (channel)); }
+const std::vector<InstrumentTransposition>& getInstrumentKeys()
+{
+    static const std::vector<InstrumentTransposition> keys{{0, 0, {}},
+                                                           {1, 1, "D" + kFlat},
+                                                           {2, 1, "D"},
+                                                           {-9, -5, "E" + kFlat},
+                                                           {-8, -5, "E"},
+                                                           {-7, -4, "F"},
+                                                           {-6, -3, "G" + kFlat},
+                                                           {-5, -3, "G"},
+                                                           {-4, -2, "A" + kFlat},
+                                                           {-3, -2, "A"},
+                                                           {-2, -1, "B" + kFlat},
+                                                           {-1, -1, "B"},
+                                                           {12, 7, {}},
+                                                           {-12, -7, {}},
+                                                           {-14, -8, "B" + kFlat},
+                                                           {-21, -12, "E" + kFlat}};
+    return keys;
+}
+
+InstrumentTransposition findInstrumentKey (int chromatic)
+{
+    for (const InstrumentTransposition& key : getInstrumentKeys())
+    {
+        if (key.chromatic == chromatic)
+            return key;
+    }
+    return {};
+}
+
+InstrumentTransposition findTransposition (const Channel& channel)
+{
+    const bool isSampled = channel.getProcessorType() == kSampledInstrumentType;
+    const juce::ValueTree extra = isSampled ? readExtraState (channel.getProcessorState()) : juce::ValueTree();
+    if (extra.isValid() && extra.hasProperty ("keySoundsName"))
+        return findInstrumentKey (extra["transposition"]);
+
+    return findTransposition (findGmProgram (channel));
+}
 
 int shiftKeySignature (int fifths, int shift)
 {

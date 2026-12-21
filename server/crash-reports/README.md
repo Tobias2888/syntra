@@ -28,7 +28,9 @@ crashes.example.org {
 `--behind-proxy` (set in the Dockerfile) takes the sender's address from the last entry of `X-Forwarded-For`. Only use it
 if the server cannot be reached without the proxy, otherwise anyone can get around the limit per sender.
 
-Then build SYNTRA with `-DSYNTRA_CRASH_REPORT_URL=https://crashes.example.org/v1/crash`.
+Then start SYNTRA with the environment variable `SYNTRA_SERVER=crashes.example.org`. A port or path can follow
+(`example.org:8443`, `example.org/syntra`); reports are sent to `/v1/crash` below it. Without the variable, or if it is empty,
+SYNTRA uses `syntra.tobias.hofinga.at`. For tests on the same computer `SYNTRA_SERVER=http://127.0.0.1:8080` works too.
 
 ## What is accepted
 Only `POST /v1/crash` with a JSON object of at most 32 KB that has exactly the fields `format`, `id`, `version`, `system`,

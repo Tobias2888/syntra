@@ -94,6 +94,7 @@ public:
     ~Workspace() override;
 
     void addPanel (PanelId id, const juce::String& title, Icon icon, std::unique_ptr<juce::Component> content);
+    void setPanelTitle (PanelId id, const juce::String& title);
     void restoreLayout();
     void resetLayout();
     void showPanel (PanelId id);
@@ -120,6 +121,7 @@ public:
 
     std::function<void()> onLayoutChanged;
     std::function<void()> onPanelPressed;
+    std::function<void (PanelId, juce::PopupMenu&)> onAddMenuItems;
     std::function<bool (const juce::KeyPress&)> onKeyPressed;
     std::function<bool (bool)> onKeyStateChanged;
 

@@ -1,6 +1,7 @@
 #include "ui/PatternProperties.h"
 
 #include "ui/ChannelActions.h"
+#include "ui/NotesPanel.h"
 #include "ui/ObjectActions.h"
 #include "ui/Theme.h"
 
@@ -43,7 +44,6 @@ PatternHeader::PatternHeader (UiContext& c) : context (c), rackButton (TRANS ("C
     colourButton.onClick = [this] { showColours(); };
     rackButton.setTooltip (TRANS ("Open in the channel rack"));
     rackButton.onClick = [this] { open (PanelId::ChannelRack); };
-    pianoButton.setTooltip (TRANS ("Open in the piano roll"));
     pianoButton.onClick = [this] { open (PanelId::PianoRoll); };
     addAndMakeVisible (name);
     for (juce::TextButton* button : {&colourButton, &rackButton, &pianoButton})
@@ -56,6 +56,8 @@ PatternHeader::PatternHeader (UiContext& c) : context (c), rackButton (TRANS ("C
 void PatternHeader::setPattern (const Pattern& newPattern)
 {
     pattern = newPattern;
+    pianoButton.setButtonText (NotesPanel::getTitle (pattern));
+    pianoButton.setTooltip (pattern.isSheetMusic() ? TRANS ("Open as sheet music") : TRANS ("Open in the piano roll"));
     if (!name.isBeingEdited())
     {
         name.setText (pattern.getName(), juce::dontSendNotification);

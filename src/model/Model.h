@@ -75,6 +75,12 @@ public:
     int getColourIndex() const { return getInt (ids::colour); }
     /** Muted notes stay in the pattern but are not played or exported as sound/MIDI. */
     bool isMuted() const { return getBool (ids::muted); }
+    int getVoice() const { return juce::jlimit (0, 1, getInt (ids::voice)); }
+    std::optional<int> getStaff() const { return tree.hasProperty (ids::staff) ? std::optional<int> (getInt (ids::staff)) : std::nullopt; }
+    std::optional<int> getAccidental() const
+    {
+        return tree.hasProperty (ids::accidental) ? std::optional<int> (getInt (ids::accidental)) : std::nullopt;
+    }
 
     void setStart (juce::int64 v, juce::UndoManager* um) { set (ids::start, juce::jmax ((juce::int64) 0, v), um); }
     void setLength (juce::int64 v, juce::UndoManager* um) { set (ids::length, juce::jmax ((juce::int64) 1, v), um); }
@@ -86,6 +92,17 @@ public:
     void setSlide (bool v, juce::UndoManager* um) { set (ids::slide, v, um); }
     void setColourIndex (int v, juce::UndoManager* um) { set (ids::colour, juce::jlimit (0, 15, v), um); }
     void setMuted (bool v, juce::UndoManager* um) { set (ids::muted, v, um); }
+    void setVoice (int v, juce::UndoManager* um) { set (ids::voice, juce::jlimit (0, 1, v), um); }
+    void setStaff (int v, juce::UndoManager* um) { set (ids::staff, juce::jlimit (0, 1, v), um); }
+    void setAccidental (std::optional<int> v, juce::UndoManager* um)
+    {
+        if (v.has_value())
+        {
+            set (ids::accidental, juce::jlimit (-2, 2, *v), um);
+            return;
+        }
+        tree.removeProperty (ids::accidental, um);
+    }
 };
 
 class NoteList : public TreeWrapper
@@ -116,7 +133,10 @@ public:
     juce::String getName() const { return getString (ids::name); }
     juce::Colour getColourValue() const { return getColour (juce::Colour (0xff6b8fbf)); }
     juce::int64 getLengthTicks() const { return getInt64 (ids::lengthTicks, 4 * 4 * kPpq); }
+    /** Patterns are written either in the piano roll or as sheet music. Use convertToSheet/convertToPianoRoll to change it. */
+    bool isSheetMusic() const { return getString (ids::editor) == "sheet"; }
 
+    void setSheetMusic (bool v, juce::UndoManager* um) { set (ids::editor, v ? "sheet" : "piano_roll", um); }
     void setName (const juce::String& v, juce::UndoManager* um) { set (ids::name, v, um); }
     void setColour (juce::Colour v, juce::UndoManager* um) { set (ids::colour, colourToString (v), um); }
     void setLengthTicks (juce::int64 v, juce::UndoManager* um) { set (ids::lengthTicks, juce::jmax ((juce::int64) 1, v), um); }

@@ -2,6 +2,7 @@
 #include "instruments/Instruments.h"
 #include "instruments/SampledInstrument.h"
 #include "io/ProjectFile.h"
+#include "io/TransposingInstruments.h"
 #include "ui/BrowserPanel.h"
 #include "ui/DemoProject.h"
 #include "ui/PackAssets.h"
@@ -243,6 +244,70 @@ TEST_CASE ("The pack maker shows and changes packs", "[packs][ui]")
         fixture.library.remove (ids.first);
         maker.showPack (ids.first);
         CHECK (maker.getInstrumentId().isEmpty());
+    }
+    juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
+}
+
+namespace
+{
+void checkInstrumentKeys (PackFixture& packs)
+{
+    const std::pair<juce::String, juce::String> ids = packs.createPack();
+    const std::unique_ptr<Project> project = createEmptyProject();
+    const std::unique_ptr<EngineFacade> engine = createFakeEngine (project->getState());
+    UiContext context{*project, *engine};
+    PackMaker maker (context);
+    maker.showPack (ids.first);
+    juce::ComboBox* keys = nullptr;
+    for (juce::Component* child : maker.getChildren())
+    {
+        keys = keys != nullptr ? keys : dynamic_cast<juce::ComboBox*> (child);
+        CHECK ((!child->isVisible() || maker.getLocalBounds().contains (child->getBounds())));
+    }
+    REQUIRE (keys != nullptr);
+    CHECK (keys->isVisible());
+    CHECK (keys->getSelectedItemIndex() == 0);
+
+    const juce::String value = "pack:" + ids.first + ":" + ids.second;
+    for (int i = 0; i < keys->getNumItems(); ++i)
+    {
+        keys->setSelectedItemIndex (i, juce::sendNotificationSync);
+        const io::InstrumentTransposition wanted = io::getInstrumentKeys()[static_cast<size_t> (i)];
+        const std::optional<KeySounds> sounds = findPackInstrument (value);
+        REQUIRE (sounds.has_value());
+        Channel channel = project->addChannel ("Horn", makeBuiltinProcessorType (SampledInstrument::kTypeId), nullptr);
+        channel.setProcessorState (SampledInstrument::createState (*sounds), nullptr);
+        const io::InstrumentTransposition found = io::findTransposition (channel);
+        CHECK (found.chromatic == wanted.chromatic);
+        CHECK (found.diatonic == wanted.diatonic);
+        CHECK (found.key == wanted.key);
+        CHECK (std::abs (wanted.getWrittenFifthsShift()) <= 7);
+    }
+
+    keys->setSelectedItemIndex (5, juce::sendNotificationSync);
+    const juce::File file = packs.folder.getChildFile ("keys" + kPackExtension);
+    REQUIRE (packs.library.exportPack (ids.first, file).wasOk());
+    packs.library.remove (ids.first);
+    REQUIRE (packs.library.importPack (file).wasOk());
+    CHECK (packs.library.find (ids.first)->findInstrument (ids.second)->transposition == -7);
+
+    juce::String error;
+    const juce::String instrument = "<INSTRUMENT id=\"abc\" name=\"A\" playsToEnd=\"1\"/>";
+    const std::optional<SoundPack> old =
+        SoundPack::fromXml ("<PACK formatVersion=\"1\" id=\"abc\" name=\"Old\">" + instrument + "</PACK>", error);
+    REQUIRE (old.has_value());
+    CHECK (old->instruments.front().transposition == 0);
+    CHECK (old->instruments.front().playsToEnd);
+}
+} // namespace
+
+TEST_CASE ("A pack instrument is written in its key", "[packs][notation]")
+{
+    SyntraLookAndFeel lookAndFeel;
+    juce::LookAndFeel::setDefaultLookAndFeel (&lookAndFeel);
+    {
+        PackFixture packs;
+        checkInstrumentKeys (packs);
     }
     juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
 }

@@ -485,6 +485,18 @@ Workspace::~Workspace()
     }
 }
 
+void Workspace::setPanelTitle (PanelId id, const juce::String& title)
+{
+    Panel* panel = findPanel (id);
+    if (panel == nullptr)
+        return;
+
+    panel->title = title;
+    panel->window->setName (title);
+    arrange();
+    panel->window->repaint();
+}
+
 void Workspace::addPanel (PanelId id, const juce::String& title, Icon icon, std::unique_ptr<juce::Component> content)
 {
     std::unique_ptr<Panel> panel = std::make_unique<Panel>();
@@ -821,6 +833,7 @@ void Workspace::showMenu (PanelId id, juce::Component& button)
     };
 
     juce::PopupMenu menu;
+    juce::NullCheckedInvocation::invoke (onAddMenuItems, id, menu);
     menu.addItem (createMenuItem (floating ? TRANS ("Dock") : TRANS ("Undock"), TRANS ("Right click")).setAction (call (&Workspace::toggleFloating)));
     menu.addItem (createMenuItem (TRANS ("Maximize"), TRANS ("Double click"))
                       .setTicked (isPanelFullscreen (id))

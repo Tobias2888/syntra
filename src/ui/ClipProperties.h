@@ -44,6 +44,7 @@ private:
     juce::ComboBox insertBox;
     PatternHeader header;
     juce::TextButton uniqueButton;
+    juce::TextButton editButton;
     juce::String description;
 };
 } // namespace syntra

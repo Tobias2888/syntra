@@ -47,6 +47,8 @@ private:
     const PackInstrument* getInstrument() const;
     std::optional<KeySounds> getKeySounds() const;
     void refresh();
+    void addInstrumentKeys();
+    void changeInstrument (const std::function<void (PackInstrument&)>& edit);
     void addPack();
     void addInstrument();
     void chooseSounds();
@@ -78,12 +80,14 @@ private:
     juce::TextEditor packAuthor;
     juce::TextEditor instrumentName;
     juce::ToggleButton playsToEnd;
+    juce::ComboBox instrumentKey;
     juce::MidiKeyboardState keyboardState;
     juce::MidiKeyboardComponent keyboard;
     juce::Rectangle<int> nameLabel;
     juce::Rectangle<int> authorLabel;
     juce::Rectangle<int> soundsLabel;
     juce::Rectangle<int> instrumentsLabel;
+    juce::Rectangle<int> keyLabel;
     juce::Rectangle<int> keysHint;
     juce::Rectangle<int> emptyArea;
     std::unique_ptr<juce::FileChooser> chooser;

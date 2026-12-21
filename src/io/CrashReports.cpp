@@ -2,12 +2,14 @@
 
 #include "io/AppLog.h"
 #include "io/CrashCapture.h"
+#include "io/ServerAddress.h"
 
 namespace syntra::io
 {
 namespace
 {
     constexpr int kReportFormat = 1;
+    constexpr const char* kReportPath = "/v1/crash";
     constexpr const char* kWaitingExtension = ".json";
     constexpr const char* kUnansweredExtension = ".unanswered";
     constexpr int kMaximumFrames = 64;
@@ -74,7 +76,7 @@ juce::File CrashReports::getDefaultFolder()
     return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("SYNTRA/Crash reports");
 }
 
-juce::String CrashReports::getDefaultAddress() { return SYNTRA_CRASH_REPORT_URL; }
+juce::String CrashReports::getDefaultAddress() { return getServerAddress() + kReportPath; }
 
 juce::Array<juce::File> CrashReports::findFiles (const juce::String& extension) const
 {

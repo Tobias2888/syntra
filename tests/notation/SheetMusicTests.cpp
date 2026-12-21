@@ -384,6 +384,37 @@ TEST_CASE ("A conductor's score shows every part at concert pitch", "[notation][
     CHECK_FALSE (createScoreXml (score)->toString().contains ("<transpose>"));
 }
 
+TEST_CASE ("Sheet patterns are exported for transposing instruments too", "[notation][transpose]")
+{
+    const std::unique_ptr<Project> project = createBand();
+    Pattern pattern = project->getCurrentPattern();
+    pattern.setSheetMusic (true, nullptr);
+    for (const Channel& channel : project->getChannels())
+    {
+        const NoteList list = pattern.getNoteList (channel.getId(), false, nullptr);
+        if (channel.getName() == "Trumpet" && list.isValid())
+        {
+            list.getNotes().front().setKey (61, nullptr);
+            list.getNotes().front().setAccidental (-1, nullptr);
+        }
+    }
+
+    const Score score = getScore (*project);
+    const ScorePart& trumpet = findPart (score, "Trumpet in B\xe2\x99\xad");
+    CHECK (getFirstKey (trumpet) == 63);
+    CHECK (trumpet.fifths == 2);
+    CHECK (trumpet.staves.front().voices.front().front().alters.at (63) == -1);
+    CHECK (getFirstKey (findPart (score, "Alto Sax in E\xe2\x99\xad")) == 73);
+    CHECK (getFirstKey (findPart (score, "Flute")) == 72);
+
+    SheetOptions options = getPatternOptions (*project);
+    options.isConcertPitch = true;
+    Score concert;
+    REQUIRE (createScore (*project, options, concert).wasOk());
+    CHECK (getFirstKey (findPart (concert, "Trumpet in B\xe2\x99\xad")) == 61);
+    CHECK_FALSE (createScoreXml (concert)->toString().contains ("<transpose>"));
+}
+
 TEST_CASE ("Sheet music pictures", "[.sheetpictures]")
 {
     const juce::File folder (juce::SystemStats::getEnvironmentVariable ("SYNTRA_PICTURE_FOLDER", {}));

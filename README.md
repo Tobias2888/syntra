@@ -2,7 +2,7 @@
 
 An FL Studio–style digital audio workstation (channel rack, patterns, playlist, mixer, piano roll) for Linux, Windows and macOS, with a built-in MCP server so AI assistants can work with the running app.
 
-Status: early development. Songs can be exported as sheet music (PDF); there is no sheet music editor yet. See [docs/PLAN.md](docs/PLAN.md) for the full plan and [docs/status/](docs/status/) for progress.
+Status: early development. Each pattern is written either in the piano roll or as sheet music. Songs can be exported as sheet music (PDF). See [docs/PLAN.md](docs/PLAN.md) for the full plan and [docs/status/](docs/status/) for progress.
 
 ## Download
 
