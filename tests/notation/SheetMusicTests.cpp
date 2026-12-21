@@ -159,7 +159,7 @@ TEST_CASE ("Beams join notes and accidentals appear only where needed", "[notati
     CHECK (inD.contains ("<beam number=\"1\">end</beam>"));
     CHECK_FALSE (inD.contains ("<accidental>"));
 
-    score.fifths = 0;
+    score.parts.front().fifths = 0; // each part writes its own key signature
     CHECK (createScoreXml (score)->toString().contains ("<accidental>sharp</accidental>"));
 }
 
@@ -285,6 +285,105 @@ TEST_CASE ("Keys are spelled to match the key signature", "[notation]")
     CHECK (findKeySignature ({60, 62, 64, 65, 67, 69, 71}, {6}) == 0);
 }
 
+namespace
+{
+/** A channel playing the built-in General MIDI sound `program`, with one whole note `key`. */
+Channel addGmPart (Project& project, const juce::String& name, int program, int key)
+{
+    juce::ValueTree root ("SYNTRA_PROCESSOR");
+    juce::ValueTree extra ("EXTRA");
+    extra.setProperty ("bank", 0, nullptr);
+    extra.setProperty ("program", program, nullptr);
+    root.appendChild (extra, nullptr);
+    juce::MemoryBlock block;
+    juce::AudioProcessor::copyXmlToBinary (*root.createXml(), block);
+    Channel channel = project.addChannel (name, makeBuiltinProcessorType (SampledInstrument::kTypeId), nullptr);
+    channel.getTree().setProperty ("processorState", block.toBase64Encoding(), nullptr);
+    project.getCurrentPattern().getNoteList (channel.getId(), true, nullptr).addNote (0, 4 * kPpq, key, 0.8f, nullptr);
+    return channel;
+}
+
+std::unique_ptr<Project> createBand()
+{
+    registerCoreBuiltins();
+    registerInstrumentBuiltins();
+    std::unique_ptr<Project> project = Project::createDefault();
+    project->getCurrentPattern().setLengthTicks (4 * kPpq, nullptr);
+    addGmPart (*project, "Trumpet", 56, 60);  // B flat
+    addGmPart (*project, "Flute", 73, 72);    // not transposing
+    addGmPart (*project, "Alto Sax", 65, 64); // E flat
+    addGmPart (*project, "Guitar", 24, 52);   // an octave lower than written
+    return project;
+}
+
+const ScorePart& findPart (const Score& score, const char* utf8Name)
+{
+    const juce::String name = juce::String::fromUTF8 (utf8Name);
+    for (const ScorePart& part : score.parts)
+    {
+        if (part.name == name)
+            return part;
+    }
+    FAIL ("no part " << name);
+    return score.parts.front();
+}
+
+int getFirstKey (const ScorePart& part) { return part.staves.front().voices.front().front().keys.front(); }
+} // namespace
+
+TEST_CASE ("Transposing instruments are written as their players read them", "[notation][transpose]")
+{
+    const std::unique_ptr<Project> project = createBand();
+    const Score score = getScore (*project);
+    REQUIRE (score.fifths == 0);
+
+    const ScorePart& trumpet = findPart (score, "Trumpet in B\xe2\x99\xad");
+    CHECK (getFirstKey (trumpet) == 62); // a sounding C4 is a D4 for the trumpet player
+    CHECK (trumpet.fifths == 2);         // in D major
+    const ScorePart& flute = findPart (score, "Flute");
+    CHECK (getFirstKey (flute) == 72);
+    CHECK (flute.fifths == 0);
+    CHECK_FALSE (flute.transposition.isTransposing());
+    const ScorePart& sax = findPart (score, "Alto Sax in E\xe2\x99\xad");
+    CHECK (getFirstKey (sax) == 73); // E4 sounds, C#5 is written (A major)
+    CHECK (sax.fifths == 3);
+    const ScorePart& guitar = findPart (score, "Guitar");
+    CHECK (getFirstKey (guitar) == 64);
+    CHECK (guitar.staves.front().clef == "treble");
+
+    const juce::String xml = createScoreXml (score)->toString (juce::XmlElement::TextFormat().singleLine().withoutHeader());
+    CHECK (xml.contains ("<transpose><diatonic>-1</diatonic><chromatic>-2</chromatic></transpose>"));
+    CHECK (xml.contains ("<transpose><diatonic>-5</diatonic><chromatic>-9</chromatic></transpose>"));
+    CHECK (xml.contains ("<octave-change>-1</octave-change>"));
+    CHECK (xml.contains ("<fifths>2</fifths>"));
+    CHECK (xml.contains ("<step>D</step>"));
+
+    // the exported file opens at sounding pitch again
+    const juce::TemporaryFile file (".musicxml");
+    REQUIRE (exportSheetMusicXml (*project, getPatternOptions (*project), file.getFile()).wasOk());
+    const std::unique_ptr<juce::XmlElement> written = juce::parseXML (file.getFile());
+    REQUIRE (written != nullptr);
+    CHECK (written->toString().contains ("<transpose>"));
+
+    std::vector<SheetPage> pages;
+    CHECK (renderSheet (*project, getPatternOptions (*project), pages).wasOk());
+    CHECK (pages.size() == 1);
+}
+
+TEST_CASE ("A conductor's score shows every part at concert pitch", "[notation][transpose]")
+{
+    const std::unique_ptr<Project> project = createBand();
+    SheetOptions options = getPatternOptions (*project);
+    options.isConcertPitch = true;
+    Score score;
+    REQUIRE (createScore (*project, options, score).wasOk());
+    const ScorePart& trumpet = findPart (score, "Trumpet in B\xe2\x99\xad");
+    CHECK (getFirstKey (trumpet) == 60);
+    CHECK (trumpet.fifths == 0);
+    CHECK (getFirstKey (findPart (score, "Guitar")) == 52);
+    CHECK_FALSE (createScoreXml (score)->toString().contains ("<transpose>"));
+}
+
 TEST_CASE ("Sheet music pictures", "[.sheetpictures]")
 {
     const juce::File folder (juce::SystemStats::getEnvironmentVariable ("SYNTRA_PICTURE_FOLDER", {}));
@@ -294,6 +393,11 @@ TEST_CASE ("Sheet music pictures", "[.sheetpictures]")
     notes.addNote (kPpq / 4, kPpq / 4, 80, 0.8f, nullptr);
     notes.addNote (kPpq * 7, kPpq * 5, 58, 0.8f, nullptr);
     CHECK (exportSheetPdf (*tune, getPatternOptions (*tune), folder.getChildFile ("tune.pdf")).wasOk());
+    const std::unique_ptr<Project> band = createBand();
+    SheetOptions bandOptions = getPatternOptions (*band);
+    CHECK (exportSheetPdf (*band, bandOptions, folder.getChildFile ("band.pdf")).wasOk());
+    bandOptions.isConcertPitch = true;
+    CHECK (exportSheetPdf (*band, bandOptions, folder.getChildFile ("band-concert.pdf")).wasOk());
 
     const juce::File songFile (juce::SystemStats::getEnvironmentVariable ("SYNTRA_SONG", {}));
     if (songFile.existsAsFile())

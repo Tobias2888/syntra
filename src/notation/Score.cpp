@@ -313,7 +313,19 @@ juce::Result createScore (Project& project, const SheetOptions& options, Score& 
     {
         if (!part.isDrums)
         {
-            score.parts.push_back (createPart (part, end, beat));
+            const io::InstrumentTransposition transposition = io::findTransposition (part.channel);
+            const bool isWritten = transposition.isTransposing() && !options.isConcertPitch;
+            ChannelNotes written = part;
+            for (ScoreNote& note : written.notes)
+            {
+                note.key = isWritten ? transposition.toWritten (note.key) : note.key;
+            }
+            ScorePart created = createPart (written, end, beat);
+            created.fifths = isWritten ? io::shiftKeySignature (score.fifths, transposition.getWrittenFifthsShift()) : score.fifths;
+            created.transposition = isWritten ? transposition : io::InstrumentTransposition();
+            const bool namesKey = transposition.key.isNotEmpty() && !created.name.containsIgnoreCase (" in " + transposition.key);
+            created.name = namesKey ? created.name + " in " + transposition.key : created.name;
+            score.parts.push_back (created);
         }
     }
     const ScorePart drums = createDrumPart (parts, end, beat);

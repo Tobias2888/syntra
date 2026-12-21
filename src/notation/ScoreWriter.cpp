@@ -246,7 +246,7 @@ namespace
         {
             juce::XmlElement* attributes = measure.createNewChildElement ("attributes");
             addText (*attributes, "divisions", juce::String (kPpq));
-            addText (*attributes->createNewChildElement ("key"), "fifths", juce::String (part.isDrums ? 0 : score.fifths));
+            addText (*attributes->createNewChildElement ("key"), "fifths", juce::String (part.isDrums ? 0 : part.fifths));
             juce::XmlElement* time = attributes->createNewChildElement ("time");
             addText (*time, "beats", juce::String (score.meter.beats));
             addText (*time, "beat-type", juce::String (score.meter.beatType));
@@ -258,6 +258,18 @@ namespace
             for (int i = 0; i < numStaves; ++i)
             {
                 addClef (*attributes, part.staves[static_cast<size_t> (i)].clef, numStaves > 1 ? i + 1 : 0);
+            }
+            const io::InstrumentTransposition& transposition = part.transposition;
+            if (transposition.isTransposing())
+            {
+                // written notes: other programs can switch to concert pitch (sounding = written + chromatic)
+                juce::XmlElement* transpose = attributes->createNewChildElement ("transpose");
+                addText (*transpose, "diatonic", juce::String (transposition.diatonic % 7));
+                addText (*transpose, "chromatic", juce::String (transposition.chromatic % 12));
+                if (transposition.getOctaves() != 0)
+                {
+                    addText (*transpose, "octave-change", juce::String (transposition.getOctaves()));
+                }
             }
         }
 
@@ -284,7 +296,7 @@ namespace
             }
             if (!part.isDrums)
             {
-                addAccidentals (lines, score.fifths);
+                addAccidentals (lines, part.fifths);
             }
             if (staff > 0)
             {
@@ -398,7 +410,7 @@ namespace
                 return;
             }
 
-            const SpelledKey spelled = spellKey (key, score.fifths);
+            const SpelledKey spelled = spellKey (key, part.fifths);
             juce::XmlElement* pitch = note.createNewChildElement ("pitch");
             addText (*pitch, "step", spelled.step);
             if (spelled.alter != 0)

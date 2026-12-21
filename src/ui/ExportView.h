@@ -43,6 +43,7 @@ struct ExportChoices
     int sampleRate = 44100;
     bool usesFullVolume = true;
     bool splitsTracks = false;
+    bool isConcertPitch = false;
 };
 
 class ExportView final : public juce::Component, private juce::Timer
@@ -101,6 +102,7 @@ private:
     juce::ComboBox& sampleRate;
     juce::ToggleButton& fullVolume;
     juce::ToggleButton& splitTracks;
+    juce::ToggleButton& concertPitch;
     double progress = 0.0;
     juce::ProgressBar progressBar{progress};
     PrimaryButton exportButton;
