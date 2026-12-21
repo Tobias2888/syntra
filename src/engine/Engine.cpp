@@ -261,7 +261,8 @@ void Engine::consumeRecordedNotes()
     if (takeActive && !(renderer.isRecordArmed() && transport.playing))
     {
         for (auto& [k, pending] : pendingRecorded)
-            finishRecordedNote (pending, k.second, transport.recordingEnd > pending.tick ? transport.recordingEnd : pending.tick + kPpq / 4);
+            finishRecordedNote (pending, k.second,
+                                transport.recordingEnd > pending.tick ? transport.recordingEnd : pending.tick + kPpq / 4);
         pendingRecorded.clear();
         takeActive = false;
     }
@@ -290,6 +291,7 @@ void Engine::finishRecordedNote (const PendingNote& on, int key, juce::int64 off
 TransportState Engine::getTransportState() const
 {
     auto s = renderer.getTransportState();
+    s.tick = renderer.getHeardTick(); // what is audible, behind the sequencer by the plugin delay compensation
     s.recording = s.playing && recordArmed;
     return s;
 }
@@ -578,7 +580,8 @@ std::unique_ptr<RenderSnapshot> Engine::buildSnapshot()
             }
         }
 
-        playMap[ch.getId()] = {(int) snap->channels.size(), juce::roundToInt (ch.getPitch()), r.startsInsideNotes, true, ch.isMuted() && playsInSolo};
+        playMap[ch.getId()] = {(int) snap->channels.size(), juce::roundToInt (ch.getPitch()), r.startsInsideNotes, true,
+                               ch.isMuted() && playsInSolo};
         snap->channels.push_back (std::move (r));
     }
 
@@ -586,14 +589,13 @@ std::unique_ptr<RenderSnapshot> Engine::buildSnapshot()
     // dragged during playback) reuse the last ones instead of compiling the whole song again.
     const auto sameLayout = [] (const ChannelPlayMap& a, const ChannelPlayMap& b)
     {
-        return a.size() == b.size() && std::equal (a.begin(), a.end(), b.begin(),
-                                                   [] (const auto& x, const auto& y)
-                                                   {
-                                                       return x.first == y.first && x.second.index == y.second.index &&
-                                                              x.second.transpose == y.second.transpose &&
-                                                              x.second.playsRecordings == y.second.playsRecordings &&
-                                                              x.second.isMuted == y.second.isMuted;
-                                                   });
+        return a.size() == b.size() &&
+               std::equal (a.begin(), a.end(), b.begin(),
+                           [] (const auto& x, const auto& y)
+                           {
+                               return x.first == y.first && x.second.index == y.second.index && x.second.transpose == y.second.transpose &&
+                                      x.second.playsRecordings == y.second.playsRecordings && x.second.isMuted == y.second.isMuted;
+                           });
     };
     if (sequencesDirty || !sameLayout (playMap, cachedPlayMap))
     {

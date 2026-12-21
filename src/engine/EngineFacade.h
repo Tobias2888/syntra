@@ -23,7 +23,7 @@ struct TransportState
 {
     bool playing = false;
     bool recording = false;
-    int64_t tick = 0;
+    int64_t tick = 0; // the audible position: while playing, behind the sequencer by the plugin delay compensation
     double bpm = 130.0;
     PlayMode mode = PlayMode::Pattern;
     int64_t loopStart = 0;

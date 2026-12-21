@@ -166,3 +166,36 @@ TEST_CASE ("Engine compensates plugin latency between parallel inserts", "[engin
     CHECK (std::abs (direct[0] - 24000) <= 2); // the note's position (sequencer rounding)
     CHECK (clicks[0] - direct[0] == LatencyEffect::kDelay);
 }
+
+TEST_CASE ("The transport reports the audible position, behind the sequencer by the plugin latency", "[engine][pdc]")
+{
+    registerTestProcessors();
+    auto project = Project::createDefault();
+    project->setBpm (120.0, nullptr); // 0.04 ticks per sample at 48 kHz
+    auto a = project->addChannel ("A", "builtin:test-click", nullptr);
+    a.setMixerInsert (1, nullptr);
+    project->getCurrentPattern().getNoteList (a.getId(), true, nullptr).addNote (0, 120, 60, 1.0f, nullptr);
+    project->getCurrentPattern().setLengthTicks (4 * 960, nullptr);
+
+    Engine engine (project->getState(), project->getUndoManager(), EngineOptions{false, 48000.0, 480});
+    engine.play();
+    juce::AudioBuffer<float> out (2, 4800);
+    engine.renderOffline (out);
+    CHECK (engine.getTransportState().tick == 192); // no latency: the sequencer position
+
+    project->getInsert (1).setSlotProcessor (0, "builtin:test-latency", nullptr);
+    engine.rebuildNow();
+    engine.setPositionTicks (0);
+    engine.renderOffline (out);
+    CHECK (engine.getTransportState().tick == 188); // (4800 - 100) samples * 0.04
+
+    // the first 100 samples after a jump play nothing new: the jump target is shown
+    engine.setPositionTicks (960);
+    juce::AudioBuffer<float> shortBlock (2, 64);
+    engine.renderOffline (shortBlock);
+    CHECK (engine.getTransportState().tick == 960);
+
+    engine.stop();
+    engine.renderOffline (shortBlock);
+    CHECK (engine.getTransportState().tick == 0);
+}
