@@ -5,10 +5,11 @@
    runs no tests, so run them locally first. Nothing starts it automatically. Without "draft" the packages are only attached to
    the run, to try them out. With "draft" they also end up in a draft release `vX.Y.Z` that only people with write access see.
    The address for crash reports comes from the repository variable `SYNTRA_CRASH_REPORT_URL`
-   (*Settings > Secrets and variables > Actions > Variables*), for example `https://<server>/v1/crash`. Without it no crash
-   reports are sent.
+   (*Settings > Secrets and variables > Actions > Variables*): the address that SYNTRA's app page in
+   [Crashdesk](https://github.com/Tobias2888/crashdesk) shows, `https://<server>/v1/apps/<app key>/crash`. Without it no
+   crash reports are sent.
 3. Download the `symbols-*` files of the run and keep them (GitHub deletes them after 90 days): crash reports only contain
-   addresses, which need exactly these files (see `server/crash-reports/README.md`).
+   addresses, which need exactly these files (see "Reading a crash" below).
 4. Try the packages, then publish the draft. That also creates the tag.
 
 ## Building the packages by hand
@@ -16,7 +17,7 @@ Each on its own operating system, same steps everywhere:
    ```bash
    python scripts/stage_sounds.py sounds
    python scripts/fetch_ffmpeg.py windows ffmpeg      # or macos; not needed on Linux
-   cmake --preset ci -DSYNTRA_CRASH_REPORT_URL=https://<server>/v1/crash   # without it no crash reports are sent
+   cmake --preset ci -DSYNTRA_CRASH_REPORT_URL=https://<server>/v1/apps/<app key>/crash   # without it none are sent
    cmake --build --preset ci --target syntra syntra-cli syntra-mcp syntra-scanner
    ```
    - Linux: `scripts/package_linux.sh build/ci dist X.Y.Z sounds` makes `SYNTRA-X.Y.Z-x86_64.AppImage`,
@@ -39,3 +40,13 @@ Every package contains the General MIDI SoundFont FluidR3_GM (MIT, ~148 MB) for 
 Windows and macOS packages also contain FFmpeg 9.1 (GPLv3, separate program, licence and source links in
 `packaging/ffmpeg/`) for MP3/M4A export, fetched and checksum-verified by `scripts/fetch_ffmpeg.py`; Linux uses the
 system's ffmpeg (optional dependency of the Arch package). Not bundled yet: third-party plugins and other sample content.
+
+## Crash reports
+They go to [Crashdesk](https://github.com/Tobias2888/crashdesk), a server of its own (the one in `server/crash-reports`
+was replaced by it). Its app page for SYNTRA shows the crashes grouped into problems; the marker of the app is `SYNTRA`.
+Builds made for the old server post to `/v1/crash`: set `LEGACY_CRASH_APP=syntra` on Crashdesk so that their reports
+still arrive. Old reports are imported with `crashdesk import-reports <old reports folder> --app syntra`.
+
+### Reading a crash
+Frames look like `SYNTRA(+0x12ab)`. With the unstripped program of exactly that release (the `symbols-*` files):
+`addr2line -Cfpie SYNTRA 0x12ab`.

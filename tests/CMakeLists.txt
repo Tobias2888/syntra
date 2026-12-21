@@ -89,7 +89,6 @@ if(Python3_FOUND)
     set_tests_properties(cli_end_to_end PROPERTIES TIMEOUT 180)
 endif()
 if(Python3_FOUND AND Python3_VERSION VERSION_GREATER_EQUAL 3.11)
-    add_test(NAME crash-report-server COMMAND ${Python3_EXECUTABLE} -B ${PROJECT_SOURCE_DIR}/server/crash-reports/test_server.py)
     if(UNIX)
         add_test(NAME crash_reports_end_to_end
             COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/io/test_crash_reports.py --tests $<TARGET_FILE:syntra-tests>)
