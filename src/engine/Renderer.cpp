@@ -214,6 +214,8 @@ void Renderer::handleCommand (const EngineCommand& c) noexcept
             break;
         }
         forgetRun();
+        heard.reset();
+        heardTick.store ((juce::int64) playPos);
         recordingEnd.store (-1);
         playing.store (true);
         playId.store (c.a);
@@ -233,6 +235,8 @@ void Renderer::handleCommand (const EngineCommand& c) noexcept
             releaseActiveNotes (*current);
         playPos = (double) juce::jmax ((juce::int64) 0, c.a);
         tick.store ((juce::int64) playPos);
+        heardTick.store ((juce::int64) playPos);
+        heard.reset();
         if (playing.load())
         {
             resumeNotes();
@@ -253,6 +257,7 @@ void Renderer::handleCommand (const EngineCommand& c) noexcept
         if (current != nullptr)
             releaseActiveNotes (*current);
         mode.store ((int) c.a);
+        heard.reset();
         playPos = 0.0;
         tick.store (0);
         break;
@@ -505,6 +510,7 @@ void Renderer::scheduleSequence (int numSamples) noexcept
 
     if (regionEnd <= regionStart)
     {
+        heard.mark (0, playPos, ticksPerSample);
         playPos += ticksPerSample * numSamples;
         tick.store ((juce::int64) playPos);
         return;
@@ -516,6 +522,7 @@ void Renderer::scheduleSequence (int numSamples) noexcept
         playPos = (double) regionStart;
     if (playPos != runEnd)
         runStart = playPos;
+    heard.mark (0, playPos, ticksPerSample);
 
     double start = playPos;
     double end = start + ticksPerSample * numSamples;
@@ -552,6 +559,7 @@ void Renderer::scheduleSequence (int numSamples) noexcept
         const double remaining = end - (double) regionEnd;
         start = (double) restart;
         end = start + remaining;
+        heard.mark (sampleBase, start, ticksPerSample);
         playPos = start;
         resumeNotes (sampleBase);
         playPos = end;
@@ -1121,6 +1129,15 @@ void Renderer::processChunk (float* const* output, int numOutputChannels, int of
     updatePlayHead();
     if (playing.load())
         scheduleSequence (numSamples);
+    if (playing.load())
+    {
+        heard.advance (numSamples);
+        heardTick.store ((juce::int64) heard.getHeardTick (current->outputLatency, playPos));
+    }
+    else
+    {
+        heard.reset();
+    }
 
     for (auto& ins : current->inserts)
         ins.buffer.clear (0, numSamples);

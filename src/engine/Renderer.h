@@ -6,6 +6,7 @@
 #include "engine/AudioRecorder.h"
 #include "engine/BuiltinProcessor.h"
 #include "engine/EngineFacade.h"
+#include "engine/HeardPosition.h"
 #include "engine/Pdc.h"
 #include "engine/Sequence.h"
 #include "engine/SpscQueue.h"
@@ -121,7 +122,7 @@ struct RenderSnapshot
     CompiledSequence songSequence;     // playlist (song mode)
     juce::int64 liveChannelHash = 0;   // channel that live MIDI input plays (selected channel)
     bool replacesWhileRecording = false;
-    int outputLatency = 0;             // samples between the sequencer and the output (plugin delay compensation)
+    int outputLatency = 0; // samples between the sequencer and the output (plugin delay compensation)
 
     struct AutomationRender
     {
@@ -283,6 +284,8 @@ public:
     };
 
     Run getRun() const noexcept;
+    /** The position that is audible now: while playing, the sequencer position minus the plugin delay compensation. */
+    juce::int64 getHeardTick() const noexcept { return playing.load() ? heardTick.load() : tick.load(); }
     juce::int64 getPlayId() const noexcept { return playId.load(); }
     MeterReading readMeter (int insert) const noexcept;
     bool isOutputActive() const noexcept { return outputActive.load(); }
@@ -348,6 +351,8 @@ private:
     // transport (written by the audio thread, read anywhere)
     std::atomic<bool> playing{false};
     std::atomic<juce::int64> tick{0};
+    std::atomic<juce::int64> heardTick{0};
+    HeardPosition heard; // audio thread only
     std::atomic<double> bpm{130.0};
     std::atomic<int> mode{0};
     std::atomic<juce::int64> loopStart{0}, loopEnd{0};

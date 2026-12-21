@@ -157,7 +157,15 @@
 - MusicXML import reads `<transpose>`: notes and key at sounding pitch. `exportMusicXml` (CLI/MCP) writes written
   pitches, written key, `<transpose>` and `<midi-program>`. The app's MusicXML/PDF export (notation, B) is in a for-B issue.
 
+## Audible playhead (PR a/heard-playhead)
+- `TransportState::tick` from the engine is now the position you hear: while playing it lags the sequencer by the plugin
+  delay compensation (`HeardPosition` in `src/engine/HeardPosition.h` remembers the last positions, including loops and
+  tempo changes). Without latency nothing changes. Engine-internal code (recording) still uses the sequencer position.
+- Reviewed B's `io/AppLog`, `CrashCapture`, `CrashReports`, `Sessions` (B status asked for it): fine. Nits for later:
+  the signal stack (`sigaltstack`) is set only for the thread that starts the capture, so a stack overflow on another
+  thread dies without a report; `stopCrashCapture` sets `SIG_DFL` instead of the previous handlers; on Windows,
+  `hidePersonalParts` compares paths case-sensitively.
+
 ## Known issues
 - Recording works in pattern mode; in song mode notes go into the current pattern at the position modulo its length.
-- `startMidiLearn` comes with M4. The output is delayed by the total plugin latency; the playhead display does not
-  subtract it yet.
+- `startMidiLearn` comes with M4.
