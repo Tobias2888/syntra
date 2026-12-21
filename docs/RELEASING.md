@@ -4,8 +4,8 @@
 2. On GitHub open *Actions > Release > Run workflow*. It builds the packages for Linux, Windows and macOS on GitHub's machines and
    runs no tests, so run them locally first. Nothing starts it automatically. Without "draft" the packages are only attached to
    the run, to try them out. With "draft" they also end up in a draft release `vX.Y.Z` that only people with write access see.
-   The address for crash reports comes from the repository variable `SYNTRA_CRASH_REPORT_URL`
-   (*Settings > Secrets and variables > Actions > Variables*): the address that SYNTRA's app page in
+   The address for crash reports comes from `SYNTRA_CRASH_REPORT_URL`, a repository variable or secret
+   (*Settings > Secrets and variables > Actions*): the address that SYNTRA's app page in
    [Crashdesk](https://github.com/Tobias2888/crashdesk) shows, `https://<server>/v1/apps/<app key>/crash`. Without it no
    crash reports are sent.
 3. Download the `symbols-*` files of the run and keep them (GitHub deletes them after 90 days): crash reports only contain

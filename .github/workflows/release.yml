@@ -101,10 +101,14 @@ jobs:
 
       - name: Build
         env:
-          CRASH_REPORT_URL: ${{ vars.SYNTRA_CRASH_REPORT_URL }}
+          # A repository variable or a secret: the address ends up in the program anyway, so either is fine
+          CRASH_REPORT_URL: ${{ vars.SYNTRA_CRASH_REPORT_URL || secrets.SYNTRA_CRASH_REPORT_URL }}
         run: |
           if [ -z "$CRASH_REPORT_URL" ]; then
-            echo "::warning::The variable SYNTRA_CRASH_REPORT_URL is not set: this build sends no crash reports"
+            echo "::warning::SYNTRA_CRASH_REPORT_URL is set neither as a variable nor as a secret: this build sends no crash reports"
+          elif ! printf '%s' "$CRASH_REPORT_URL" | grep -Eq '^https://[^/]+/v1/apps/[A-Za-z0-9_-]{16,64}/crash$'; then
+            echo "::error::SYNTRA_CRASH_REPORT_URL must look like https://<server>/v1/apps/<app key>/crash"
+            exit 1
           fi
           cmake --preset ci -DSYNTRA_BUILD_TESTS=OFF -DSYNTRA_CRASH_REPORT_URL="$CRASH_REPORT_URL"
           cmake --build --preset ci --target syntra syntra-cli syntra-mcp syntra-scanner
