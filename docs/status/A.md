@@ -199,6 +199,8 @@
   address differs: `SYNTRA_CRASH_REPORT_URL=https://<server>/v1/apps/<app key>/crash`. Builds for the old server reach
   it with `LEGACY_CRASH_APP=syntra`; old reports: `crashdesk import-reports`. `docs/RELEASING.md` explains it.
 - `tests/io/test_crash_reports.py` uses a small receiver of its own; the `crash-report-server` test is gone.
+- The release workflow takes `SYNTRA_CRASH_REPORT_URL` as a variable or a secret, and stops if it is not shaped like
+  `https://<server>/v1/apps/<app key>/crash` (PR a/crash-url-secret).
 
 ## Known issues
 - Recording works in pattern mode; in song mode notes go into the current pattern at the position modulo its length.
