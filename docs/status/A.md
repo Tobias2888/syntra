@@ -193,6 +193,13 @@
 - `SoundFont::readPresetData` reads only the records that are in the file: a damaged list size (up to 4 GB) made it
   read a billion made-up records (seconds, gigabytes of memory). That made "Damaged sound libraries never crash" take 2 min.
 
+## Crash reports go to Crashdesk (PR a/crashdesk)
+- `server/crash-reports` is gone: its successor is [Crashdesk](https://github.com/Tobias2888/crashdesk), a server of its
+  own for several apps (accounts with required 2FA, web UI, logs, alerts). SYNTRA's sending is unchanged; only the
+  address differs: `SYNTRA_CRASH_REPORT_URL=https://<server>/v1/apps/<app key>/crash`. Builds for the old server reach
+  it with `LEGACY_CRASH_APP=syntra`; old reports: `crashdesk import-reports`. `docs/RELEASING.md` explains it.
+- `tests/io/test_crash_reports.py` uses a small receiver of its own; the `crash-report-server` test is gone.
+
 ## Known issues
 - Recording works in pattern mode; in song mode notes go into the current pattern at the position modulo its length.
 - `startMidiLearn` comes with M4.
