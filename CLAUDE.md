@@ -33,7 +33,7 @@ Arch packages: see docs/PLAN.md §6. Dependencies (JUCE 9, Catch2, ...) are down
 ```bash
 cmake --preset debug          # or: release, ci (Release, no debug info, used for packages), rtsan (clang >= 20)
 cmake --build --preset debug
-ctest --preset debug          # all tests
+ctest --preset debug          # all tests, on all cores
 ./build/debug/src/syntra_artefacts/Debug/SYNTRA          # the app
 ./build/debug/src/syntra-cli_artefacts/Debug/syntra-cli  # headless tool
 ```

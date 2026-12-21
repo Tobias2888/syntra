@@ -73,6 +73,9 @@
       "configurePreset": "debug",
       "output": {
         "outputOnFailure": true
+      },
+      "environment": {
+        "CTEST_PARALLEL_LEVEL": ""
       }
     },
     {
@@ -80,6 +83,9 @@
       "configurePreset": "release",
       "output": {
         "outputOnFailure": true
+      },
+      "environment": {
+        "CTEST_PARALLEL_LEVEL": ""
       }
     },
     {
@@ -87,6 +93,9 @@
       "configurePreset": "rtsan",
       "output": {
         "outputOnFailure": true
+      },
+      "environment": {
+        "CTEST_PARALLEL_LEVEL": ""
       }
     },
     {
@@ -95,8 +104,8 @@
       "output": {
         "outputOnFailure": true
       },
-      "execution": {
-        "jobs": 4
+      "environment": {
+        "CTEST_PARALLEL_LEVEL": ""
       }
     }
   ]
