@@ -172,6 +172,12 @@
   same MusicXML) prints parts as their players read them. `SheetOptions::isConcertPitch` and a "Concert pitch" switch
   in the export view (`ExportChoices::isConcertPitch`, German text in `resources/i18n/de.txt`) give a conductor's score.
 
+## Faster tests (PR a/parallel-tests)
+- `ctest --preset <name>` runs tests on all cores (`CTEST_PARALLEL_LEVEL` empty in the test presets, CMake >= 3.29;
+  older CMake runs them one by one). Full debug suite: 260 s -> 15 s.
+- `SoundFont::readPresetData` reads only the records that are in the file: a damaged list size (up to 4 GB) made it
+  read a billion made-up records (seconds, gigabytes of memory). That made "Damaged sound libraries never crash" take 2 min.
+
 ## Known issues
 - Recording works in pattern mode; in song mode notes go into the current pattern at the position modulo its length.
 - `startMidiLearn` comes with M4.
