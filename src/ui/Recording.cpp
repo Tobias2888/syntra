@@ -1,6 +1,7 @@
 #include "ui/Recording.h"
 
 #include "engine/RecordedNotes.h"
+#include "model/SheetGrid.h"
 
 namespace syntra
 {
@@ -239,6 +240,7 @@ void Recording::writeNote (const PlayedNote& note)
     const juce::int64 played = ((pressedTick % patternLength) + patternLength) % patternLength;
     const juce::int64 start = quantizeRecorded (played, options.quantizeTicks, transport, patternLength);
     list.addNote (start, juce::jlimit (kShortestNote, patternLength, length), note.key, note.velocity, &undo);
+    keepOnSheet (pattern, list, &undo);
 }
 
 void Recording::finishTake()

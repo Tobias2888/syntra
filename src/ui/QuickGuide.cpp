@@ -3,6 +3,7 @@
 #include "ui/ChannelActions.h"
 #include "ui/ChannelRack.h"
 #include "ui/MainComponent.h"
+#include "ui/NotesPanel.h"
 #include "ui/PianoRoll.h"
 #include "ui/PlaylistView.h"
 #include "ui/Shortcuts.h"
@@ -591,7 +592,11 @@ namespace
                 [practice] (MainComponent& song)
                 {
                     restore (*practice, song);
-                    static_cast<PianoRoll*> (song.getWorkspace().getContent (PanelId::PianoRoll))->showStart();
+                    PianoRoll* pianoRoll = static_cast<NotesPanel*> (song.getWorkspace().getContent (PanelId::PianoRoll))->getPianoRoll();
+                    if (pianoRoll != nullptr)
+                    {
+                        pianoRoll->showStart();
+                    }
                 });
             copy.tryKey =
                 passOn ([] (const juce::KeyPress& key) { return isCommandKey (key, 'A') || isShortcut (key, Shortcut::Duplicate); });

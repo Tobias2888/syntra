@@ -2,6 +2,7 @@
 #include "engine/RecordedNotes.h"
 
 #include "model/Model.h"
+#include "model/SheetGrid.h"
 
 #include <juce_audio_formats/juce_audio_formats.h>
 
@@ -286,6 +287,7 @@ void Engine::finishRecordedNote (const PendingNote& on, int key, juce::int64 off
     noteLength = juce::jlimit ((juce::int64) 1, length, noteLength);
 
     list.addNote (start, noteLength, key, on.velocity, &undoManager);
+    keepOnSheet (pattern, list, &undoManager);
 }
 
 TransportState Engine::getTransportState() const
@@ -601,6 +603,8 @@ std::unique_ptr<RenderSnapshot> Engine::buildSnapshot()
     {
         cachedPatternSequence = compilePattern (view.getCurrentPattern(), playMap, view.getSwing());
         cachedSongSequence = compileSong (view, playMap, view.getSwing());
+        holdOverlappingNotes (cachedPatternSequence);
+        holdOverlappingNotes (cachedSongSequence);
         cachedPlayMap = playMap;
         sequencesDirty = false;
         ++sequenceCompiles;

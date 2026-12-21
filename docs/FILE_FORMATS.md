@@ -37,6 +37,10 @@ For packs do the same with `getPackFormat()` (classes in `src/content/versions/`
   `key0` to `key11` in the instrument's state).
 - 3 (SYNTRA 0.2): solo belongs to a pattern (`solo` on `NOTELIST`). Before, it muted the other channels everywhere and kept
   their old mutes in `UI_STATE` (`channelSolo`, `channelSoloMuted`); the upgrade brings those mutes back.
+- 4 (after SYNTRA 0.2): patterns written as sheet music (`editor="sheet"` on `PATTERN`), with `voice`, `staff` and `accidental`
+  on `NOTE` and the clef `grand`. Older patterns stay in the piano roll. Pack instruments keep their key (`transposition` in the
+  instrument's state, in semitones from the written to the sounding note).
 
 ## Versions of packs
 - 1 (SYNTRA 0.2): `id`, `name`, `author`, `SOUND` and `INSTRUMENT` with `KEY`s.
+- 2 (after SYNTRA 0.2): `transposition` on `INSTRUMENT`, the key the instrument is in. Older instruments are in C.

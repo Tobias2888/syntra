@@ -9,11 +9,14 @@
 #include "ui/InstrumentSounds.h"
 #include "ui/MixerView.h"
 #include "ui/NameText.h"
+#include "ui/NotesPanel.h"
+#include "ui/ObjectActions.h"
 #include "ui/PianoRoll.h"
 #include "ui/PlaylistView.h"
 #include "ui/ProjectLibrary.h"
 #include "ui/SettingsView.h"
 #include "ui/Shortcuts.h"
+#include "ui/SoundEditor.h"
 
 namespace syntra
 {
@@ -50,6 +53,7 @@ namespace
         menuPlaylist,
         menuChannelRack,
         menuPianoRoll,
+        menuConvert,
         menuMixer,
         menuInstrument,
         menuResetLayout,
@@ -102,10 +106,19 @@ MainComponent::MainComponent (Project& project, EngineFacade& engine)
     setOpaque (true);
     workspace.addPanel (PanelId::Browser, TRANS ("Browser"), Icon::Browser, std::make_unique<BrowserPanel> (context));
     workspace.addPanel (PanelId::ChannelRack, TRANS ("Channel rack"), Icon::ChannelRack, std::make_unique<ChannelRack> (context));
-    workspace.addPanel (PanelId::PianoRoll, TRANS ("Piano roll"), Icon::PianoRoll, std::make_unique<PianoRoll> (context));
+    workspace.addPanel (PanelId::PianoRoll, NotesPanel::getTitle (context.getSelectedPattern()), Icon::PianoRoll, createNotesPanel());
     workspace.addPanel (PanelId::Mixer, TRANS ("Mixer"), Icon::Mixer, std::make_unique<MixerView> (context));
     workspace.addPanel (PanelId::Instrument, TRANS ("Instrument"), Icon::Instrument, std::make_unique<InstrumentPanel> (context));
     workspace.addPanel (PanelId::Playlist, TRANS ("Playlist"), Icon::Playlist, std::make_unique<PlaylistView> (context));
+    workspace.onAddMenuItems = [this] (PanelId id, juce::PopupMenu& menu)
+    {
+        const Pattern pattern = context.getSelectedPattern();
+        if (id == PanelId::PianoRoll && pattern.isValid())
+        {
+            menu.addItem (getConversionName (pattern), [this, patternId = pattern.getId()] { askToConvertPattern (context, patternId); });
+            menu.addSeparator();
+        }
+    };
     workspace.restoreLayout();
     workspace.onKeyPressed = [this] (const juce::KeyPress& key) { return keyPressed (key); };
     workspace.onKeyStateChanged = [this] (bool isKeyDown) { return keyStateChanged (isKeyDown); };
@@ -118,6 +131,7 @@ MainComponent::MainComponent (Project& project, EngineFacade& engine)
     context.openEffect = [this] (int insert, int slot) { effectWindows.open ({{}, insert, slot}); };
     context.openInstrument = [this] (const juce::String& channelId) { effectWindows.open ({channelId}); };
     context.showPackMaker = [this] (const juce::String& packId) { showPackMaker (packId); };
+    context.editSound = [this] (const SoundTarget& target) { editSound (target); };
     context.showPluginSettings = [this] { showSettings (SettingsView::Page::Plugins); };
     context.findRecordingFolder = [this] { return preferences.getActiveProjectFolder().getChildFile (kRecordingsFolder); };
     context.showAudioSettings = [this] { showSettings (SettingsView::Page::Audio); };
@@ -147,6 +161,7 @@ MainComponent::MainComponent (Project& project, EngineFacade& engine)
 MainComponent::~MainComponent()
 {
     packWindow.deleteAndZero();
+    soundWindow.deleteAndZero();
     exportWindow.deleteAndZero();
     settingsWindow.deleteAndZero();
     if (mcp::getUiBridge() == this)
@@ -214,6 +229,7 @@ void MainComponent::resume() { mcp::setUiBridge (this); }
 void MainComponent::suspend()
 {
     packWindow.deleteAndZero();
+    soundWindow.deleteAndZero();
     settingsWindow.deleteAndZero();
     for (const std::pair<const int, juce::String>& held : heldKeys)
     {
@@ -377,7 +393,11 @@ bool MainComponent::handleShortcut (const juce::KeyPress& key)
         return true;
     if (mods.isAltDown() && isLetter (key, 'S'))
     {
-        static_cast<PianoRoll*> (workspace.getContent (PanelId::PianoRoll))->toggleSlideMode();
+        PianoRoll* pianoRoll = static_cast<NotesPanel*> (workspace.getContent (PanelId::PianoRoll))->getPianoRoll();
+        if (pianoRoll != nullptr)
+        {
+            pianoRoll->toggleSlideMode();
+        }
         return true;
     }
     if (mods.isShiftDown() && !mods.isCommandDown() && !mods.isAltDown() && isLetter (key, 'M'))
@@ -515,6 +535,7 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
         menu.addItem (createMenuItem (TRANS ("Deselect all"), "Ctrl+Shift+A").setID (menuDeselectAll));
         menu.addSeparator();
         menu.addItem (createMenuItem (TRANS ("Rename"), "F2").setID (menuRename));
+        menu.addItem (menuConvert, getConversionName (context.getSelectedPattern()), context.getSelectedPattern().isValid());
         menu.addSeparator();
         menu.addItem (createMenuItem (TRANS ("Settings..."), "Ctrl+,").setID (menuSettings));
     }
@@ -525,7 +546,7 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
         addPanelItem (menuBrowser, TRANS ("Browser"), Shortcut::ShowBrowser, PanelId::Browser);
         addPanelItem (menuPlaylist, TRANS ("Playlist"), Shortcut::ShowPlaylist, PanelId::Playlist);
         addPanelItem (menuChannelRack, TRANS ("Channel rack"), Shortcut::ShowChannelRack, PanelId::ChannelRack);
-        addPanelItem (menuPianoRoll, TRANS ("Piano roll"), Shortcut::ShowPianoRoll, PanelId::PianoRoll);
+        addPanelItem (menuPianoRoll, NotesPanel::getTitle (context.getSelectedPattern()), Shortcut::ShowPianoRoll, PanelId::PianoRoll);
         addPanelItem (menuMixer, TRANS ("Mixer"), Shortcut::ShowMixer, PanelId::Mixer);
         addPanelItem (menuInstrument, TRANS ("Instrument"), Shortcut::ShowInstrument, PanelId::Instrument);
         menu.addSeparator();
@@ -620,6 +641,9 @@ void MainComponent::menuItemSelected (int itemId, int)
         return;
     case menuChannelRack:
         workspace.togglePanel (PanelId::ChannelRack);
+        return;
+    case menuConvert:
+        askToConvertPattern (context, context.getSelectedPattern().getId());
         return;
     case menuPianoRoll:
         workspace.togglePanel (PanelId::PianoRoll);
@@ -739,6 +763,28 @@ PackMaker* MainComponent::showPackMaker (const juce::String& packId)
     return static_cast<PackMaker*> (packWindow->getContentComponent());
 }
 
+void MainComponent::editSound (const SoundTarget& target)
+{
+    if (soundWindow != nullptr)
+    {
+        soundWindow->toFront (true);
+        return;
+    }
+
+    context.stopSound();
+    juce::String error;
+    soundWindow = SoundEditor::launch (context, *this, target, error);
+    if (soundWindow != nullptr || context.showMessage == nullptr)
+        return;
+
+    context.showMessage (juce::MessageBoxOptions()
+                             .withIconType (juce::MessageBoxIconType::WarningIcon)
+                             .withTitle (TRANS ("Edit sound"))
+                             .withMessage (error)
+                             .withButton (juce::MessageBoxButtonOptions (TRANS ("OK"), 0).withRole (juce::MessageBoxButtonRole::cancel)),
+                         [] (int) {});
+}
+
 void MainComponent::showExport()
 {
     if (exportWindow != nullptr)
@@ -760,6 +806,17 @@ void MainComponent::showExport()
     options.useNativeTitleBar = true;
     options.resizable = false;
     exportWindow = options.launchAsync();
+}
+
+std::unique_ptr<juce::Component> MainComponent::createNotesPanel()
+{
+    std::unique_ptr<NotesPanel> panel = std::make_unique<NotesPanel> (context);
+    panel->onEditorChanged = [this]
+    {
+        workspace.setPanelTitle (PanelId::PianoRoll, NotesPanel::getTitle (context.getSelectedPattern()));
+        toolbar.showShortcuts (preferences.spacePauses);
+    };
+    return panel;
 }
 
 void MainComponent::importFile (const juce::File& file)

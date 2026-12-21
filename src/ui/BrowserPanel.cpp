@@ -98,6 +98,21 @@ namespace
         }
     }
 
+    void showSoundMenu (UiContext& context, const juce::File& file)
+    {
+        juce::PopupMenu menu;
+        menu.addItem (TRANS ("Edit sound") + "...",
+                      [target = juce::WeakReference<UiContext> (&context), file]
+                      {
+                          if (target != nullptr)
+                          {
+                              const SoundTarget sound{SoundTarget::Kind::File, file.getFullPathName()};
+                              juce::NullCheckedInvocation::invoke (target->editSound, sound);
+                          }
+                      });
+        menu.showMenuAsync (juce::PopupMenu::Options().withMousePosition());
+    }
+
     class FileItem final : public BrowserItem
     {
     public:
@@ -110,6 +125,7 @@ namespace
             asset = Asset{Asset::Kind::Sound, file.getFullPathName(), file.getFileNameWithoutExtension()};
             onSelect = [this] { context.playSound (file); };
             onOpen = [this] { addToRack (context, *asset); };
+            onMenu = [this] { showSoundMenu (context, file); };
         }
 
         bool mightContainSubItems() override { return isFolder; }

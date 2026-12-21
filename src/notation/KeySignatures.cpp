@@ -11,6 +11,7 @@ namespace
     constexpr int kSharpest = 6;
     constexpr int kToleratedPercent = 10;
     const juce::String kFifthsOrder ("FCGDAEB");
+    const juce::String kStepOrder ("CDEFGAB");
 
     int getFifthsPosition (int key) { return (key * 7) % 12; }
 
@@ -91,4 +92,26 @@ SpelledKey spellKey (int key, int fifths)
     const int alter = (position + 15) / 7 - 2;
     return {kFifthsOrder.substring (index, index + 1), alter, (key - alter - kNaturals[static_cast<size_t> (index)]) / 12 - 1};
 }
+
+SpelledKey spellKey (int key, int fifths, int alter)
+{
+    static const juce::String kNames ("C D EF G A B");
+    const int natural = key - alter;
+    const int position = ((natural % 12) + 12) % 12;
+    const juce::String step = kNames.substring (position, position + 1);
+    if (step == " " || natural < 0)
+        return spellKey (key, fifths);
+
+    return {step, alter, natural / 12 - 1};
+}
+
+int getNaturalKey (int diatonic)
+{
+    static constexpr std::array<int, 7> kSemitones{0, 2, 4, 5, 7, 9, 11};
+    return (diatonic / 7 + 1) * 12 + kSemitones[static_cast<size_t> (diatonic % 7)];
+}
+
+int getDiatonic (const SpelledKey& key) { return key.octave * 7 + kStepOrder.indexOf (key.step); }
+
+int getKeyAlter (int diatonic, int fifths) { return getKeyAlter (kStepOrder.substring (diatonic % 7, diatonic % 7 + 1), fifths); }
 } // namespace syntra

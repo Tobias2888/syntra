@@ -18,6 +18,7 @@ public:
 
     explicit CrashQuestion (std::function<void (const Answer&)> onAnswer);
 
+    static std::unique_ptr<juce::DialogWindow> createWindow (juce::Component& centre, std::function<void (const Answer&)> onAnswer);
     static juce::DialogWindow* launch (juce::Component& centre, std::function<void (const Answer&)> onAnswer);
 
     void answer (bool sends);

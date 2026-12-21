@@ -52,6 +52,7 @@ public:
     void showSettings (SettingsView::Page page = SettingsView::Page::General);
     void showExport();
     PackMaker* showPackMaker (const juce::String& packId);
+    void editSound (const SoundTarget& target);
     void importFile (const juce::File& file);
     void showImportResult (const ImportResult& result);
 
@@ -97,6 +98,7 @@ public:
     bool restartPlayback (const juce::KeyPress& key);
 
 private:
+    std::unique_ptr<juce::Component> createNotesPanel();
     juce::StringArray getMenuBarNames() override;
     juce::PopupMenu getMenuForIndex (int index, const juce::String& name) override;
     void menuItemSelected (int itemId, int menuIndex) override;
@@ -125,5 +127,6 @@ private:
     juce::Component::SafePointer<juce::DialogWindow> settingsWindow;
     juce::Component::SafePointer<juce::DialogWindow> exportWindow;
     juce::Component::SafePointer<juce::DialogWindow> packWindow;
+    juce::Component::SafePointer<juce::DialogWindow> soundWindow;
 };
 } // namespace syntra

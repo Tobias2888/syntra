@@ -13,6 +13,7 @@
 #include "io/Render.h"
 #include "mcp/McpServer.h"
 #include "model/Model.h"
+#include "model/SheetGrid.h"
 
 #include <juce_audio_formats/juce_audio_formats.h>
 
@@ -759,6 +760,7 @@ namespace
                          note.setMuted ((bool) n["muted"], um());
                      maxEnd = juce::jmax (maxEnd, start + length);
                  }
+                 keepOnSheet (p, list, um());
                  if (maxEnd > p.getLengthTicks())
                  {
                      const juce::int64 bar = (juce::int64) kPpq * 4;
@@ -896,6 +898,7 @@ namespace
                          ++hits;
                      }
                  }
+                 keepOnSheet (p, list, um());
                  if (endTick > p.getLengthTicks())
                      p.setLengthTicks (endTick, um());
                  return ToolResult::json (O().set ("hits", hits).set ("steps", steps.length()).set ("pattern", p.getName()));

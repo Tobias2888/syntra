@@ -16,6 +16,7 @@ struct PackInstrument
     juce::String name;
     bool playsToEnd = false;
     std::array<juce::String, KeySounds::kNumKeys> files;
+    int transposition = 0;
 };
 
 struct SoundPack

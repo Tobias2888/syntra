@@ -3,6 +3,7 @@
 #include "ui/AudioInputs.h"
 #include "ui/AutomationTargets.h"
 #include "ui/ChannelActions.h"
+#include "ui/NotesPanel.h"
 #include "ui/TimeSignature.h"
 
 namespace syntra
@@ -181,7 +182,7 @@ void Toolbar::showShortcuts (bool spacePauses)
          {&browserButton, TRANS ("Browser"), Shortcut::ShowBrowser},
          {&playlistButton, TRANS ("Playlist"), Shortcut::ShowPlaylist},
          {&rackButton, TRANS ("Channel rack"), Shortcut::ShowChannelRack},
-         {&pianoButton, TRANS ("Piano roll"), Shortcut::ShowPianoRoll},
+         {&pianoButton, NotesPanel::getTitle (context.getSelectedPattern()), Shortcut::ShowPianoRoll},
          {&mixerButton, TRANS ("Mixer"), Shortcut::ShowMixer},
          {&instrumentButton, TRANS ("Instrument"), Shortcut::ShowInstrument}}};
     for (const auto& [button, title, shortcut] : buttons)

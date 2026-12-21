@@ -1,5 +1,6 @@
 #include "ui/ChannelActions.h"
 
+#include "model/SheetGrid.h"
 #include "ui/Scale.h"
 
 namespace syntra
@@ -80,6 +81,7 @@ void rotateNotes (Pattern pattern, const juce::String& channelId, juce::int64 ti
     {
         note.setStart ((note.getStart() + ticks % length + length) % length, undo);
     }
+    keepOnSheet (pattern, list, undo);
 }
 
 juce::ValueTree copyNotes (Pattern pattern, const juce::String& channelId)
@@ -107,6 +109,7 @@ void pasteNotes (Pattern pattern, const juce::String& channelId, const juce::Val
     {
         list.getTree().appendChild (note.createCopy(), undo);
     }
+    keepOnSheet (pattern, list, undo);
 }
 
 juce::ValueTree copyBlock (Pattern pattern, const juce::StringArray& channelIds, juce::int64 start, juce::int64 length)
@@ -153,6 +156,7 @@ void pasteBlock (Pattern pattern, const juce::StringArray& channelIds, juce::int
             copy.setStart (copy.getStart() + start, nullptr);
             list.getTree().appendChild (copy.getTree(), undo);
         }
+        keepOnSheet (pattern, list, undo);
     }
 }
 
@@ -333,6 +337,7 @@ void copyToPattern (const Pattern& source, const juce::String& sourceChannelId, 
     {
         to.appendChild (child.createCopy(), undo);
     }
+    keepOnSheet (target, copy, undo);
     if (isEmptyPattern && source.getLengthTicks() > target.getLengthTicks())
     {
         target.setLengthTicks (source.getLengthTicks(), undo);

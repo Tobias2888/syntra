@@ -13,6 +13,7 @@ namespace
     constexpr float kProgramGain = 2.0f;
     const juce::Identifier kNameProperty ("keySoundsName");
     const juce::Identifier kPlaysToEndProperty ("playsToEnd");
+    const juce::Identifier kTranspositionProperty ("transposition");
 
     struct LoadedSound
     {
@@ -101,6 +102,7 @@ void KeySounds::store (juce::ValueTree& tree) const
 {
     tree.setProperty (kNameProperty, name, nullptr);
     tree.setProperty (kPlaysToEndProperty, playsToEnd, nullptr);
+    tree.setProperty (kTranspositionProperty, transposition, nullptr);
     for (int i = 0; i < kNumKeys; ++i)
     {
         const juce::String& file = files[static_cast<size_t> (i)];
@@ -119,6 +121,7 @@ std::optional<KeySounds> KeySounds::restore (const juce::ValueTree& tree)
     KeySounds sounds;
     sounds.name = tree[kNameProperty].toString();
     sounds.playsToEnd = tree[kPlaysToEndProperty];
+    sounds.transposition = tree[kTranspositionProperty];
     for (int i = 0; i < kNumKeys; ++i)
     {
         sounds.files[static_cast<size_t> (i)] = tree[getFileProperty (i)].toString();

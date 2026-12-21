@@ -3,6 +3,8 @@
 #include "model/Model.h"
 
 #include <array>
+#include <map>
+#include <set>
 #include <vector>
 
 namespace syntra
@@ -21,6 +23,10 @@ struct ScoreChord
     juce::int64 end = 0;
     std::vector<int> keys;
     float velocity = 0.8f;
+    std::map<int, int> alters = {};
+    std::map<int, int> sources = {};
+    std::set<int> tiedBefore = {};
+    std::set<int> tiedAfter = {};
 };
 
 using ScoreVoice = std::vector<ScoreChord>;
@@ -43,9 +49,17 @@ struct NoteValue
     int numBeams = 0;
 };
 
+struct TripletSpan
+{
+    juce::int64 start = 0;
+    juce::int64 end = 0;
+};
+
 juce::int64 findGrid (const std::vector<ScoreNote>& notes);
 std::vector<ScoreNote> quantize (std::vector<ScoreNote> notes, juce::int64 songEnd);
 std::vector<ScoreVoice> createVoices (const std::vector<ScoreNote>& notes, juce::int64 beat);
 ScoreVoice createDrumVoice (const std::vector<ScoreNote>& notes, juce::int64 beat);
 std::vector<NoteValue> splitDuration (juce::int64 start, juce::int64 end, const ScoreMeter& meter, bool isRest);
+std::vector<TripletSpan> findTriplets (const std::set<juce::int64>& ticks, const ScoreMeter& meter);
+std::vector<NoteValue> splitTripletDuration (juce::int64 length);
 } // namespace syntra

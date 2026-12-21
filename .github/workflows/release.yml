@@ -100,13 +100,8 @@ jobs:
           ./ffmpeg/ffmpeg -hide_banner -version
 
       - name: Build
-        env:
-          CRASH_REPORT_URL: ${{ vars.SYNTRA_CRASH_REPORT_URL }}
         run: |
-          if [ -z "$CRASH_REPORT_URL" ]; then
-            echo "::warning::The variable SYNTRA_CRASH_REPORT_URL is not set: this build sends no crash reports"
-          fi
-          cmake --preset ci -DSYNTRA_BUILD_TESTS=OFF -DSYNTRA_CRASH_REPORT_URL="$CRASH_REPORT_URL"
+          cmake --preset ci -DSYNTRA_BUILD_TESTS=OFF
           cmake --build --preset ci --target syntra syntra-cli syntra-mcp syntra-scanner
 
       - name: Package for Linux

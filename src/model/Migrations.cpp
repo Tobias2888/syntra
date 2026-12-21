@@ -3,6 +3,7 @@
 #include "model/Ids.h"
 #include "model/versions/ProjectVersion2.h"
 #include "model/versions/ProjectVersion3.h"
+#include "model/versions/ProjectVersion4.h"
 
 namespace syntra
 {
@@ -13,6 +14,7 @@ const FileFormat& getProjectFormat()
         std::vector<std::unique_ptr<FileVersion>> versions;
         versions.push_back (std::make_unique<ProjectVersion2>());
         versions.push_back (std::make_unique<ProjectVersion3>());
+        versions.push_back (std::make_unique<ProjectVersion4>());
         return FileFormat (ids::PROJECT, ids::schemaVersion, std::move (versions));
     }();
     jassert (format.getCurrentVersion() == kSchemaVersion);

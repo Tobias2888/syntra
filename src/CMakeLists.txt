@@ -3,6 +3,7 @@ add_library(syntra-core STATIC
     model/Model.cpp
     model/FileFormat.cpp
     model/Migrations.cpp
+    model/SheetGrid.cpp
     engine/BuiltinProcessor.cpp
     engine/ProcessorRegistry.cpp
     engine/TestToneInstrument.cpp
@@ -32,6 +33,7 @@ add_library(syntra-core STATIC
     io/CrashCapture.cpp
     io/CrashReports.cpp
     io/ProjectFile.cpp
+    io/ServerAddress.cpp
     io/Sessions.cpp
     io/SongSounds.cpp
     io/Export.cpp
@@ -48,10 +50,7 @@ set_source_files_properties(engine/AudioSources.cpp PROPERTIES COMPILE_OPTIONS
     "$<$<AND:$<CONFIG:Debug>,$<NOT:$<CXX_COMPILER_ID:MSVC>>>:-O2>")
 target_include_directories(syntra-core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(syntra-core PUBLIC syntra-juce PRIVATE syntra-httplib syntra-clap syntra-stretch syntra-warnings)
-set(SYNTRA_CRASH_REPORT_URL "" CACHE STRING "Address that receives crash reports (https). Empty: nothing is sent")
 target_compile_definitions(syntra-core PUBLIC SYNTRA_VERSION="${PROJECT_VERSION}")
-set_source_files_properties(io/CrashReports.cpp PROPERTIES COMPILE_DEFINITIONS
-    "SYNTRA_CRASH_REPORT_URL=\"${SYNTRA_CRASH_REPORT_URL}\"")
 
 # ---- syntra-instruments: built-in instruments and MIDI FX (Session B) ------------------------
 add_library(syntra-instruments STATIC
@@ -104,7 +103,11 @@ add_library(syntra-ui STATIC
     notation/Score.cpp
     notation/ScoreRhythm.cpp
     notation/ScoreWriter.cpp
+    notation/SheetConversion.cpp
+    notation/SheetEdit.cpp
+    notation/SheetGeometry.cpp
     notation/SheetMusic.cpp
+    notation/WrittenScore.cpp
     ui/AboutView.cpp
     ui/Assets.cpp
     ui/ClickAway.cpp
@@ -153,6 +156,7 @@ add_library(syntra-ui STATIC
     ui/NotePitches.cpp
     ui/NoteStage.cpp
     ui/NoteLane.cpp
+    ui/NotesPanel.cpp
     ui/NoteThumbnail.cpp
     ui/NoteEdits.cpp
     ui/NoteToolWindow.cpp
@@ -191,6 +195,13 @@ add_library(syntra-ui STATIC
     ui/Routing.cpp
     ui/Scale.cpp
     ui/SettingsView.cpp
+    ui/SheetCanvas.cpp
+    ui/SheetEditor.cpp
+    ui/SheetToolbar.cpp
+    ui/SoundEditor.cpp
+    ui/SoundEdits.cpp
+    ui/SoundReplacement.cpp
+    ui/SoundView.cpp
     ui/Shortcuts.cpp
     ui/SongImport.cpp
     ui/SongTabs.cpp

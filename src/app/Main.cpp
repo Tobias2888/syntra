@@ -15,6 +15,7 @@
 #include "io/Sessions.h"
 #include "mcp/McpServer.h"
 #include "model/Model.h"
+#include "notation/SheetConversion.h"
 #include "ui/AboutView.h"
 #include "ui/Assets.h"
 #include "ui/ChangeTracker.h"
@@ -463,6 +464,8 @@ public:
 private:
     static constexpr const char* kReleasesPage = "https://github.com/Tobias2888/syntra/releases";
     static constexpr int kGuideVolume = -12;
+    static constexpr const char* kNotesPanelName = "piano_roll";
+    static constexpr const char* kSheetPanelName = "sheet_music";
     static constexpr int kScreenshotDelayMs = 400;
     static constexpr juce::uint32 kStopTimeoutMs = 150;
     static constexpr int kCancel = 0;
@@ -1653,10 +1656,15 @@ private:
     {
         screenshotSong = std::make_unique<Song>();
         screenshotSong->project = createDemoProject (starterKit);
+        const bool isSheet = panel == kSheetPanelName;
+        if (isSheet)
+        {
+            convertToSheet (*screenshotSong->project, screenshotSong->project->getCurrentPattern(), nullptr);
+        }
         screenshotSong->engine = createFakeEngine (screenshotSong->project->getState());
         screenshotSong->content = std::make_unique<MainComponent> (*screenshotSong->project, *screenshotSong->engine);
         juce::Timer::callAfterDelay (kScreenshotDelayMs,
-                                     [this, panel, path]
+                                     [this, panel = isSheet ? juce::String (kNotesPanelName) : panel, path]
                                      {
                                          setApplicationReturnValue (writeScreenshot (*screenshotSong->content, panel, path) ? 0 : 1);
                                          quit();
@@ -1668,7 +1676,8 @@ private:
         const juce::Image image = content.screenshot (panel);
         if (image.isNull() || path.isEmpty())
         {
-            std::cerr << "Usage: SYNTRA --screenshot <main|browser|channel_rack|piano_roll|playlist|mixer> <out.png>" << std::endl;
+            std::cerr << "Usage: SYNTRA --screenshot <main|browser|channel_rack|piano_roll|sheet_music|playlist|mixer> <out.png>"
+                      << std::endl;
             return false;
         }
 

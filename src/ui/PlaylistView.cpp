@@ -368,7 +368,8 @@ private:
         juce::PopupMenu menu;
         addMenuItem (menu, TRANS ("Open in the channel rack"), [] (PatternPicker& picker, Pattern)
                      { juce::NullCheckedInvocation::invoke (picker.context.showPanel, PanelId::ChannelRack); });
-        addMenuItem (menu, TRANS ("Open in the piano roll"), [] (PatternPicker& picker, Pattern)
+        const juce::String openNotes = selected.isSheetMusic() ? TRANS ("Open as sheet music") : TRANS ("Open in the piano roll");
+        addMenuItem (menu, openNotes, [] (PatternPicker& picker, Pattern)
                      { juce::NullCheckedInvocation::invoke (picker.context.showPanel, PanelId::PianoRoll); });
         addMenuItem (menu, TRANS ("Rename"), [] (PatternPicker& picker, Pattern) { picker.renameSelected(); }, true, "F2");
 
@@ -390,6 +391,8 @@ private:
                          const Pattern clone = clonePattern (target.project, pattern, target.beginEdit (TRANS ("Clone pattern")));
                          target.selectPattern (clone.getId());
                      });
+        addMenuItem (menu, getConversionName (selected),
+                     [] (PatternPicker& picker, Pattern pattern) { askToConvertPattern (picker.context, pattern.getId()); });
         addMenuItem (
             menu, TRANS ("Move up"), [] (PatternPicker& picker, Pattern pattern)
             { moveListedPattern (picker.context.project, pattern, -1, picker.context.beginEdit (TRANS ("Move pattern"))); }, patterns.front() != selected);
@@ -2405,6 +2408,9 @@ private:
         }
         if (clip.getKind() == "audio")
         {
+            addItem (menu, TRANS ("Edit sound") + "...", true, false,
+                     [] (PlaylistCanvas& canvas, Clip c)
+                     { juce::NullCheckedInvocation::invoke (canvas.context.editSound, SoundTarget{SoundTarget::Kind::Clip, c.getId()}); });
             juce::PopupMenu tempos;
             addTempoItems (tempos, context, clip, getSoundSeconds (juce::File (context.project.findAudioFile (clip.getRefId()).getPath())));
             menu.addSubMenu (TRANS ("Fit to tempo"), tempos);
@@ -2419,7 +2425,8 @@ private:
         {
             addItem (menu, TRANS ("Open in the channel rack"), true, false,
                      [] (PlaylistCanvas& canvas, Clip c) { canvas.openClipPattern (c, PanelId::ChannelRack); });
-            addItem (menu, TRANS ("Open in the piano roll"), true, false,
+            const bool isSheet = context.project.findPattern (clip.getRefId()).isSheetMusic();
+            addItem (menu, isSheet ? TRANS ("Open as sheet music") : TRANS ("Open in the piano roll"), true, false,
                      [] (PlaylistCanvas& canvas, Clip c) { canvas.openClipPattern (c, PanelId::PianoRoll); });
         }
         if (clip.getKind() != "audio")
@@ -2848,6 +2855,7 @@ PlaylistView::PlaylistView (UiContext& c)
     : ModelView (c)
     , picker (std::make_unique<PatternPicker> (c))
     , addPatternButton ("+  " + TRANS ("Pattern"))
+    , addSheetButton (Icon::Note, TRANS ("New pattern as sheet music"))
     , stretchArrow (Icon::Expand, TRANS ("Choose how sounds and patterns are stretched"))
     , canvas (std::make_unique<PlaylistCanvas> (c))
     , tools ({EditTool::Draw, EditTool::Paint, EditTool::Select, EditTool::Slice, EditTool::Slip, EditTool::Mute},
@@ -2893,14 +2901,13 @@ PlaylistView::PlaylistView (UiContext& c)
     addChildComponent (pianoButton);
     addChildComponent (*stage);
     addPatternButton.setWantsKeyboardFocus (false);
-    addPatternButton.onClick = [this]
+    addPatternButton.setTooltip (TRANS ("New pattern for the piano roll"));
+    addPatternButton.onClick = [this] { createPattern (context, false); };
+    addSheetButton.setWantsKeyboardFocus (false);
+    addSheetButton.onClick = [this]
     {
-        const size_t count = getListedPatterns (context.project).size();
-        juce::UndoManager* undo = context.beginEdit (TRANS ("Add pattern"));
-        Pattern pattern = context.project.addPattern (TRANS ("Pattern") + " " + juce::String (static_cast<int> (count) + 1), undo);
-        pattern.setColour (juce::Colour (kPatternColours[count % kPatternColours.size()]), undo);
-        pattern.setLengthTicks (context.getBarTicks(), undo);
-        context.selectPattern (pattern.getId());
+        createPattern (context, true);
+        juce::NullCheckedInvocation::invoke (context.showPanel, PanelId::PianoRoll);
     };
 
     pickerViewport.setViewedComponent (picker.get(), false);
@@ -2920,7 +2927,8 @@ PlaylistView::PlaylistView (UiContext& c)
             tools.returnToPrevious();
         }
     };
-    for (juce::Component* child : std::initializer_list<juce::Component*>{&pickerViewport, &addPatternButton, &snapBox, &tempoButton,
+    for (juce::Component* child : std::initializer_list<juce::Component*>{&pickerViewport, &addPatternButton, &addSheetButton, &snapBox,
+                                                                           &tempoButton,
                                                                           &stretchButton, &stretchArrow, &tools, &viewButton, canvas.get()})
     {
         addAndMakeVisible (child);
@@ -2996,7 +3004,8 @@ void PlaylistView::toggleStretch()
 void PlaylistView::setShowingNotes (bool shouldShow)
 {
     viewButton.setToggleState (shouldShow, juce::dontSendNotification);
-    for (juce::Component* child : std::initializer_list<juce::Component*>{&pickerViewport, &addPatternButton, &snapBox, &stretchButton,
+    for (juce::Component* child : std::initializer_list<juce::Component*>{&pickerViewport, &addPatternButton, &addSheetButton, &snapBox,
+                                                                           &stretchButton,
                                                                            &stretchArrow, &tools, canvas.get()})
     {
         child->setVisible (!shouldShow);
@@ -3202,7 +3211,9 @@ void PlaylistView::resized()
     juce::Rectangle<int> area = getLocalBounds();
     juce::Rectangle<int> header = area.removeFromTop (kToolbarHeight);
     stage->setBounds (area);
-    addPatternButton.setBounds (header.removeFromLeft (kPickerWidth).reduced (4, 6));
+    juce::Rectangle<int> patternButtons = header.removeFromLeft (kPickerWidth).reduced (4, 6);
+    addSheetButton.setBounds (patternButtons.removeFromRight (patternButtons.getHeight()));
+    addPatternButton.setBounds (patternButtons.withTrimmedRight (4));
     juce::Rectangle<int> controls = header.reduced (8, 6);
     viewButton.setBounds (controls.removeFromRight (kViewButtonWidth));
     controls.removeFromRight (6);

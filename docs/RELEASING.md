@@ -4,9 +4,8 @@
 2. On GitHub open *Actions > Release > Run workflow*. It builds the packages for Linux, Windows and macOS on GitHub's machines and
    runs no tests, so run them locally first. Nothing starts it automatically. Without "draft" the packages are only attached to
    the run, to try them out. With "draft" they also end up in a draft release `vX.Y.Z` that only people with write access see.
-   The address for crash reports comes from the repository variable `SYNTRA_CRASH_REPORT_URL`
-   (*Settings > Secrets and variables > Actions > Variables*), for example `https://<server>/v1/crash`. Without it no crash
-   reports are sent.
+   Crash reports go to the server in `src/io/ServerAddress.h`; users can choose another one with the environment variable
+   `SYNTRA_SERVER` (see `server/crash-reports/README.md`).
 3. Download the `symbols-*` files of the run and keep them (GitHub deletes them after 90 days): crash reports only contain
    addresses, which need exactly these files (see `server/crash-reports/README.md`).
 4. Try the packages, then publish the draft. That also creates the tag.
@@ -16,7 +15,7 @@ Each on its own operating system, same steps everywhere:
    ```bash
    python scripts/stage_sounds.py sounds
    python scripts/fetch_ffmpeg.py windows ffmpeg      # or macos; not needed on Linux
-   cmake --preset ci -DSYNTRA_CRASH_REPORT_URL=https://<server>/v1/crash   # without it no crash reports are sent
+   cmake --preset ci
    cmake --build --preset ci --target syntra syntra-cli syntra-mcp syntra-scanner
    ```
    - Linux: `scripts/package_linux.sh build/ci dist X.Y.Z sounds` makes `SYNTRA-X.Y.Z-x86_64.AppImage`,

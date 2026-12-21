@@ -1,5 +1,6 @@
 #include "ui/PackMaker.h"
 
+#include "io/TransposingInstruments.h"
 #include "ui/Icons.h"
 #include "ui/PackAssets.h"
 #include "ui/PianoKeys.h"
@@ -10,7 +11,7 @@ namespace syntra
 namespace
 {
     constexpr int kWidth = 960;
-    constexpr int kHeight = 680;
+    constexpr int kHeight = 700;
     constexpr int kMargin = 16;
     constexpr int kSidebarWidth = 210;
     constexpr int kRowHeight = 26;
@@ -21,6 +22,33 @@ namespace
     constexpr int kAccepted = 1;
     constexpr std::array<int, 7> kWhiteKeys{0, 2, 4, 5, 7, 9, 11};
     constexpr std::array<std::pair<int, int>, 5> kBlackKeys{{{1, 1}, {3, 2}, {6, 4}, {8, 5}, {10, 6}}};
+
+    juce::String getKeyExample (int chromatic)
+    {
+        switch (chromatic)
+        {
+        case 0:
+            return TRANS ("written as it sounds: piano, flute, violin");
+        case -9:
+            return TRANS ("alto saxophone");
+        case -7:
+            return TRANS ("French horn");
+        case -5:
+            return TRANS ("alto flute");
+        case -2:
+            return TRANS ("trumpet, clarinet");
+        case 12:
+            return TRANS ("sounds an octave higher: piccolo");
+        case -12:
+            return TRANS ("sounds an octave lower: guitar, bass");
+        case -14:
+            return TRANS ("an octave lower: tenor saxophone");
+        case -21:
+            return TRANS ("an octave lower: baritone saxophone");
+        default:
+            return {};
+        }
+    }
 
     juce::String getSoundName (const juce::String& path)
     {
@@ -314,28 +342,14 @@ PackMaker::PackMaker (UiContext& c)
             refresh();
             return;
         }
-        PackLibrary::getInstance().change (packId,
-                                           [this, &name] (SoundPack& pack)
-                                           {
-                                               PackInstrument* instrument = pack.findInstrument (instrumentId);
-                                               if (instrument != nullptr)
-                                               {
-                                                   instrument->name = name;
-                                               }
-                                           });
+        changeInstrument ([&name] (PackInstrument& instrument) { instrument.name = name; });
     };
     playsToEnd.onClick = [this]
     {
-        PackLibrary::getInstance().change (packId,
-                                           [this] (SoundPack& pack)
-                                           {
-                                               PackInstrument* instrument = pack.findInstrument (instrumentId);
-                                               if (instrument != nullptr)
-                                               {
-                                                   instrument->playsToEnd = playsToEnd.getToggleState();
-                                               }
-                                           });
+        const bool isOn = playsToEnd.getToggleState();
+        changeInstrument ([isOn] (PackInstrument& instrument) { instrument.playsToEnd = isOn; });
     };
+    addInstrumentKeys();
 
     keyboard.setAvailableRange (24, 108);
     keyboard.setLowestVisibleKey (36);
@@ -370,6 +384,40 @@ juce::DialogWindow* PackMaker::launch (UiContext& context, juce::Component& cent
     options.useNativeTitleBar = true;
     options.resizable = false;
     return options.launchAsync();
+}
+
+void PackMaker::addInstrumentKeys()
+{
+    const std::vector<io::InstrumentTransposition>& keys = io::getInstrumentKeys();
+    for (size_t i = 0; i < keys.size(); ++i)
+    {
+        const juce::String name = keys[i].key.isEmpty() ? juce::String ("C") : keys[i].key;
+        const juce::String example = getKeyExample (keys[i].chromatic);
+        instrumentKey.addItem (example.isEmpty() ? name : name + "  (" + example + ")", static_cast<int> (i) + 1);
+    }
+    instrumentKey.setTooltip (TRANS ("The key the instrument is built in. In exported sheet music, its notes are written the way players of "
+                                     "this instrument read them. The sound does not change."));
+    instrumentKey.setWantsKeyboardFocus (false);
+    instrumentKey.onChange = [this]
+    {
+        const size_t index = static_cast<size_t> (juce::jmax (0, instrumentKey.getSelectedItemIndex()));
+        const int transposition = io::getInstrumentKeys()[index].chromatic;
+        changeInstrument ([transposition] (PackInstrument& instrument) { instrument.transposition = transposition; });
+    };
+    addChildComponent (instrumentKey);
+}
+
+void PackMaker::changeInstrument (const std::function<void (PackInstrument&)>& edit)
+{
+    PackLibrary::getInstance().change (packId,
+                                       [this, &edit] (SoundPack& pack)
+                                       {
+                                           PackInstrument* instrument = pack.findInstrument (instrumentId);
+                                           if (instrument != nullptr)
+                                           {
+                                               edit (*instrument);
+                                           }
+                                       });
 }
 
 const PackInstrument* PackMaker::getInstrument() const
@@ -455,7 +503,7 @@ void PackMaker::refresh()
     instrumentList->show (instruments, selectedInstrument);
 
     const PackInstrument* instrument = getInstrument();
-    for (juce::Component* child : std::initializer_list<juce::Component*>{octave.get(), &instrumentName, &playsToEnd, &keyboard})
+    for (juce::Component* child : std::initializer_list<juce::Component*>{octave.get(), &instrumentName, &playsToEnd, &instrumentKey, &keyboard})
     {
         child->setVisible (instrument != nullptr);
     }
@@ -463,6 +511,11 @@ void PackMaker::refresh()
     {
         octave->show (instrument->files);
         playsToEnd.setToggleState (instrument->playsToEnd, juce::dontSendNotification);
+        const std::vector<io::InstrumentTransposition>& keys = io::getInstrumentKeys();
+        const int wanted = io::findInstrumentKey (instrument->transposition).chromatic;
+        const std::vector<io::InstrumentTransposition>::const_iterator key =
+            std::ranges::find (keys, wanted, &io::InstrumentTransposition::chromatic);
+        instrumentKey.setSelectedItemIndex (static_cast<int> (key - keys.begin()), juce::dontSendNotification);
         if (!instrumentName.hasKeyboardFocus (true))
         {
             instrumentName.setText (instrument->name, false);
@@ -749,6 +802,10 @@ void PackMaker::paint (juce::Graphics& g)
     g.setFont (juce::FontOptions (13.0f));
     g.drawText (TRANS ("Pack name"), nameLabel, juce::Justification::centredLeft);
     g.drawText (TRANS ("Made by"), authorLabel, juce::Justification::centredLeft);
+    if (getInstrument() != nullptr)
+    {
+        g.drawText (TRANS ("Key:"), keyLabel, juce::Justification::centredLeft);
+    }
     const juce::String hint =
         getInstrument() != nullptr
             ? TRANS ("Give the keys of one octave a sound: click a key or drop files on it. All other keys play these "
@@ -786,7 +843,7 @@ void PackMaker::resized()
     addSoundsButton.setBounds (row.removeFromRight (150));
     soundsLabel = row;
     area.removeFromTop (6);
-    soundList->setBounds (area.removeFromTop (130));
+    soundList->setBounds (area.removeFromTop (114));
 
     area.removeFromTop (14);
     row = area.removeFromTop (kButtonHeight);
@@ -799,6 +856,10 @@ void PackMaker::resized()
     instrumentName.setBounds (row.removeFromLeft (row.getWidth() / 2 - 6));
     row.removeFromLeft (12);
     playsToEnd.setBounds (row);
+    area.removeFromTop (6);
+    row = area.removeFromTop (kButtonHeight);
+    keyLabel = row.removeFromLeft (90);
+    instrumentKey.setBounds (row);
     keysHint = area.removeFromTop (44);
     octave->setBounds (area.removeFromTop (kOctaveHeight));
     area.removeFromTop (8);

@@ -485,3 +485,30 @@ TEST_CASE ("The beat show plays its beats and gives the pattern back", "[ui][gui
     rack.startBeatShow();
     CHECK_FALSE (rack.isShowingBeats());
 }
+
+TEST_CASE ("Closing the crash question means not sending", "[ui][crash]")
+{
+    LookAndFeelScope scope;
+    for (const bool usesEscape : {false, true})
+    {
+        juce::Component centre;
+        centre.setSize (800, 600);
+        std::vector<CrashQuestion::Answer> answers;
+        const std::unique_ptr<juce::DialogWindow> window =
+            CrashQuestion::createWindow (centre, [&answers] (const CrashQuestion::Answer& answer) { answers.push_back (answer); });
+        if (usesEscape)
+        {
+            juce::Component& pressed = *window;
+            CHECK (pressed.keyPressed (juce::KeyPress (juce::KeyPress::escapeKey)));
+        }
+        else
+        {
+            window->closeButtonPressed();
+        }
+        window->closeButtonPressed();
+        REQUIRE (answers.size() == 1);
+        CHECK_FALSE (answers.front().sends);
+        CHECK_FALSE (answers.front().alwaysSends);
+        CHECK (answers.front().asksAgain);
+    }
+}

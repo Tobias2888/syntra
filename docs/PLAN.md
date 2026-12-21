@@ -18,7 +18,7 @@ Requirements gathered:
 | License | SYNTRA is **AGPLv3**, open source |
 | Platforms | Linux (primary dev, both laptops), Windows, macOS (no automatic builds) |
 | Workflow | **FL-style**: channel rack + patterns → patterns/audio/automation clips placed freely in a playlist; mixer inserts separate from channels |
-| Editors | Step sequencer, **piano roll**, **sheet-music mode** (full editor + PDF/MusicXML export) as an alternative view of the same notes |
+| Editors | Step sequencer, **piano roll**, **sheet music** (full editor + PDF/MusicXML export). Each pattern uses one of the two; it can be converted, but not switched freely |
 | Features in "v1 full" | Piano roll, automation clips, audio clips + recording, MIDI controllers + MIDI learn, browser panel, tempo/time-signature changes, full mixer routing (sends, sidechain), performance helpers (arp, chords, note repeat, swing) |
 | Built-in instruments | Sampler, subtractive synth, multi-sample instrument (SFZ + SF2), drum synth, plus **all standard instruments** (piano, guitar, violin, strings, brass, drums…) using free sample libraries |
 | Built-in effects | EQ, filter, compressor, limiter, gate (sidechain), delay, reverb, distortion, chorus, flanger, phaser, bitcrusher |
@@ -138,7 +138,7 @@ PROJECT {schemaVersion, name, bpm, timeSigNum, timeSigDen, ppq=960, swing, maste
 - Typed wrappers (`syntra::Channel`, `syntra::Pattern`, `syntra::Note`, `syntra::Clip`…) take the project's `juce::UndoManager*` in every setter. The UI calls `undo.beginNewTransaction("…")` per user gesture.
 - `processorType` grammar: `builtin:<typeId>` or `plugin:<format>:<fileOrIdentifier>:<uid>`.
 - Step-sequencer steps are ordinary NOTEs whose length is one step. There is no separate data, so the step view and piano roll always agree.
-- Sheet mode is a **view of NOTELIST**, with `keySig`/`clef` metadata. It has no separate score data.
+- Sheet music and piano roll use the same **NOTELIST**. The property `editor` (`piano_roll`, `sheet`) of a pattern chooses the editor. In sheet patterns every note lies on the sheet grid (`src/model/SheetGrid.h`: 32nd notes and triplets) and has a `voice`, and optionally a `staff` and `accidental`; `keySig`/`clef` belong to the note list. There is no separate score data.
 - `schemaVersion` + `src/model/Migrations.cpp`: every schema change bumps the version and adds a migration.
 
 ### 5.2 `src/engine/EngineFacade.h`
@@ -292,8 +292,9 @@ Each milestone ends with an **integration check**. Whichever session finishes it
 
 ### M5: Notation and export
 **A:** export: WAV/FLAC/OGG (JUCE), MP3 and **M4A/AAC** by piping to `ffmpeg` (system binary on Linux, bundled LGPL build on Windows/macOS), bit depth, sample rate, dither, normalize, tail length, **stems per insert**, render range; **MusicXML** import/export (quantization of ticks → note values, tuplets, ties, key/time signatures); **.flp import** (format documented by the PyFLP project: channels, samples, patterns, notes, playlist, tempo, mixer volumes; unknown parts are reported in an import log).
-**B:** **Sheet mode** (`notation/`): an alternative view in the note editor tab (Piano roll ⇄ Sheet). It renders the NOTELIST through Verovio (MEI generated from the model → SVG → `juce::Drawable`). Editing: click on the staff to place a note (duration palette, accidentals, rests, ties, dots), drag to change pitch/time, delete; the clef and key signature come from the NOTELIST. Edits write to the model, then the view re-renders (debounced). **PDF export** (Verovio pages → 300-dpi raster PDF via a small built-in PDF writer; Print = export a PDF and open the system viewer). Export dialog UI for all formats.
-**Check:** write a melody in sheet mode, see it in the piano roll, export MusicXML and open it in MuseScore, export a PDF, export M4A and MP3 stems.
+**B:** **Sheet music** (`notation/`, `SheetEditor`): the note editor of sheet patterns, in place of the piano roll. It is chosen when a pattern is created; converting a pattern rewrites its notes. It renders the NOTELIST through Verovio (MusicXML generated from the model → vector shapes with the ids of the notes). Editing: click on the staff to place a note (duration palette, accidentals, rests, ties, dots), drag to change pitch/time, delete; the clef and key signature come from the NOTELIST. Edits write to the model, then the view re-renders (debounced). **PDF export** (Verovio pages → 300-dpi raster PDF via a small built-in PDF writer; Print = export a PDF and open the system viewer). Export dialog UI for all formats.
+**B:** **Sound editor** (`SoundEditor`): a window for one sound (clip, sampler or browser): cut, silence, fades, volume, reverse, noise removal. It writes a new file and never changes the original.
+**Check:** write a melody in a sheet pattern, convert it to the piano roll, export MusicXML and open it in MuseScore, export a PDF, export M4A and MP3 stems.
 
 ### M6: Packaging and polish
 **A:** packaging: Linux **AppImage** + `PKGBUILD` for Arch, Windows **Inno Setup** installer, macOS **DMG** (unsigned; document the Gatekeeper workaround), built by hand (`docs/RELEASING.md`). **.flp export (experimental, §11).** Profiling pass (CPU per processor shown in the mixer) and a stress test with 100 channels.
