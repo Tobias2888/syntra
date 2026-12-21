@@ -1008,6 +1008,8 @@ countries: de at ch li lu
 "Takes over notes, samples, volumes and the arrangement. Other instruments, effects and automation are left out." = "Übernimmt Noten, Samples, Lautstärken und das Arrangement. Andere Instrumente, Effekte und Automationen fehlen."
 "Sheet music for printing and playing from." = "Noten zum Ausdrucken und Nachspielen."
 "Choose one instrument to get a sheet for a single player." = "Wähle ein Instrument, um ein Blatt für eine einzelne Person zu bekommen."
+"Concert pitch" = "Klingend notiert"
+"Writes trumpets, saxophones, horns and guitars as they sound, for a conductor. Otherwise every part is written as its player reads it." = "Schreibt Trompeten, Saxophone, Hörner und Gitarren so, wie sie klingen, für eine Dirigentin oder einen Dirigenten. Sonst steht jede Stimme so da, wie die Spielerin oder der Spieler sie liest."
 "Drums" = "Schlagzeug"
 "All instruments" = "Alle Instrumente"
 "Only" = "Nur"

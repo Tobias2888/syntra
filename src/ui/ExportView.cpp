@@ -52,6 +52,9 @@ ExportView::ExportView (UiContext& c, const ExportChoices& initial, const juce::
                                          TRANS ("Makes the song as loud as possible without crackling. The balance stays the same.")))
     , splitTracks (options.addMainSwitch (TRANS ("A separate file for every mixer track"),
                                           TRANS ("For mixing the song in another program or for sharing single instruments.")))
+    , concertPitch (
+          options.addMainSwitch (TRANS ("Concert pitch"), TRANS ("Writes trumpets, saxophones, horns and guitars as they sound, for a "
+                                                                 "conductor. Otherwise every part is written as its player reads it.")))
     , exportButton (TRANS ("Export..."))
     , closeButton (TRANS ("Close"))
     , showButton (TRANS ("Show in folder"))
@@ -64,6 +67,7 @@ ExportView::ExportView (UiContext& c, const ExportChoices& initial, const juce::
     sampleRate.setSelectedId (choices.sampleRate, juce::dontSendNotification);
     fullVolume.setToggleState (choices.usesFullVolume, juce::dontSendNotification);
     splitTracks.setToggleState (choices.splitsTracks, juce::dontSendNotification);
+    concertPitch.setToggleState (choices.isConcertPitch, juce::dontSendNotification);
 
     format.onChange = [this]
     {
@@ -90,6 +94,11 @@ ExportView::ExportView (UiContext& c, const ExportChoices& initial, const juce::
     splitTracks.onClick = [this]
     {
         choices.splitsTracks = splitTracks.getToggleState();
+        changed();
+    };
+    concertPitch.onClick = [this]
+    {
+        choices.isConcertPitch = concertPitch.getToggleState();
         changed();
     };
 
@@ -272,6 +281,7 @@ void ExportView::updateOptions()
     options.setShown (sampleRate, isAudio());
     options.setShown (fullVolume, isAudio() && !choices.splitsTracks);
     options.setShown (splitTracks, isAudio());
+    options.setShown (concertPitch, isSheetMusic());
 }
 
 void ExportView::changed()
@@ -366,6 +376,7 @@ SheetOptions ExportView::getSheetOptions() const
     settings.isSong = getRange() != ExportRange::Pattern;
     settings.patternId = context.getSelectedPattern().getId();
     settings.title = settings.isSong ? songName : context.getSelectedPattern().getName();
+    settings.isConcertPitch = choices.isConcertPitch;
     if (parts.getSelectedId() == static_cast<int> (ExportParts::SelectedChannel))
     {
         settings.channelId = context.getSelectedChannel().getId();

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "io/TransposingInstruments.h"
 #include "notation/ScoreRhythm.h"
 
 #include <memory>
@@ -12,6 +13,7 @@ struct SheetOptions
     juce::String patternId;
     juce::String channelId;
     juce::String title;
+    bool isConcertPitch = false; // true: every part as it sounds (conductor's score), false: as its player reads it
 };
 
 struct ScoreStaff
@@ -24,6 +26,8 @@ struct ScorePart
 {
     juce::String name;
     bool isDrums = false;
+    int fifths = 0;                            // key signature of this part (written key of transposing instruments)
+    io::InstrumentTransposition transposition; // the staves hold written notes; not transposing at concert pitch
     std::vector<ScoreStaff> staves;
 };
 

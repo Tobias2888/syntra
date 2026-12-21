@@ -166,6 +166,12 @@
   thread dies without a report; `stopCrashCapture` sets `SIG_DFL` instead of the previous handlers; on Windows,
   `hidePersonalParts` compares paths case-sensitively.
 
+## Sheet music with transposing instruments (PR a/notation-transposing, issue #96, in B's folders at the user's request)
+- `src/notation`: each `ScorePart` has its own key signature (`fifths`) and `transposition`; transposing parts hold
+  written notes, get "in B♭" etc. in their name, and the MusicXML gets `<transpose>`. The PDF (Verovio, drawn from the
+  same MusicXML) prints parts as their players read them. `SheetOptions::isConcertPitch` and a "Concert pitch" switch
+  in the export view (`ExportChoices::isConcertPitch`, German text in `resources/i18n/de.txt`) give a conductor's score.
+
 ## Known issues
 - Recording works in pattern mode; in song mode notes go into the current pattern at the position modulo its length.
 - `startMidiLearn` comes with M4.
