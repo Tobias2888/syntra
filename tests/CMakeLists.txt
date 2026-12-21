@@ -74,12 +74,19 @@ endif()
 
 # End-to-end MCP test (real HTTP server + stdio bridge)
 find_package(Python3 COMPONENTS Interpreter)
-# Linux only for now: the headless message loop of serve-mcp is not verified on macOS/Windows yet.
-if(Python3_FOUND AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+# Not on macOS yet: the headless message loop of serve-mcp is not verified there.
+if(Python3_FOUND AND NOT APPLE)
     add_test(NAME mcp_end_to_end
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/mcp/test_mcp.py
                 --cli $<TARGET_FILE:syntra-cli> --bridge $<TARGET_FILE:syntra-mcp>)
     set_tests_properties(mcp_end_to_end PROPERTIES TIMEOUT 180)
+endif()
+# Command line: file names with umlauts (Windows passes them in its own code page), part of a song, JSON
+if(Python3_FOUND)
+    add_test(NAME cli_end_to_end
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/cli/test_cli.py
+                --cli $<TARGET_FILE:syntra-cli> --project ${PROJECT_SOURCE_DIR}/demo/a-production.snt)
+    set_tests_properties(cli_end_to_end PROPERTIES TIMEOUT 180)
 endif()
 if(Python3_FOUND AND Python3_VERSION VERSION_GREATER_EQUAL 3.11)
     add_test(NAME crash-report-server COMMAND ${Python3_EXECUTABLE} -B ${PROJECT_SOURCE_DIR}/server/crash-reports/test_server.py)

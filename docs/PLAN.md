@@ -219,8 +219,8 @@ void setUiBridge(UiBridge*);                   // set by B in app/ at startup
 | Group | Tools |
 |---|---|
 | Project | `get_project_summary`, `get_pattern`, `list_channels`, `list_patterns`, `list_playlist`, `list_mixer`, `list_processors` (built-ins and scanned plugins), `new_project`, `open_project`, `save_project` |
-| Composition | `create_pattern`, `add_channel`, `set_channel`, `add_notes` (batch: start/length in beats or ticks, key as MIDI number or name like "C#4"), `remove_notes`, `transpose_notes`, `quantize`, `set_steps` (step-sequencer string such as `"x---x---x---x---"`), `place_clip`, `move_clip`, `delete_clip` |
-| Sound | `set_param` (any target in §5.1 grammar), `get_params`, `add_effect`, `remove_effect`, `set_route`, `create_automation`, `set_tempo`, `set_time_signature` |
+| Composition | `create_pattern`, `add_channel`, `set_channel`, `add_notes` (batch: start/length in beats or ticks, key as MIDI number or name like "C#4"), `remove_notes`, `transpose_notes`, `quantize`, `set_steps` (step-sequencer string such as `"x---x---x---x---"`), `place_clip`, `place_audio_clip`, `set_clip`, `move_clip`, `delete_clip`, `set_track` |
+| Sound | `set_param` (any target in §5.1 grammar), `get_params`, `list_presets`, `load_preset`, `add_effect`, `remove_effect`, `set_route`, `create_automation`, `set_tempo`, `set_time_signature` |
 | Transport | `play`, `stop`, `set_position`, `set_loop`, `get_transport_state`, `preview_note` |
 | Listen | `render` (range → file in the export folder, returns path, duration, peak, RMS, LUFS), `analyze_audio` (file or mixer insert → loudness, spectrum in octave bands, clipping, silence), so the AI can "hear" the result |
 | UI (B) | `screenshot` (panel → PNG image content), `show_panel`, `select_pattern` |

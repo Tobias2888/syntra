@@ -136,6 +136,21 @@
   (hand-built: `.PKGINFO`, `.MTREE` only if bsdtar exists, same files and dependencies as the PKGBUILD). Every release
   must contain both (`docs/RELEASING.md`).
 
+## Audio clips, presets and part renders for AI and the command line (PR a/mcp-audio-clips-and-presets)
+- MCP: `place_audio_clip` (path must be allowed or already used in the song), `set_clip` (volume, fades, offset, speed, pitch,
+  stretch mode, insert), `set_track` (name, mute), `list_presets`, `load_preset`; `list_playlist` names audio files and
+  automations and shows every sound setting of a clip. `render` takes `startBeat`/`endBeat`.
+- Clips placed below the last playlist track add the missing tracks; before, they played but the playlist could not show them.
+- `PresetInstrument` moved to `src/engine/PresetInstrument.h`, so that core code can use it without linking the instruments.
+- `syntra-cli render --from <beat> --to <beat>`.
+- Windows: `syntra-cli`, `syntra-mcp` and `syntra-scanner` read their arguments as Unicode (`src/cli/CommandLine.h`). Before, files
+  with umlauts could not be opened, and plugins in such folders could not be scanned. `--json` has normal line ends.
+- Windows: opening the audio devices no longer asks the driver for every number of channels (`cmake/patches/`, applied to JUCE
+  after its download). With the "THX Spatial Audio" driver that took 15 to 25 s at every start. An existing Windows build
+  folder has to be made anew once, because JUCE moves to another cache folder.
+- `tests/cli/test_cli.py` (`cli_end_to_end`) runs the real `syntra-cli` on every system.
+- `mcp_end_to_end` now also runs on Windows.
+
 ## Next
 - Everything PLAN §7 lists for Session A is implemented. Open: issue #3 (bundling third-party plugins and other content
   into the installers, with licence files), FLP export never opened in FL Studio (no licence available; checked with

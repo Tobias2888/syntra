@@ -2,6 +2,7 @@
 
 #include "engine/BuiltinProcessor.h"
 #include "engine/EngineFacade.h"
+#include "engine/PresetInstrument.h"
 #include "engine/ProcessorRegistry.h"
 #include "engine/Sequence.h"
 #include "hosting/PluginManager.h"
@@ -13,6 +14,9 @@
 #include "mcp/McpServer.h"
 #include "model/Model.h"
 
+#include <juce_audio_formats/juce_audio_formats.h>
+
+#include <cmath>
 #include <limits>
 #include <set>
 
@@ -156,6 +160,77 @@ namespace
             if (c.getId() == ref.toString())
                 return c;
         fail ("No clip '" + ref.toString() + "' (see list_playlist)");
+    }
+
+    /** The playlist track of a call (1-based there) as an index. Adds the tracks up to it: the playlist only shows tracks
+        that exist, so a clip below the last one would play but stay invisible. */
+    int trackIndex (const juce::var& args, int fallback)
+    {
+        const int track = (int) number (args, "track", fallback);
+        if (track < 1 || track > 500)
+            fail ("track must be 1..500");
+        auto playlist = project().getChild (ids::PLAYLIST);
+        int count = (int) project().getTracks().size();
+        if (count >= track)
+            return track - 1;
+        for (; count < track; ++count)
+        {
+            juce::ValueTree t (ids::TRACK);
+            t.setProperty (ids::index, count, nullptr);
+            t.setProperty (ids::name, "Track " + juce::String (count + 1), nullptr);
+            playlist.appendChild (t, um());
+        }
+        playlist.setProperty (ids::numTracks, count, um());
+        return track - 1;
+    }
+
+    /** A playlist clip for the AI: where it is, what it plays and every sound setting that is not the default. */
+    juce::var clipToVar (const Clip& c)
+    {
+        O o;
+        o.set ("id", c.getId()).set ("kind", c.getKind()).set ("refId", c.getRefId());
+        const bool isAudio = c.getKind() == "audio";
+        juce::String name;
+        if (isAudio)
+        {
+            if (auto file = project().findAudioFile (c.getRefId()); file.isValid())
+            {
+                name = file.getName();
+                o.set ("file", file.getPath());
+            }
+        }
+        else if (c.getKind() == "automation")
+        {
+            if (auto automation = project().findAutomation (c.getRefId()); automation.isValid())
+                name = automation.getName();
+        }
+        else if (auto pattern = project().findPattern (c.getRefId()); pattern.isValid())
+            name = pattern.getName();
+
+        o.set ("name", name)
+            .set ("track", c.getTrack() + 1)
+            .set ("start", ticksToBeats (c.getStart()))
+            .set ("length", ticksToBeats (c.getLength()))
+            .set ("muted", c.isMuted());
+        if (c.getOffset() != 0)
+            o.set ("offset", ticksToBeats (c.getOffset()));
+        if (c.getKind() == "automation")
+            return o;
+        if (isAudio)
+            o.set ("insert", c.getMixerInsert());
+        if (c.getGainDb() != 0.0f)
+            o.set ("gainDb", round3 (c.getGainDb()));
+        if (c.getFadeIn() != 0)
+            o.set ("fadeInBeats", ticksToBeats (c.getFadeIn()));
+        if (c.getFadeOut() != 0)
+            o.set ("fadeOutBeats", ticksToBeats (c.getFadeOut()));
+        if (c.getStretchMode() != "none")
+            o.set ("stretchMode", c.getStretchMode());
+        if (c.getSpeed() != 1.0 && !(isAudio && c.getStretchMode() == "none"))
+            o.set ("speed", round3 (c.getSpeed()));
+        if (c.getPitchSemis() != 0.0f)
+            o.set ("pitch", round3 (c.getPitchSemis()));
+        return o;
     }
 
     juce::var channelToVar (const Channel& ch)
@@ -316,17 +391,7 @@ namespace
              {
                  juce::Array<juce::var> clips, tracks;
                  for (auto& c : project().getClips())
-                 {
-                     auto pat = project().findPattern (c.getRefId());
-                     clips.add (O().set ("id", c.getId())
-                                    .set ("kind", c.getKind())
-                                    .set ("refId", c.getRefId())
-                                    .set ("name", pat.isValid() ? pat.getName() : juce::String())
-                                    .set ("track", c.getTrack() + 1)
-                                    .set ("start", ticksToBeats (c.getStart()))
-                                    .set ("length", ticksToBeats (c.getLength()))
-                                    .set ("muted", c.isMuted()));
-                 }
+                     clips.add (clipToVar (c));
                  for (auto& t : project().getTracks())
                      if (t.isMuted() || t.getName() != "Track " + juce::String (t.getIndex() + 1))
                          tracks.add (O().set ("track", t.getIndex() + 1).set ("name", t.getName()).set ("muted", t.isMuted()));
@@ -847,15 +912,13 @@ namespace
              [] (const juce::var& args)
              {
                  auto p = findPattern (args);
-                 const int track = (int) number (args, "track", 1);
-                 if (track < 1 || track > 500)
-                     fail ("track must be 1..500");
+                 const int track = trackIndex (args, 1);
                  const auto start = beatsToTicks (args["startBeat"], "startBeat");
                  const auto length = has (args, "lengthBeats") ? beatsToTicks (args["lengthBeats"], "lengthBeats") : p.getLengthTicks();
                  if (start < 0 || length <= 0)
                      fail ("startBeat must be >= 0 and lengthBeats > 0");
-                 auto clip = project().addClip ("pattern", p.getId(), track - 1, start, length, um());
-                 return ToolResult::json (O().set ("id", clip.getId()).set ("pattern", p.getName()).set ("track", track));
+                 auto clip = project().addClip ("pattern", p.getId(), track, start, length, um());
+                 return ToolResult::json (O().set ("id", clip.getId()).set ("pattern", p.getName()).set ("track", track + 1));
              });
 
         add ("move_clip", "Move or resize a playlist clip.",
@@ -870,7 +933,7 @@ namespace
              {
                  auto c = findClip (args["clip"]);
                  if (has (args, "track"))
-                     c.setTrack ((int) number (args, "track", 1) - 1, um());
+                     c.setTrack (trackIndex (args, 1), um());
                  if (has (args, "startBeat"))
                      c.setStart (beatsToTicks (args["startBeat"], "startBeat"), um());
                  if (has (args, "lengthBeats"))
@@ -887,6 +950,30 @@ namespace
                  auto c = findClip (args["clip"]);
                  project().removeClip (c.getId(), um());
                  return ToolResult::text ("Deleted clip");
+             });
+
+        add ("set_track", "Name or mute a playlist track. Tracks that do not exist yet are added (a new project has 16).",
+             schemaObject ({{"track", schemaInteger ("Playlist track, 1-based")},
+                            {"name", schemaString ("New name, e.g. Vocals")},
+                            {"muted", schemaBoolean ("Mute or unmute everything on the track")}},
+                           {"track"}),
+             true,
+             [] (const juce::var& args)
+             {
+                 if (!has (args, "track"))
+                     fail ("track is required (1-based)");
+                 const int index = trackIndex (args, 1);
+                 for (auto& t : project().getTracks())
+                 {
+                     if (t.getIndex() != index)
+                         continue;
+                     if (has (args, "name"))
+                         t.setName (text (args, "name"), um());
+                     if (has (args, "muted"))
+                         t.setMuted ((bool) args["muted"], um());
+                     return ToolResult::json (O().set ("track", index + 1).set ("name", t.getName()).set ("muted", t.isMuted()));
+                 }
+                 fail ("No playlist track " + juce::String (index + 1));
              });
 
         add ("set_tempo", "Set the project tempo in BPM (10..999).", schemaObject ({{"bpm", schemaNumber ("Beats per minute")}}, {"bpm"}),
@@ -1156,8 +1243,265 @@ namespace
             Slot (t.slot).setProcessorState (encoded, um());
     }
 
+    // ---- sound of clips and presets ---------------------------------------------------------------
+    double numberBetween (const juce::var& args, const char* name, double fallback, double low, double high)
+    {
+        const double v = number (args, name, fallback);
+        if (!(v >= low && v <= high))
+            fail (juce::String (name) + " must be between " + juce::String (low) + " and " + juce::String (high));
+        return v;
+    }
+
+    juce::int64 positiveTicks (const juce::var& args, const char* name)
+    {
+        const auto ticks = beatsToTicks (args[name], name);
+        if (ticks < 0)
+            fail (juce::String (name) + " must be >= 0");
+        return ticks;
+    }
+
+    /** How fast a clip really plays: audio clips ignore their speed while they are not stretched. */
+    double playedSpeed (const Clip& c) { return c.getKind() == "audio" && c.getStretchMode() == "none" ? 1.0 : c.getSpeed(); }
+
+    /** Sets the sound settings a call names. A new speed keeps the same part of the recording, like in the playlist: length,
+        offset and fades are scaled, and then replaced by the ones in the call. */
+    void applyClipSound (Clip clip, const juce::var& args)
+    {
+        const bool isAudio = clip.getKind() == "audio";
+        if (!isAudio && clip.getKind() != "pattern")
+            fail ("Automation clips have no sound settings (use move_clip for position and length)");
+
+        juce::StringArray modes{"none", "resample", "stretch", "transient", "speech"};
+        if (!isAudio)
+            modes.add ("notes");
+        const double oldSpeed = playedSpeed (clip);
+        const double speed = numberBetween (args, "speed", oldSpeed, kMinClipSpeed, kMaxClipSpeed);
+        const double semitones = numberBetween (args, "pitch", clip.getPitchSemis(), -24.0, 24.0);
+        const bool changesSound = (has (args, "speed") && speed != 1.0) || (has (args, "pitch") && semitones != 0.0);
+        auto mode = text (args, "stretchMode", clip.getStretchMode());
+        if (!modes.contains (mode))
+            fail ("stretchMode must be one of: " + modes.joinIntoString (", "));
+        if (isAudio && mode == "none" && changesSound)
+        {
+            if (has (args, "stretchMode"))
+                fail ("stretchMode 'none' plays the file as it is; use stretch, transient, speech or resample with speed and pitch");
+            mode = "stretch";
+        }
+        if (mode == "resample" && has (args, "pitch") && semitones != 0.0)
+            fail ("With stretchMode 'resample' the pitch follows the speed; use stretch, transient or speech to set it");
+
+        if (mode != clip.getStretchMode())
+            clip.setStretchMode (mode, um());
+        const double newSpeed = isAudio && mode == "none" ? 1.0 : speed;
+        if (newSpeed != clip.getSpeed())
+            clip.setSpeed (newSpeed, um());
+        const float pitch = mode == "resample" ? 0.0f : (float) (isAudio ? semitones : std::round (semitones));
+        if (pitch != clip.getPitchSemis())
+            clip.setPitchSemis (pitch, um());
+        if (const double factor = oldSpeed / newSpeed; factor != 1.0)
+        {
+            const auto scaled = [factor] (juce::int64 ticks) { return (juce::int64) std::llround ((double) ticks * factor); };
+            clip.setLength (scaled (clip.getLength()), um());
+            clip.setOffset (scaled (clip.getOffset()), um());
+            clip.setFadeIn (scaled (clip.getFadeIn()), um());
+            clip.setFadeOut (scaled (clip.getFadeOut()), um());
+        }
+
+        if (has (args, "offsetBeats"))
+            clip.setOffset (positiveTicks (args, "offsetBeats"), um());
+        if (has (args, "fadeInBeats"))
+            clip.setFadeIn (positiveTicks (args, "fadeInBeats"), um());
+        if (has (args, "fadeOutBeats"))
+            clip.setFadeOut (positiveTicks (args, "fadeOutBeats"), um());
+        if (has (args, "gainDb"))
+            clip.setGainDb ((float) numberBetween (args, "gainDb", 0.0, -100.0, 24.0), um());
+        if (has (args, "insert"))
+        {
+            if (!isAudio)
+                fail ("A pattern plays through the inserts of its channels; use set_channel");
+            clip.setMixerInsert (findInsert (args["insert"]).getIndex(), um());
+        }
+    }
+
+    /** A sound file named in a call: one the song already uses, an absolute path, or a file in the export folder. */
+    juce::File findSoundFile (const juce::String& ref)
+    {
+        if (ref.isEmpty())
+            fail ("file is required");
+        for (auto& f : project().getAudioFiles())
+            if (f.getPath() == ref)
+                return juce::File (ref);
+        const auto file = juce::File::isAbsolutePath (ref) ? juce::File (ref) : host().getExportFolder().getChildFile (ref);
+        if (!isPathAllowed (file))
+            fail ("Access to " + file.getFullPathName() + " is not allowed. Copy it into the folder of the saved project or into " +
+                  host().getExportFolder().getFullPathName());
+        if (!file.existsAsFile())
+            fail ("There is no file " + file.getFullPathName());
+        return file;
+    }
+
+    double soundFileSeconds (const juce::File& file)
+    {
+        juce::AudioFormatManager formats;
+        formats.registerBasicFormats();
+        const std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file));
+        if (reader == nullptr || reader->sampleRate <= 0.0 || reader->lengthInSamples <= 0)
+            fail (file.getFullPathName() + " is not a sound file SYNTRA can read (WAV, AIFF, FLAC, OGG or MP3)");
+        return (double) reader->lengthInSamples / reader->sampleRate;
+    }
+
+    PresetInstrument& findPresets (const Channel& channel, juce::AudioProcessor*& processor)
+    {
+        processor = host().getEngine().getChannelProcessor (channel.getId());
+        auto* presets = dynamic_cast<PresetInstrument*> (processor);
+        if (presets == nullptr)
+            fail ("'" + channel.getName() + "' has no presets (the built-in synth, drum synth and instrument have)");
+        return *presets;
+    }
+
+    /** "3", "Kick: Punchy" or a part of a name that fits only one preset. */
+    int findPreset (const juce::StringArray& names, const juce::String& ref)
+    {
+        if (ref.isNotEmpty() && ref.containsOnly ("0123456789"))
+        {
+            // a long number would overflow an int and come out negative
+            if (const juce::int64 index = ref.getLargeIntValue(); ref.length() <= 9 && index < names.size())
+                return (int) index;
+            fail ("There are only " + juce::String (names.size()) + " presets (0.." + juce::String (names.size() - 1) + ")");
+        }
+        if (const int index = names.indexOf (ref, true); index >= 0)
+            return index;
+        juce::StringArray fitting;
+        int last = -1;
+        for (int i = 0; i < names.size(); ++i)
+            if (ref.isNotEmpty() && names[i].containsIgnoreCase (ref))
+            {
+                fitting.add (names[i]);
+                last = i;
+            }
+        if (fitting.size() == 1)
+            return last;
+        fail (fitting.isEmpty() ? "No preset '" + ref + "' (see list_presets)"
+                                : "'" + ref + "' fits several presets: " + fitting.joinIntoString (", "));
+    }
+
     void registerSoundTools()
     {
+        const char* const speedText = "0.1..10, 1 = original; keeps the pitch unless stretchMode is resample";
+        const char* const modeText = "none (file as it is), stretch (music), transient (drums), speech (voices) or resample (pitch "
+                                     "follows the speed). Default: stretch when speed or pitch is given";
+        add ("place_audio_clip",
+             "Put a recording (vocals, loop, sample ...) into the playlist as an audio clip. The same file can be placed many times, "
+             "each clip with its own part of it (offsetBeats + lengthBeats), e.g. to rearrange or chop vocals. The file must be in an "
+             "allowed folder (the saved project's folder or the export folder) or already be used in the song.",
+             schemaObject ({{"file", schemaString ("Absolute path, or a file name in the export folder (WAV, AIFF, FLAC, OGG or MP3)")},
+                            {"track", schemaInteger ("Playlist track, 1-based")},
+                            {"startBeat", schemaNumber ("Start position in beats")},
+                            {"lengthBeats", schemaNumber ("Clip length (default: the rest of the file)")},
+                            {"offsetBeats", schemaNumber ("Where in the recording to start, in beats at the song's tempo (default 0)")},
+                            {"insert", schemaInteger ("Mixer insert the clip plays through (default 0 = master)")},
+                            {"gainDb", schemaNumber ("Clip volume in dB (default 0)")},
+                            {"fadeInBeats", schemaNumber ("Fade in (default 0)")},
+                            {"fadeOutBeats", schemaNumber ("Fade out (default 0)")},
+                            {"speed", schemaNumber (speedText)},
+                            {"pitch", schemaNumber ("Semitones, -24..24")},
+                            {"stretchMode", schemaString (modeText)}},
+                           {"file", "track", "startBeat"}),
+             true,
+             [] (const juce::var& args)
+             {
+                 const auto file = findSoundFile (text (args, "file"));
+                 const double seconds = soundFileSeconds (file);
+                 const auto start = positiveTicks (args, "startBeat");
+                 const int track = trackIndex (args, 1);
+                 const auto audioFile = project().addAudioFile (file.getFullPathName(), um());
+                 auto clip = project().addClip ("audio", audioFile.getId(), track, start, kPpq, um());
+                 applyClipSound (clip, args);
+                 const auto whole = (juce::int64) std::llround (seconds / playedSpeed (clip) * project().getBpm() / 60.0 * kPpq);
+                 if (clip.getOffset() >= whole)
+                     fail ("offsetBeats is past the end of the file (it is " + juce::String (ticksToBeats (whole)) + " beats long)");
+                 const auto length = has (args, "lengthBeats") ? positiveTicks (args, "lengthBeats") : whole - clip.getOffset();
+                 if (length <= 0)
+                     fail ("lengthBeats must be > 0");
+                 clip.setLength (length, um());
+                 auto v = clipToVar (clip);
+                 v.getDynamicObject()->setProperty ("fileLengthBeats", ticksToBeats (whole));
+                 return ToolResult::json (v);
+             });
+
+        add ("set_clip",
+             "Change how an audio or pattern clip sounds: volume, fades, speed, pitch and which part it plays. Only the given values "
+             "change. A new speed also changes the clip's length, so that it still plays the same part.",
+             schemaObject ({{"clip", schemaString ("Clip id (see list_playlist)")},
+                            {"gainDb", schemaNumber ("Clip volume in dB")},
+                            {"fadeInBeats", schemaNumber ("Fade in")},
+                            {"fadeOutBeats", schemaNumber ("Fade out")},
+                            {"offsetBeats", schemaNumber ("Where in the recording or pattern the clip starts")},
+                            {"lengthBeats", schemaNumber ("Clip length")},
+                            {"speed", schemaNumber (speedText)},
+                            {"pitch", schemaNumber ("Semitones, -24..24 (whole ones for patterns)")},
+                            {"stretchMode", schemaString (juce::String (modeText) + ". Patterns also have notes (only the notes move)")},
+                            {"insert", schemaInteger ("Mixer insert (audio clips only)")}},
+                           {"clip"}),
+             true,
+             [] (const juce::var& args)
+             {
+                 auto clip = findClip (args["clip"]);
+                 applyClipSound (clip, args);
+                 if (has (args, "lengthBeats"))
+                 {
+                     const auto length = positiveTicks (args, "lengthBeats");
+                     if (length <= 0)
+                         fail ("lengthBeats must be > 0");
+                     clip.setLength (length, um());
+                 }
+                 return ToolResult::json (clipToVar (clip));
+             });
+
+        add ("list_presets", "Ready-made sounds of a channel's built-in instrument (e.g. Super saw, Acid line, Kick: Punchy).",
+             schemaObject ({{"channel", channelArg()}}, {"channel"}), false,
+             [] (const juce::var& args)
+             {
+                 juce::AudioProcessor* processor = nullptr;
+                 const auto channel = findChannel (args["channel"]);
+                 const auto& presets = findPresets (channel, processor);
+                 const auto names = presets.listPresets();
+                 juce::Array<juce::var> list;
+                 for (int i = 0; i < names.size(); ++i)
+                 {
+                     O o;
+                     o.set ("index", i).set ("name", names[i]);
+                     if (const auto group = presets.getPresetGroup (i); group.isNotEmpty())
+                         o.set ("group", group);
+                     list.add (o);
+                 }
+                 return ToolResult::json (O().set ("current", presets.getPresetName()).set ("presets", list));
+             });
+
+        add (
+            "load_preset",
+            "Load a ready-made sound into a channel's built-in instrument. It replaces all of the instrument's settings; fine-tune it "
+            "afterwards with set_param.",
+            schemaObject ({{"channel", channelArg()}, {"preset", schemaString ("Name (or a clear part of it) or index, see list_presets")}},
+                          {"channel", "preset"}),
+            true,
+            [] (const juce::var& args)
+            {
+                auto channel = findChannel (args["channel"]);
+                juce::AudioProcessor* processor = nullptr;
+                auto& presets = findPresets (channel, processor);
+                const auto names = presets.listPresets();
+                const int index = findPreset (names, text (args, "preset").trim());
+                presets.applyPreset (index);
+                channel.setProcessorState (encodeProcessorState (*processor), um());
+                O result;
+                result.set ("channel", channel.getName()).set ("index", index).set ("preset", names[index]);
+                if (!presets.isLoaded())
+                    result.set ("note", "Silent for now: the recorded sounds of this instrument are not downloaded yet. The user can "
+                                        "download them in SYNTRA, in the channel's instrument panel");
+                return ToolResult::json (result);
+            });
+
         add ("get_params",
              "Parameters of a channel's instrument or of an effect: id, name, value in real units (with min/max), text and "
              "normalized 0..1 value. target: channel:<id or name> or insert:<n>/slot:<k>.",
@@ -1501,16 +1845,16 @@ namespace
                  }
 
                  const int numTracks = juce::jmax (1, (int) project().getTracks().size());
-                 const int track = has (args, "track") ? (int) number (args, "track", numTracks) : numTracks;
+                 const int track = trackIndex (args, numTracks);
                  const auto start = has (args, "startBeat") ? beatsToTicks (args["startBeat"], "startBeat") : 0;
                  const juce::int64 bar = (juce::int64) kPpq * 4;
                  const auto length = has (args, "lengthBeats") ? beatsToTicks (args["lengthBeats"], "lengthBeats") : juce::jmax (bar, last);
-                 auto clip = project().addClip ("automation", automation.getId(), juce::jmax (0, track - 1),
-                                                juce::jmax ((juce::int64) 0, start), juce::jmax ((juce::int64) 1, length), um());
+                 auto clip = project().addClip ("automation", automation.getId(), track, juce::jmax ((juce::int64) 0, start),
+                                                juce::jmax ((juce::int64) 1, length), um());
                  return ToolResult::json (O().set ("automationId", automation.getId())
                                               .set ("clipId", clip.getId())
                                               .set ("target", targetText)
-                                              .set ("track", track));
+                                              .set ("track", track + 1));
              });
 
         add ("analyze_audio",
@@ -1746,10 +2090,13 @@ namespace
         add ("render",
              "Render the song or a pattern to an audio file in the export folder (WAV, FLAC, OGG, MP3 or M4A; MP3/M4A need "
              "ffmpeg) and report how it sounds in numbers: duration, peak and RMS in dBFS, integrated loudness in LUFS, clipping "
-             "and silence. Use it to check your work. stems=true writes one file per mixer insert.",
+             "and silence. Use it to check your work; startBeat and endBeat render only a part of the song, which is much faster. "
+             "stems=true writes one file per mixer insert.",
              schemaObject ({{"mode", schemaString ("song (default) or pattern")},
                             {"pattern", schemaString ("Pattern to render in pattern mode (default: current)")},
                             {"loops", schemaInteger ("Pattern repetitions, default 1")},
+                            {"startBeat", schemaNumber ("Song mode: render from here (default: the beginning)")},
+                            {"endBeat", schemaNumber ("Song mode: render up to here (default: the end of the song)")},
                             {"tailSeconds", schemaNumber ("Extra seconds after the end, default 1")},
                             {"fileName", schemaString ("Output file name (default: <project>-<time>.<format>)")},
                             {"format", schemaString ("wav (default), flac, ogg, mp3 or m4a")},
@@ -1766,6 +2113,17 @@ namespace
                  options.mode = mode == "pattern" ? PlayMode::Pattern : PlayMode::Song;
                  if (options.mode == PlayMode::Pattern)
                      options.patternId = findPattern (args).getId();
+                 if (has (args, "startBeat") || has (args, "endBeat"))
+                 {
+                     if (options.mode == PlayMode::Pattern)
+                         fail ("startBeat and endBeat only work with mode 'song'");
+                     if (has (args, "startBeat"))
+                         options.startTick = positiveTicks (args, "startBeat");
+                     if (has (args, "endBeat"))
+                         options.endTick = positiveTicks (args, "endBeat");
+                     if (io::renderLengthTicks (project(), options) <= 0)
+                         fail ("Nothing to render between these beats");
+                 }
                  options.patternLoops = juce::jlimit (1, 64, (int) number (args, "loops", 1));
                  options.tailSeconds = juce::jlimit (0.0, 30.0, number (args, "tailSeconds", 1.0));
 

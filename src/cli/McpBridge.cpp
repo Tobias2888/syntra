@@ -7,6 +7,7 @@
 
 #include <httplib.h>
 
+#include "cli/CommandLine.h"
 #include "io/AppSettings.h"
 
 #include <atomic>
@@ -137,9 +138,7 @@ void writeError (const juce::var& id, int code, const juce::String& message)
 
 int main (int argc, char* argv[])
 {
-    juce::StringArray args;
-    for (int i = 1; i < argc; ++i)
-        args.add (juce::String::fromUTF8 (argv[i]));
+    const auto args = syntra::getCommandLineArguments (argc, argv);
 
     if (args.contains ("--help") || args.contains ("-h"))
     {

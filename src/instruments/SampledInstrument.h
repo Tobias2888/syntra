@@ -25,7 +25,7 @@ public:
     void setKeySounds (const KeySounds& sounds);
     const std::optional<KeySounds>& getKeySounds() const noexcept { return keySounds; }
     void reload();
-    bool isLoaded() const noexcept { return published.load() != nullptr; }
+    bool isLoaded() const noexcept override { return published.load() != nullptr; }
     int getBank() const noexcept { return bank; }
     int getProgramNumber() const noexcept { return program; }
 
