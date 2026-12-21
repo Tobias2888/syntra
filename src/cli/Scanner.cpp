@@ -2,6 +2,7 @@
 // Usage: syntra-scanner <format> <fileOrIdentifier> [<output.xml>]. Without an output file the XML goes to stdout.
 // Exit code 0 = success. Used by PluginManager::scanFile.
 
+#include "cli/CommandLine.h"
 #include "hosting/ClapFormat.h"
 
 #include <juce_audio_processors/juce_audio_processors.h>
@@ -10,7 +11,8 @@
 
 int main (int argc, char* argv[])
 {
-    if (argc < 3)
+    const auto args = syntra::getCommandLineArguments (argc, argv);
+    if (args.size() < 2)
     {
         std::cerr << "usage: syntra-scanner <format> <fileOrIdentifier>\n";
         return 2;
@@ -21,8 +23,8 @@ int main (int argc, char* argv[])
     juce::addDefaultFormatsToManager (formats);
     formats.addFormat (std::make_unique<syntra::ClapPluginFormat>());
 
-    const auto formatName = juce::String::fromUTF8 (argv[1]);
-    const auto file = juce::String::fromUTF8 (argv[2]);
+    const auto formatName = args[0];
+    const auto file = args[1];
     juce::XmlElement root ("PLUGINS");
     for (auto* format : formats.getFormats())
     {
@@ -36,8 +38,8 @@ int main (int argc, char* argv[])
 
     if (root.getNumChildElements() == 0)
         return 1;
-    if (argc >= 4)
-        return root.writeTo (juce::File (juce::String::fromUTF8 (argv[3]))) ? 0 : 3;
+    if (args.size() >= 3)
+        return root.writeTo (juce::File (args[2])) ? 0 : 3;
     std::cout << root.toString() << std::endl;
     return 0;
 }

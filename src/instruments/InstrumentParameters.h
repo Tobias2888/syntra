@@ -1,5 +1,7 @@
 #pragma once
 
+#include "engine/PresetInstrument.h"
+
 #include <juce_audio_processors/juce_audio_processors.h>
 
 #include <vector>
@@ -23,21 +25,6 @@ struct InstrumentPreset
 {
     const char* name;
     std::vector<std::pair<const char*, float>> values;
-};
-
-class PresetInstrument
-{
-public:
-    virtual ~PresetInstrument() = default;
-
-    virtual juce::StringArray listPresets() const = 0;
-    virtual juce::String getPresetGroup (int presetIndex) const
-    {
-        juce::ignoreUnused (presetIndex);
-        return {};
-    }
-    virtual void applyPreset (int presetIndex) = 0;
-    virtual const juce::String& getPresetName() const noexcept = 0;
 };
 
 juce::AudioProcessorValueTreeState::ParameterLayout createInstrumentLayout (const InstrumentParameter* parameters, size_t count);

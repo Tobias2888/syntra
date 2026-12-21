@@ -7,6 +7,8 @@ include(${CMAKE_CURRENT_LIST_DIR}/CPM.cmake)
 # JUCE 9 (AGPLv3)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     set(SYNTRA_JUCE_PATCHES PATCHES "${CMAKE_CURRENT_LIST_DIR}/patches/juce-zenity-folder.patch")
+elseif(WIN32)
+    set(SYNTRA_JUCE_PATCHES PATCH_COMMAND ${CMAKE_COMMAND} -P ${CMAKE_CURRENT_LIST_DIR}/patches/juce_wasapi_channels.cmake)
 endif()
 CPMAddPackage(
     NAME JUCE

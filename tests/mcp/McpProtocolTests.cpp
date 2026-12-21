@@ -2,10 +2,12 @@
 #include "engine/Engine.h"
 #include "engine/EngineFacade.h"
 #include "engine/ProcessorRegistry.h"
+#include "instruments/Instruments.h"
 #include "mcp/McpServer.h"
 #include "model/Model.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <juce_audio_formats/juce_audio_formats.h>
 
 using namespace syntra;
 using namespace syntra::mcp;
@@ -105,6 +107,29 @@ juce::var callTool (Dispatcher& d, const juce::String& tool, const juce::String&
     auto v = juce::JSON::parse (res.body);
     return v["result"];
 }
+
+/** A 440 Hz tone in the export folder, where the tools may read it. Deleted at the end of the test. */
+struct ExportedTone
+{
+    ExportedTone (const Host& host, const juce::String& name, double seconds) : file (host.getExportFolder().getChildFile (name))
+    {
+        REQUIRE (file.getParentDirectory().createDirectory().wasOk());
+        juce::WavAudioFormat format;
+        std::unique_ptr<juce::OutputStream> stream = file.createOutputStream();
+        const auto writer = format.createWriterFor (
+            stream, juce::AudioFormatWriterOptions{}.withSampleRate (48000).withNumChannels (1).withBitsPerSample (16));
+        REQUIRE (writer != nullptr);
+        juce::AudioBuffer<float> audio (1, (int) (48000 * seconds));
+        for (int i = 0; i < audio.getNumSamples(); ++i)
+            audio.setSample (0, i, 0.5f * (float) std::sin (juce::MathConstants<double>::twoPi * 440.0 * i / 48000.0));
+        writer->writeFromAudioSampleBuffer (audio, 0, audio.getNumSamples());
+    }
+    ~ExportedTone() { file.deleteFile(); }
+
+    juce::File file;
+};
+
+juce::String quoted (const juce::String& s) { return juce::JSON::toString (juce::var (s)); }
 } // namespace
 
 TEST_CASE ("Legacy initialize creates a session and negotiates the version", "[mcp]")
@@ -435,4 +460,162 @@ TEST_CASE ("A running server does not open a project by itself", "[mcp]")
     CHECK (host.numForcedProjects == 0);
 
     server.stop();
+}
+
+TEST_CASE ("Audio clips can be placed and changed", "[mcp][audioclips]")
+{
+    TestHost host;
+    Dispatcher d;
+    auto& um = host.project->getUndoManager();
+    callTool (d, "set_tempo", R"({"bpm":120})");
+    ExportedTone tone (host, "tone.wav", 4.0); // 8 beats at 120 BPM
+
+    auto r = callTool (d, "place_audio_clip", R"({"file":"tone.wav","track":2,"startBeat":4})");
+    REQUIRE_FALSE ((bool) r["isError"]);
+    CHECK ((double) r["structuredContent"]["fileLengthBeats"] == 8.0);
+    REQUIRE (host.project->getClips().size() == 1);
+    auto clip = host.project->getClips()[0];
+    CHECK (clip.getKind() == "audio");
+    CHECK (clip.getTrack() == 1);
+    CHECK (clip.getStart() == 4 * kPpq);
+    CHECK (clip.getLength() == 8 * kPpq);
+    CHECK (clip.getStretchMode() == "none");
+
+    // a second part of the same recording, with its absolute path: the file is not listed twice
+    r = callTool (d, "place_audio_clip",
+                  R"({"file":)" + quoted (tone.file.getFullPathName()) +
+                      R"(,"track":3,"startBeat":0,"offsetBeats":2,"lengthBeats":1,"gainDb":-6,"fadeInBeats":0.25,"fadeOutBeats":0.5})");
+    REQUIRE_FALSE ((bool) r["isError"]);
+    CHECK (host.project->getAudioFiles().size() == 1);
+    clip = host.project->getClips()[1];
+    CHECK (clip.getOffset() == 2 * kPpq);
+    CHECK (clip.getLength() == kPpq);
+    CHECK (clip.getGainDb() == -6.0f);
+    CHECK (clip.getFadeIn() == kPpq / 4);
+    CHECK (clip.getFadeOut() == kPpq / 2);
+
+    // twice as fast: still the same part of the recording, so everything gets half as long
+    r = callTool (d, "set_clip", R"({"clip":)" + quoted (clip.getId()) + R"(,"speed":2})");
+    REQUIRE_FALSE ((bool) r["isError"]);
+    CHECK (clip.getStretchMode() == "stretch");
+    CHECK (clip.getSpeed() == 2.0);
+    CHECK (clip.getLength() == kPpq / 2);
+    CHECK (clip.getOffset() == kPpq);
+    CHECK (clip.getFadeIn() == kPpq / 8);
+    um.undo(); // one step for the whole call
+    CHECK (clip.getLength() == kPpq);
+    CHECK (clip.getStretchMode() == "none");
+
+    const auto listed = callTool (d, "list_playlist", "{}")["structuredContent"]["clips"];
+    REQUIRE (listed.size() == 2);
+    CHECK (listed[1]["file"].toString() == tone.file.getFullPathName());
+    CHECK ((double) listed[1]["offset"] == 2.0);
+    CHECK ((double) listed[1]["gainDb"] == -6.0);
+
+    // the clip is heard: 120 BPM, 1 beat = 0.5 s
+    r = callTool (d, "render", R"({"mode":"song","startBeat":4,"endBeat":6,"tailSeconds":0,"fileName":"part"})");
+    REQUIRE_FALSE ((bool) r["isError"]);
+    CHECK_FALSE ((bool) r["structuredContent"]["silent"]);
+    CHECK (std::abs ((double) r["structuredContent"]["durationSeconds"] - 1.0) < 0.01);
+    juce::File (r["structuredContent"]["file"].toString()).deleteFile();
+    r = callTool (d, "render", R"({"mode":"song","startBeat":1.5,"endBeat":3.5,"tailSeconds":0,"fileName":"gap"})");
+    REQUIRE_FALSE ((bool) r["isError"]);
+    CHECK ((bool) r["structuredContent"]["silent"]); // between the two clips
+    juce::File (r["structuredContent"]["file"].toString()).deleteFile();
+}
+
+TEST_CASE ("Wrong audio clip calls change nothing", "[mcp][audioclips]")
+{
+    TestHost host;
+    Dispatcher d;
+    ExportedTone tone (host, "tone.wav", 1.0);
+    const auto text = host.getExportFolder().getChildFile ("notes.wav");
+    REQUIRE (text.replaceWithText ("not a sound"));
+    const juce::TemporaryFile outside (".wav");
+    REQUIRE (tone.file.copyFileTo (outside.getFile()));
+    REQUIRE_FALSE ((bool) callTool (d, "place_clip", R"({"track":1,"startBeat":0})")["isError"]);
+    const auto patternClip = quoted (host.project->getClips()[0].getId());
+    const auto before = host.project->toXmlString();
+
+    const auto fails = [&d] (const juce::String& tool, const juce::String& args) { return (bool) callTool (d, tool, args)["isError"]; };
+    CHECK (fails ("place_audio_clip", R"({"file":"missing.wav","track":1,"startBeat":0})"));
+    CHECK (fails ("place_audio_clip", R"({"file":"notes.wav","track":1,"startBeat":0})"));
+    CHECK (fails ("place_audio_clip", R"({"file":)" + quoted (outside.getFile().getFullPathName()) + R"(,"track":1,"startBeat":0})"));
+    CHECK (fails ("place_audio_clip", R"({"file":"../tone.wav","track":1,"startBeat":0})"));
+    CHECK (fails ("place_audio_clip", R"({"file":"tone.wav","track":0,"startBeat":0})"));
+    CHECK (fails ("place_audio_clip", R"({"file":"tone.wav","track":40,"startBeat":0,"offsetBeats":500})")); // adds no tracks either
+    CHECK (fails ("place_audio_clip", R"({"file":"tone.wav","track":1,"startBeat":0,"insert":99})"));
+    CHECK (fails ("place_audio_clip", R"({"file":"tone.wav","track":1,"startBeat":0,"speed":0})"));
+    CHECK (fails ("place_audio_clip", R"({"file":"tone.wav","track":1,"startBeat":0,"speed":2,"stretchMode":"none"})"));
+    CHECK (fails ("place_audio_clip", R"({"file":"tone.wav","track":1,"startBeat":0,"pitch":3,"stretchMode":"resample"})"));
+    CHECK (fails ("set_clip", R"({"clip":)" + patternClip + R"(,"insert":1})"));
+    CHECK (fails ("set_clip", R"({"clip":"nope","gainDb":1})"));
+    CHECK (fails ("render", R"({"mode":"song","startBeat":100})"));
+    CHECK (fails ("render", R"({"mode":"pattern","startBeat":1})"));
+    CHECK (host.project->toXmlString() == before);
+    text.deleteFile();
+}
+
+TEST_CASE ("Playlist tracks can be named, muted and added", "[mcp]")
+{
+    TestHost host;
+    Dispatcher d;
+    const int count = (int) host.project->getTracks().size();
+    REQUIRE_FALSE ((bool) callTool (d, "set_track", R"({"track":2,"name":"Vocals","muted":true})")["isError"]);
+    CHECK (host.project->getTracks()[1].getName() == "Vocals");
+    CHECK (host.project->getTracks()[1].isMuted());
+    REQUIRE_FALSE ((bool) callTool (d, "set_track", R"({"track":2,"muted":false})")["isError"]);
+    CHECK (host.project->getTracks()[1].getName() == "Vocals");
+    CHECK_FALSE (host.project->getTracks()[1].isMuted());
+    CHECK ((bool) callTool (d, "set_track", R"({"name":"X"})")["isError"]);
+    CHECK ((bool) callTool (d, "set_track", R"({"track":0,"name":"X"})")["isError"]);
+
+    // a clip below the last track brings its tracks along, otherwise the playlist could not show it
+    const auto track = juce::String (count + 3);
+    REQUIRE_FALSE ((bool) callTool (d, "place_clip", R"({"track":)" + track + R"(,"startBeat":0})")["isError"]);
+    auto tracks = host.project->getTracks();
+    REQUIRE ((int) tracks.size() == count + 3);
+    CHECK (tracks.back().getIndex() == count + 2);
+    CHECK (tracks.back().getName() == "Track " + track);
+    host.project->getUndoManager().undo();
+    CHECK ((int) host.project->getTracks().size() == count);
+}
+
+TEST_CASE ("Presets of the built-in instruments can be listed and loaded", "[mcp]")
+{
+    registerInstrumentBuiltins();
+    TestHost host;
+    Dispatcher d;
+    auto* engine = dynamic_cast<Engine*> (host.engine.get());
+    REQUIRE (engine != nullptr);
+    callTool (d, "add_channel", R"({"name":"Lead","processorType":"builtin:synth"})");
+    callTool (d, "add_channel", R"({"name":"Tone","processorType":"builtin:testtone"})");
+    engine->rebuildNow();
+
+    const auto list = callTool (d, "list_presets", R"({"channel":"Lead"})")["structuredContent"];
+    REQUIRE (list["presets"].size() > 2);
+    const auto first = list["current"].toString(), last = list["presets"][list["presets"].size() - 1]["name"].toString();
+    CHECK (list["presets"][0]["name"].toString() == first);
+
+    auto r = callTool (d, "load_preset", R"({"channel":"Lead","preset":)" + quoted (last.toLowerCase()) + "}");
+    REQUIRE_FALSE ((bool) r["isError"]);
+    CHECK (r["structuredContent"]["preset"].toString() == last);
+    engine->rebuildNow();
+    const auto current = [&d] { return callTool (d, "list_presets", R"({"channel":"Lead"})")["structuredContent"]["current"].toString(); };
+    CHECK (current() == last);
+    CHECK (host.project->getChannels()[0].getProcessorState().isNotEmpty());
+
+    REQUIRE_FALSE ((bool) callTool (d, "load_preset", R"({"channel":"Lead","preset":1})")["isError"]);
+    engine->rebuildNow();
+    CHECK (current() == list["presets"][1]["name"].toString());
+    host.project->getUndoManager().undo();
+    engine->rebuildNow();
+    CHECK (current() == last);
+
+    CHECK ((bool) callTool (d, "load_preset", R"({"channel":"Lead","preset":"no such sound"})")["isError"]);
+    CHECK ((bool) callTool (d, "load_preset", R"({"channel":"Lead","preset":"999"})")["isError"]);
+    CHECK ((bool) callTool (d, "load_preset", R"({"channel":"Lead","preset":"4294967297"})")["isError"]); // no int overflow
+    CHECK ((bool) callTool (d, "load_preset", R"({"channel":"Lead","preset":""})")["isError"]);
+    CHECK ((bool) callTool (d, "list_presets", R"({"channel":"Tone"})")["isError"]);
+    CHECK (current() == last);
 }

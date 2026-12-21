@@ -1,5 +1,6 @@
 // syntra-cli: headless tools for SYNTRA (Session A).
 
+#include "cli/CommandLine.h"
 #include "engine/EngineFacade.h"
 #include "engine/ProcessorRegistry.h"
 #include "hosting/PluginManager.h"
@@ -28,6 +29,8 @@ void printHelp()
               << "  syntra-cli render <project.snt> <out.wav|flac|ogg|mp3|m4a> [options]   Render a project to an audio file\n"
               << "      --pattern [name|id]   Render a pattern instead of the song (default: current pattern)\n"
               << "      --loops <n>           Pattern repetitions (default 1)\n"
+              << "      --from <beat>         Start of the part to render (song only, default 0 = the beginning)\n"
+              << "      --to <beat>           End of the part to render (song only, default: the end of the song)\n"
               << "      --tail <seconds>      Extra time after the end (default 2)\n"
               << "      --rate <hz>           Sample rate (default 48000)\n"
               << "      --bits <16|24|32>     Bit depth (WAV/FLAC, default 24; 32 = float WAV; 16 is dithered)\n"
@@ -324,6 +327,25 @@ int render (const juce::StringArray& args)
             }
         }
     }
+    if (args.contains ("--from") || args.contains ("--to"))
+    {
+        const auto from = args.contains ("--from") ? optionValue (args, "--from") : juce::String ("0"), to = optionValue (args, "--to");
+        const auto isBeat = [] (const juce::String& s)
+        { return s.containsAnyOf ("0123456789") && s.containsOnly ("0123456789.") && s.indexOfChar ('.') == s.lastIndexOfChar ('.'); };
+        if (options.mode == syntra::PlayMode::Pattern || !isBeat (from) || (args.contains ("--to") && !isBeat (to)))
+        {
+            std::cerr << "--from and --to need a position in beats and only work for the song, not with --pattern\n";
+            return 1;
+        }
+        options.startTick = (juce::int64) std::llround (from.getDoubleValue() * syntra::kPpq);
+        if (to.isNotEmpty())
+            options.endTick = (juce::int64) std::llround (to.getDoubleValue() * syntra::kPpq);
+        if (syntra::io::renderLengthTicks (*project, options) <= 0)
+        {
+            std::cerr << "Nothing to render between these beats\n";
+            return 1;
+        }
+    }
     options.patternLoops = optionValue (args, "--loops", "1").getIntValue();
     options.tailSeconds = optionValue (args, "--tail", "2").getDoubleValue();
     options.sampleRate = optionValue (args, "--rate", "48000").getDoubleValue();
@@ -366,7 +388,7 @@ int render (const juce::StringArray& args)
         for (auto& f : exported.files)
             files.add (f.getFullPathName());
         v.getDynamicObject()->setProperty ("files", files);
-        std::cout << syntra::toJson (v) << "\n";
+        std::cout << syntra::toJson (v).replace ("\r\n", "\n") << "\n"; // the stream adds its own line ends
     }
     else
     {
@@ -383,9 +405,7 @@ int render (const juce::StringArray& args)
 
 int main (int argc, char* argv[])
 {
-    juce::StringArray args;
-    for (int i = 1; i < argc; ++i)
-        args.add (juce::String::fromUTF8 (argv[i]));
+    const auto args = syntra::getCommandLineArguments (argc, argv);
 
     if (args.contains ("--version") || args.contains ("-v"))
     {
